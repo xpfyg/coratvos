@@ -1,0 +1,503 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>星渊幸存者 · Astro Survivors</title>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #070314;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang SC", sans-serif;
+    }
+    canvas {
+      display: block;
+      width: 100vw;
+      height: 100vh;
+    }
+  </style>
+</head>
+<body>
+<canvas id="c" width="1920" height="1080"></canvas>
+<script>
+(() => {
+  const canvas = document.getElementById("c");
+  const ctx = canvas.getContext("2d");
+  const W = 1920, H = 1080;
+
+  let actx = null;
+  function tone(freq, dur = 0.07, type = "sine", vol = 0.08) {
+    try {
+      if (!actx) actx = new (window.AudioContext || window.webkitAudioContext)();
+      if (actx.state === "suspended") actx.resume();
+      const o = actx.createOscillator();
+      const g = actx.createGain();
+      o.type = type;
+      o.frequency.setValueAtTime(freq, actx.currentTime);
+      o.frequency.exponentialRampToValueAtTime(Math.max(50, freq * 0.5), actx.currentTime + dur);
+      g.gain.setValueAtTime(vol, actx.currentTime);
+      g.gain.exponentialRampToValueAtTime(0.001, actx.currentTime + dur);
+      o.connect(g); g.connect(actx.destination);
+      o.start(); o.stop(actx.currentTime + dur);
+    } catch (_) {}
+  }
+
+  const keys = new Set();
+  window.addEventListener("keydown", (e) => {
+    keys.add(e.code);
+    if (["Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.code)) e.preventDefault();
+  });
+  window.addEventListener("keyup", (e) => keys.delete(e.code));
+
+  const PLAYER_COLORS = ["#38BDF8", "#F472B6", "#34D399", "#FBBF24"];
+  const UPGRADES = [
+    { id: "fireRate", title: "超频脉冲炮", desc: "全队自动射击频率 +25%" },
+    { id: "multishot", title: "双联分裂弹", desc: "每次发射额外追加 1 发追踪弹" },
+    { id: "nova", title: "蓄能冲击波", desc: "按 A / 空格 释放范围震荡范围 +35%" }
+  ];
+
+  let players = [];
+  let enemies = [];
+  let bullets = [];
+  let gems = [];
+  let waves = [];
+  let particles = [];
+  let score = 0;
+  let teamLv = 1;
+  let xp = 0;
+  let xpNeed = 12;
+  let elapsed = 0;
+  let spawnTimer = 0;
+  let phase = "playing"; // playing | levelup | gameover
+  let upgradeChoice = 0;
+  let choiceCooldown = 0;
+
+  function makePlayer(idx) {
+    const offsets = [[-120, 0], [120, 0], [0, -120], [0, 120]];
+    return {
+      idx,
+      active: idx === 0,
+      x: W * 0.5 + offsets[idx][0],
+      y: H * 0.5 + offsets[idx][1],
+      angle: -Math.PI / 2,
+      hp: 100,
+      maxHp: 100,
+      color: PLAYER_COLORS[idx],
+      fireCd: 0,
+      novaCd: 0,
+      invuln: 0,
+      fireRateMul: 1,
+      extraShots: 0,
+      novaRadius: 210
+    };
+  }
+
+  function resetGame() {
+    players = [0, 1, 2, 3].map(makePlayer);
+    enemies = [];
+    bullets = [];
+    gems = [];
+    waves = [];
+    particles = [];
+    score = 0;
+    teamLv = 1;
+    xp = 0;
+    xpNeed = 12;
+    elapsed = 0;
+    spawnTimer = 0;
+    phase = "playing";
+  }
+
+  resetGame();
+
+  function readSlot(slot) {
+    const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+    const gp = pads && pads[slot];
+    let dx = 0, dy = 0, pulse = false, any = false;
+    if (gp) {
+      const ax = gp.axes[0] || 0, ay = gp.axes[1] || 0;
+      if (Math.hypot(ax, ay) > 0.22) { dx = ax; dy = ay; any = true; }
+      if (gp.buttons[14]?.pressed) { dx = -1; any = true; }
+      if (gp.buttons[15]?.pressed) { dx = 1; any = true; }
+      if (gp.buttons[12]?.pressed) { dy = -1; any = true; }
+      if (gp.buttons[13]?.pressed) { dy = 1; any = true; }
+      if (gp.buttons[0]?.pressed || gp.buttons[1]?.pressed || gp.buttons[9]?.pressed) {
+        pulse = true; any = true;
+      }
+    }
+    if (slot === 0) {
+      if (keys.has("ArrowLeft")) { dx = -1; any = true; }
+      if (keys.has("ArrowRight")) { dx = 1; any = true; }
+      if (keys.has("ArrowUp")) { dy = -1; any = true; }
+      if (keys.has("ArrowDown")) { dy = 1; any = true; }
+      if (keys.has("Space") || keys.has("KeyZ")) { pulse = true; any = true; }
+    } else if (slot === 1) {
+      if (keys.has("KeyA")) { dx = -1; any = true; }
+      if (keys.has("KeyD")) { dx = 1; any = true; }
+      if (keys.has("KeyW")) { dy = -1; any = true; }
+      if (keys.has("KeyS")) { dy = 1; any = true; }
+      if (keys.has("KeyJ") || keys.has("KeyK")) { pulse = true; any = true; }
+    }
+    const len = Math.hypot(dx, dy);
+    if (len > 1) { dx /= len; dy /= len; }
+    return { dx, dy, pulse, any };
+  }
+
+  function spawnEnemy() {
+    const edge = Math.floor(Math.random() * 4);
+    let x = 0, y = 0;
+    if (edge === 0) { x = Math.random() * W; y = -40; }
+    else if (edge === 1) { x = W + 40; y = Math.random() * H; }
+    else if (edge === 2) { x = Math.random() * W; y = H + 40; }
+    else { x = -40; y = Math.random() * H; }
+    const elite = Math.random() < Math.min(0.28, elapsed / 120);
+    enemies.push({
+      x, y,
+      r: elite ? 32 : 20,
+      hp: elite ? 4 + Math.floor(elapsed / 25) : 1 + Math.floor(elapsed / 45),
+      speed: elite ? 135 : 170 + Math.min(140, elapsed * 1.4),
+      color: elite ? "#F43F5E" : "#FB7185",
+      elite
+    });
+  }
+
+  let last = performance.now();
+  function loop(now) {
+    const dt = Math.min(0.033, (now - last) / 1000);
+    last = now;
+    update(dt);
+    draw();
+    requestAnimationFrame(loop);
+  }
+
+  function update(dt) {
+    const inputs = players.map((_, i) => readSlot(i));
+    inputs.forEach((inp, i) => {
+      if (!players[i].active && inp.any) {
+        players[i].active = true;
+        tone(700 + i * 90, 0.14, "sine", 0.14);
+      }
+    });
+
+    if (phase === "gameover") {
+      if (inputs.some((i) => i.pulse)) resetGame();
+      return;
+    }
+
+    if (phase === "levelup") {
+      choiceCooldown = Math.max(0, choiceCooldown - dt);
+      const p0 = inputs[0];
+      if (choiceCooldown <= 0) {
+        if (p0.dx < -0.5) { upgradeChoice = (upgradeChoice + 2) % 3; choiceCooldown = 0.2; tone(420, 0.05); }
+        else if (p0.dx > 0.5) { upgradeChoice = (upgradeChoice + 1) % 3; choiceCooldown = 0.2; tone(420, 0.05); }
+        else if (p0.pulse) {
+          const picked = UPGRADES[upgradeChoice];
+          players.forEach((p) => {
+            if (picked.id === "fireRate") p.fireRateMul *= 1.25;
+            if (picked.id === "multishot") p.extraShots += 1;
+            if (picked.id === "nova") p.novaRadius *= 1.35;
+            p.hp = Math.min(p.maxHp, p.hp + 25);
+          });
+          phase = "playing";
+          tone(860, 0.18, "triangle", 0.14);
+        }
+      }
+      return;
+    }
+
+    elapsed += dt;
+    spawnTimer -= dt;
+    if (spawnTimer <= 0) {
+      const count = 1 + Math.floor(elapsed / 25);
+      for (let c = 0; c < count; c++) spawnEnemy();
+      spawnTimer = Math.max(0.28, 1.15 - elapsed * 0.008);
+    }
+
+    const activePlayers = players.filter((p) => p.active && p.hp > 0);
+    if (activePlayers.length === 0) {
+      phase = "gameover";
+      tone(140, 0.35, "sawtooth", 0.14);
+      return;
+    }
+
+    // Move & shoot
+    for (const p of activePlayers) {
+      const inp = inputs[p.idx];
+      const speed = 420;
+      p.x = Math.max(40, Math.min(W - 40, p.x + inp.dx * speed * dt));
+      p.y = Math.max(96, Math.min(H - 40, p.y + inp.dy * speed * dt));
+      if (Math.hypot(inp.dx, inp.dy) > 0.15) {
+        p.angle = Math.atan2(inp.dy, inp.dx);
+      }
+      p.invuln = Math.max(0, p.invuln - dt);
+      p.fireCd -= dt;
+      p.novaCd = Math.max(0, p.novaCd - dt);
+
+      if (inp.pulse && p.novaCd <= 0) {
+        p.novaCd = 2.6;
+        waves.push({ x: p.x, y: p.y, r: 20, maxR: p.novaRadius, color: p.color });
+        tone(560, 0.18, "sawtooth", 0.1);
+        for (let k = enemies.length - 1; k >= 0; k--) {
+          const e = enemies[k];
+          const d = Math.hypot(e.x - p.x, e.y - p.y);
+          if (d < p.novaRadius) {
+            e.hp -= 3;
+            const push = 160;
+            e.x += ((e.x - p.x) / Math.max(1, d)) * push;
+            e.y += ((e.y - p.y) / Math.max(1, d)) * push;
+          }
+        }
+      }
+
+      if (p.fireCd <= 0 && enemies.length > 0) {
+        let nearest = null, bestD = Infinity;
+        for (const e of enemies) {
+          const d = Math.hypot(e.x - p.x, e.y - p.y);
+          if (d < bestD) { bestD = d; nearest = e; }
+        }
+        if (nearest && bestD < 950) {
+          const baseAng = Math.atan2(nearest.y - p.y, nearest.x - p.x);
+          const total = 1 + p.extraShots;
+          for (let s = 0; s < total; s++) {
+            const spread = (s - (total - 1) / 2) * 0.14;
+            const a = baseAng + spread;
+            bullets.push({
+              x: p.x, y: p.y,
+              vx: Math.cos(a) * 980,
+              vy: Math.sin(a) * 980,
+              color: p.color,
+              life: 1.2
+            });
+          }
+          p.fireCd = 0.32 / p.fireRateMul;
+          tone(760, 0.04, "triangle", 0.04);
+        }
+      }
+    }
+
+    // Bullets
+    for (let i = bullets.length - 1; i >= 0; i--) {
+      const b = bullets[i];
+      b.x += b.vx * dt; b.y += b.vy * dt; b.life -= dt;
+      let hit = false;
+      for (let k = enemies.length - 1; k >= 0; k--) {
+        const e = enemies[k];
+        if (Math.hypot(b.x - e.x, b.y - e.y) < e.r + 9) {
+          e.hp -= 1;
+          hit = true;
+          break;
+        }
+      }
+      if (hit || b.life <= 0) bullets.splice(i, 1);
+    }
+
+    // Enemies
+    for (let k = enemies.length - 1; k >= 0; k--) {
+      const e = enemies[k];
+      if (e.hp <= 0) {
+        score += e.elite ? 50 : 15;
+        gems.push({ x: e.x, y: e.y, val: e.elite ? 3 : 1 });
+        for (let i = 0; i < 10; i++) {
+          const a = Math.random() * Math.PI * 2;
+          particles.push({ x: e.x, y: e.y, vx: Math.cos(a) * 220, vy: Math.sin(a) * 220, life: 0.35, color: e.color });
+        }
+        enemies.splice(k, 1);
+        continue;
+      }
+      let target = activePlayers[0], best = Infinity;
+      for (const p of activePlayers) {
+        const d = Math.hypot(p.x - e.x, p.y - e.y);
+        if (d < best) { best = d; target = p; }
+      }
+      const ang = Math.atan2(target.y - e.y, target.x - e.x);
+      e.x += Math.cos(ang) * e.speed * dt;
+      e.y += Math.sin(ang) * e.speed * dt;
+
+      if (best < e.r + 22 && target.invuln <= 0) {
+        target.hp -= 18;
+        target.invuln = 0.55;
+        tone(190, 0.14, "sawtooth", 0.1);
+      }
+    }
+
+    // XP Gems
+    for (let i = gems.length - 1; i >= 0; i--) {
+      const g = gems[i];
+      for (const p of activePlayers) {
+        const d = Math.hypot(p.x - g.x, p.y - g.y);
+        if (d < 180) {
+          g.x += ((p.x - g.x) / Math.max(1, d)) * 540 * dt;
+          g.y += ((p.y - g.y) / Math.max(1, d)) * 540 * dt;
+        }
+        if (d < 34) {
+          xp += g.val;
+          gems.splice(i, 1);
+          tone(920, 0.04, "sine", 0.05);
+          if (xp >= xpNeed) {
+            xp -= xpNeed;
+            teamLv += 1;
+            xpNeed = Math.floor(xpNeed * 1.35);
+            phase = "levelup";
+            choiceCooldown = 0.35;
+          }
+          break;
+        }
+      }
+    }
+
+    for (let i = waves.length - 1; i >= 0; i--) {
+      waves[i].r += 780 * dt;
+      if (waves[i].r > waves[i].maxR) waves.splice(i, 1);
+    }
+    for (let i = particles.length - 1; i >= 0; i--) {
+      particles[i].x += particles[i].vx * dt;
+      particles[i].y += particles[i].vy * dt;
+      particles[i].life -= dt;
+      if (particles[i].life <= 0) particles.splice(i, 1);
+    }
+  }
+
+  function draw() {
+    const g = ctx.createRadialGradient(W * 0.5, H * 0.5, 60, W * 0.5, H * 0.5, W * 0.7);
+    g.addColorStop(0, "#190B36");
+    g.addColorStop(1, "#060312");
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, W, H);
+
+    // Gems
+    for (const gm of gems) {
+      ctx.fillStyle = gm.val > 1 ? "#FBBF24" : "#34D399";
+      ctx.beginPath();
+      ctx.moveTo(gm.x, gm.y - 9);
+      ctx.lineTo(gm.x + 8, gm.y);
+      ctx.lineTo(gm.x, gm.y + 9);
+      ctx.lineTo(gm.x - 8, gm.y);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // Shockwaves
+    for (const w of waves) {
+      ctx.strokeStyle = w.color;
+      ctx.globalAlpha = Math.max(0, 1 - w.r / w.maxR);
+      ctx.lineWidth = 6;
+      ctx.beginPath();
+      ctx.arc(w.x, w.y, w.r, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+
+    // Bullets
+    for (const b of bullets) {
+      ctx.fillStyle = b.color;
+      ctx.beginPath();
+      ctx.arc(b.x, b.y, 7, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Enemies
+    for (const e of enemies) {
+      ctx.strokeStyle = e.color;
+      ctx.lineWidth = e.elite ? 5 : 3.5;
+      ctx.beginPath();
+      ctx.arc(e.x, e.y, e.r, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // Particles
+    for (const pt of particles) {
+      ctx.globalAlpha = Math.max(0, pt.life / 0.35);
+      ctx.fillStyle = pt.color;
+      ctx.fillRect(pt.x - 3, pt.y - 3, 6, 6);
+    }
+    ctx.globalAlpha = 1;
+
+    // Players
+    for (const p of players) {
+      if (!p.active || p.hp <= 0) continue;
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      ctx.rotate(p.angle + Math.PI * 0.5);
+      ctx.shadowColor = p.color;
+      ctx.shadowBlur = 18;
+      ctx.fillStyle = p.invuln > 0 ? "#FFFFFF" : p.color;
+      ctx.beginPath();
+      ctx.moveTo(0, -24);
+      ctx.lineTo(18, 18);
+      ctx.lineTo(0, 10);
+      ctx.lineTo(-18, 18);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+
+      // HP bar
+      ctx.fillStyle = "rgba(255,255,255,0.18)";
+      ctx.fillRect(p.x - 24, p.y + 26, 48, 5);
+      ctx.fillStyle = p.color;
+      ctx.fillRect(p.x - 24, p.y + 26, 48 * Math.max(0, p.hp / p.maxHp), 5);
+    }
+
+    // Top XP Bar & HUD
+    ctx.fillStyle = "rgba(255,255,255,0.12)";
+    ctx.fillRect(0, 0, W, 10);
+    ctx.fillStyle = "#A855F7";
+    ctx.fillRect(0, 0, W * Math.min(1, xp / xpNeed), 10);
+
+    ctx.fillStyle = "#FFFFFF";
+    ctx.font = "700 28px -apple-system, sans-serif";
+    ctx.fillText(`星渊幸存者  ·  LV.${teamLv}  ·  得分 ${score}`, 44, 56);
+    ctx.textAlign = "right";
+    const joined = players.filter((p) => p.active).map((p) => `P${p.idx + 1}`).join(" + ");
+    ctx.fillStyle = "rgba(255,255,255,0.75)";
+    ctx.fillText(`在线战机: ${joined}  |  手机扫码可随时加入 P2–P4`, W - 44, 56);
+    ctx.textAlign = "left";
+
+    if (phase === "levelup") {
+      ctx.fillStyle = "rgba(6, 4, 16, 0.82)";
+      ctx.fillRect(0, 0, W, H);
+      ctx.textAlign = "center";
+      ctx.fillStyle = "#FFFFFF";
+      ctx.font = "800 50px -apple-system, sans-serif";
+      ctx.fillText(`全队升级 LV.${teamLv} — 选择战技`, W * 0.5, 250);
+      UPGRADES.forEach((u, idx) => {
+        const x = W * 0.5 + (idx - 1) * 440;
+        const y = 360;
+        const sel = idx === upgradeChoice;
+        ctx.fillStyle = sel ? "#FFFFFF" : "rgba(255,255,255,0.08)";
+        ctx.beginPath();
+        ctx.roundRect(x - 190, y, 380, 260, 26);
+        ctx.fill();
+        ctx.fillStyle = sel ? "#090B12" : "#FFFFFF";
+        ctx.font = "700 32px -apple-system, sans-serif";
+        ctx.fillText(u.title, x, y + 105);
+        ctx.fillStyle = sel ? "#334155" : "rgba(255,255,255,0.68)";
+        ctx.font = "500 23px -apple-system, sans-serif";
+        ctx.fillText(u.desc, x, y + 160);
+      });
+      ctx.fillStyle = "rgba(255,255,255,0.6)";
+      ctx.font = "500 24px -apple-system, sans-serif";
+      ctx.fillText("左右选择 · 按 A / 空格确认", W * 0.5, 720);
+      ctx.textAlign = "left";
+    } else if (phase === "gameover") {
+      ctx.fillStyle = "rgba(6, 4, 16, 0.75)";
+      ctx.fillRect(0, 0, W, H);
+      ctx.textAlign = "center";
+      ctx.fillStyle = "#FFFFFF";
+      ctx.font = "800 54px -apple-system, sans-serif";
+      ctx.fillText(`舰队阵亡 · 最终得分 ${score}`, W * 0.5, H * 0.5 - 20);
+      ctx.fillStyle = "#A855F7";
+      ctx.font = "600 30px -apple-system, sans-serif";
+      ctx.fillText("按 A / 空格 重新出击", W * 0.5, H * 0.5 + 50);
+      ctx.textAlign = "left";
+    }
+  }
+
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

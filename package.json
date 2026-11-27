@@ -1,0 +1,15 @@
+{
+  "name": "coraos-workspace",
+  "version": "3.0.0",
+  "private": true,
+  "bin": {
+    "cora": "./CrossHost/dist/cli/cora.js"
+  },
+  "scripts": {
+    "build": "npm --prefix TVWebUI run build && npm --prefix CrossHost run build",
+    "start": "npm --prefix CrossHost start",
+    "dev": "npm --prefix CrossHost run dev",
+    "test": "npm --prefix TVWebUI test",
+    "cora": "node CrossHost/dist/cli/cora.js"
+  }
+}

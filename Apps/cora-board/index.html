@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Cora 看板</title>
+  <style>
+    :root {
+      --u: min(calc(100vw / 1920), calc(100vh / 1080));
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: calc(64 * var(--u)) calc(90 * var(--u));
+      min-height: 100vh;
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+      color: rgba(255, 255, 255, 0.96);
+      background: radial-gradient(circle at 20% 10%, rgba(14, 165, 233, 0.28), transparent 45%),
+        radial-gradient(circle at 80% 80%, rgba(99, 102, 241, 0.22), transparent 50%),
+        #050507;
+    }
+    header {
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      margin-bottom: calc(44 * var(--u));
+    }
+    h1 {
+      margin: 0;
+      font-size: calc(57 * var(--u));
+      letter-spacing: -0.02em;
+    }
+    .sub {
+      margin-top: calc(10 * var(--u));
+      font-size: calc(25 * var(--u));
+      color: rgba(255, 255, 255, 0.62);
+    }
+    .actions {
+      display: flex;
+      gap: calc(16 * var(--u));
+    }
+    button {
+      font: inherit;
+      font-size: calc(26 * var(--u));
+      font-weight: 600;
+      color: rgba(255, 255, 255, 0.95);
+      background: rgba(255, 255, 255, 0.12);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      border-radius: 999px;
+      padding: calc(14 * var(--u)) calc(28 * var(--u));
+      cursor: pointer;
+    }
+    button:focus {
+      outline: none;
+      background: #fff;
+      color: #0b0b0f;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: calc(28 * var(--u));
+    }
+    .card {
+      padding: calc(28 * var(--u));
+      border-radius: calc(24 * var(--u));
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      backdrop-filter: blur(24px);
+      display: flex;
+      flex-direction: column;
+      gap: calc(12 * var(--u));
+    }
+    .tag {
+      align-self: flex-start;
+      font-size: calc(20 * var(--u));
+      padding: calc(4 * var(--u)) calc(14 * var(--u));
+      border-radius: 999px;
+      background: rgba(14, 165, 233, 0.24);
+      color: #7dd3fc;
+    }
+    .card-title {
+      font-size: calc(34 * var(--u));
+      font-weight: 700;
+    }
+    .card-note {
+      font-size: calc(24 * var(--u));
+      color: rgba(255, 255, 255, 0.68);
+      line-height: 1.4;
+      flex: 1;
+    }
+    .card-foot {
+      display: flex;
+      justify-content: flex-end;
+      margin-top: calc(8 * var(--u));
+    }
+    .empty {
+      padding: calc(80 * var(--u));
+      text-align: center;
+      font-size: calc(30 * var(--u));
+      color: rgba(255, 255, 255, 0.5);
+      border-radius: calc(24 * var(--u));
+      background: rgba(255, 255, 255, 0.03);
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>Cora 看板</h1>
+      <div class="sub">标准 CoraOS Web TVOS 应用示例 · 支持 AI 对话自动添加 / 删除卡片</div>
+    </div>
+    <div class="actions">
+      <button id="btn-sample" data-cora-focusable="true">+ 添加示例卡片</button>
+      <button id="btn-clear" data-cora-focusable="true">清空看板</button>
+      <button id="btn-exit" data-cora-focusable="true">返回桌面</button>
+    </div>
+  </header>
+  <main id="board"></main>
+
+  <script>
+    const KEY = "cora_board_cards_v1";
+    const DEFAULT_CARDS = [
+      { id: "c1", tag: "今晚片单", title: "银翼杀手 2049", note: "4K HDR10 + 杜比全景声源码直通" },
+      { id: "c2", tag: "客厅提醒", title: "按 Tab / ⌘K 随时呼出 Cora", note: "对 Cora 说“往看板加一张周末露营计划”即可自动写入" },
+      { id: "c3", tag: "CLI 提示", title: "./cora status", note: "终端原生控制全部 CoraOS 应用、焦点与播放进度" }
+    ];
+
+    function loadCards() {
+      try {
+        const raw = localStorage.getItem(KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) return parsed;
+        }
+      } catch (_) {}
+      return DEFAULT_CARDS.slice();
+    }
+
+    let cards = loadCards();
+
+    function saveAndRender() {
+      try { localStorage.setItem(KEY, JSON.stringify(cards)); } catch (_) {}
+      const root = document.getElementById("board");
+      if (!cards.length) {
+        root.innerHTML = `<div class="empty">看板为空 —— 让 Cora 帮你记几张卡片吧</div>`;
+      } else {
+        root.innerHTML = `<div class="grid">${cards.map((c) => `
+          <article class="card">
+            <span class="tag">${esc(c.tag || "备忘")}</span>
+            <div class="card-title">${esc(c.title)}</div>
+            <div class="card-note">${esc(c.note || "")}</div>
+            <div class="card-foot">
+              <button data-del="${esc(c.id)}" data-cora-focusable="true">完成移除</button>
+            </div>
+          </article>
+        `).join("")}</div>`;
+        root.querySelectorAll("[data-del]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            cards = cards.filter((x) => x.id !== btn.dataset.del);
+            saveAndRender();
+          });
+        });
+      }
+      if (window.CoraApp) {
+        window.CoraApp.setContext({ cardCount: cards.length, cards });
+      }
+    }
+
+    function esc(s) {
+      return String(s || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    }
+
+    document.getElementById("btn-sample").addEventListener("click", () => {
+      cards.unshift({
+        id: "c-" + Date.now().toString(36),
+        tag: "客厅备忘",
+        title: "AI Vibe Coding 新游戏",
+        note: "让 Cora 在游戏工坊写一个双人同屏打砖块"
+      });
+      saveAndRender();
+    });
+    document.getElementById("btn-clear").addEventListener("click", () => {
+      cards = [];
+      saveAndRender();
+    });
+    document.getElementById("btn-exit").addEventListener("click", () => {
+      window.CoraApp?.exit?.();
+    });
+
+    function registerCoraTools() {
+      if (!window.CoraApp) return;
+      window.CoraApp.setContext({ cardCount: cards.length, cards });
+      window.CoraApp.registerTool("list_cards", "读取 Cora 看板上的所有卡片", () => ({ ok: true, cards }));
+      window.CoraApp.registerTool(
+        "add_card",
+        "向 Cora 看板添加一张新卡片",
+        (args) => {
+          const title = String(args.title || "").trim();
+          if (!title) return { ok: false, error: "title 不能为空" };
+          const card = {
+            id: "c-" + Date.now().toString(36),
+            tag: String(args.tag || "AI 备忘"),
+            title,
+            note: String(args.note || "")
+          };
+          cards.unshift(card);
+          saveAndRender();
+          window.CoraApp?.toast?.(`已添加卡片：${title}`);
+          return { ok: true, card, total: cards.length };
+        },
+        {
+          title: { type: "string", description: "卡片标题", required: true },
+          tag: { type: "string", description: "分类标签（如 追剧、提醒、待办）" },
+          note: { type: "string", description: "详细内容" }
+        }
+      );
+      window.CoraApp.registerTool(
+        "remove_card",
+        "按标题或 ID 删除 Cora 看板上的卡片",
+        (args) => {
+          const q = String(args.query || "").trim().toLowerCase();
+          const before = cards.length;
+          cards = cards.filter((c) => c.id.toLowerCase() !== q && !c.title.toLowerCase().includes(q));
+          saveAndRender();
+          return { ok: true, removed: before - cards.length, remaining: cards.length };
+        },
+        { query: { type: "string", description: "卡片 ID 或标题关键词", required: true } }
+      );
+      window.CoraApp.registerTool("clear_cards", "清空 Cora 看板所有卡片", () => {
+        cards = [];
+        saveAndRender();
+        return { ok: true };
+      });
+    }
+
+    saveAndRender();
+    if (window.CoraApp) registerCoraTools();
+    window.addEventListener("cora:ready", registerCoraTools);
+  </script>
+</body>
+</html>

@@ -1,0 +1,11 @@
+{
+  "id": "neon-breaker",
+  "title": "霓虹星际弹球",
+  "subtitle": "1–2P 街机激光弹球 · 手机双人同屏协作破砖",
+  "author": "AI Arcade Studio",
+  "genre": "街机动作",
+  "players": "1-2P",
+  "cover": "/games/neon-breaker/cover.svg",
+  "tint": "#00D4FF",
+  "controlsHint": "方向键 / 左摇杆移动挡板 · 空格 / A 发射与磁力加速 · P2 随时加入"
+}

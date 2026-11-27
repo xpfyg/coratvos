@@ -1,0 +1,343 @@
+export interface NativeAudioTrack {
+  id: number;
+  label: string;
+  codec?: string;
+}
+
+export interface NativePlayerTick {
+  isActive: boolean;
+  isPlaying: boolean;
+  isBuffering: boolean;
+  currentTime: number;
+  duration: number;
+  playbackRate: number;
+  isBoosting2x: boolean;
+  audioTracks: NativeAudioTrack[];
+  selectedAudioTrack: number;
+  embeddedSubtitleText?: string | null;
+  error?: string | null;
+  engine?: "mpv" | "fallback";
+  fallbackStreamURL?: string | null;
+  audioOutputMode?: "passthrough" | "exclusive-pcm" | "pcm" | null;
+  audioOutputSummary?: string | null;
+}
+
+export type GamepadButtonName =
+  | "up"
+  | "down"
+  | "left"
+  | "right"
+  | "a"
+  | "b"
+  | "x"
+  | "y"
+  | "start"
+  | "select"
+  | "l1"
+  | "r1";
+
+export interface ConnectedPlayerInfo {
+  playerIndex: number;
+  clientId: string;
+  label: string;
+}
+
+export interface GameManifestItem {
+  id: string;
+  title: string;
+  subtitle?: string;
+  author?: string;
+  genre?: string;
+  players?: string;
+  url: string;
+  cover?: string;
+  tint?: string;
+  controlsHint?: string;
+  keymap?: Partial<Record<GamepadButtonName, string>>;
+  builtin?: boolean;
+}
+
+export interface InstalledAppEntry {
+  id: string;
+  name: string;
+  description?: string;
+  tint?: string;
+  version?: string;
+  author?: string;
+  entryUrl: string;
+  iconUrl?: string;
+}
+
+export type AIProviderType = "openai" | "anthropic" | "gemini";
+export type AIVisionMode = "auto" | "always" | "off";
+
+export interface AIConfigSnapshot {
+  provider: AIProviderType;
+  baseURL: string;
+  model: string;
+  hasApiKey: boolean;
+  maskedApiKey: string;
+  enableHostCli: boolean;
+  visionMode?: AIVisionMode;
+  systemPromptExtra: string;
+}
+
+export interface AIConfigUpdate {
+  provider?: AIProviderType;
+  baseURL?: string;
+  apiKey?: string;
+  model?: string;
+  enableHostCli?: boolean;
+  visionMode?: AIVisionMode;
+  systemPromptExtra?: string;
+}
+
+export interface AIToolTrace {
+  name: string;
+  args?: Record<string, unknown>;
+  status: "running" | "done" | "error";
+  summary?: string;
+}
+
+export interface AIChatMessage {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  ts: number;
+  tools?: AIToolTrace[];
+  error?: string;
+}
+
+export type CompanionMood = "idle" | "happy" | "curious" | "thinking" | "sleepy" | "surprised" | "peek";
+export type CompanionTrigger = "greeting" | "hesitation" | "pause" | "watch_along" | "say";
+export type TTSProvider = "off" | "mimo" | "doubao";
+
+export interface CompanionConfigSnapshot {
+  enabled: boolean;
+  proactive: boolean;
+  pausePeek: boolean;
+  watchAlong: boolean;
+  watchAlongIntervalMin: number;
+  ttsProvider: TTSProvider;
+  speakReplies: boolean;
+  mimo: { baseURL: string; model: string; voice: string; style: string; hasApiKey: boolean; maskedApiKey: string };
+  doubao: {
+    appId: string;
+    cluster: string;
+    voiceType: string;
+    speedRatio: number;
+    hasAccessToken: boolean;
+    maskedAccessToken: string;
+  };
+}
+
+export interface CompanionConfigUpdate {
+  enabled?: boolean;
+  proactive?: boolean;
+  pausePeek?: boolean;
+  watchAlong?: boolean;
+  watchAlongIntervalMin?: number;
+  ttsProvider?: TTSProvider;
+  speakReplies?: boolean;
+  mimo?: Partial<{ baseURL: string; apiKey: string; model: string; voice: string; style: string }>;
+  doubao?: Partial<{ appId: string; accessToken: string; cluster: string; voiceType: string; speedRatio: number }>;
+}
+
+export interface AIStreamEvent {
+  type: "thinking" | "tool_call" | "tool_result" | "assistant_message" | "error" | "done" | "companion";
+  runId: string;
+  tool?: string;
+  args?: Record<string, unknown>;
+  summary?: string;
+  ok?: boolean;
+  text?: string;
+  error?: string;
+  message?: AIChatMessage;
+  /** companion 事件 */
+  trigger?: CompanionTrigger;
+  mood?: CompanionMood;
+  speak?: boolean;
+  ttlMs?: number;
+}
+
+export interface UIRpcRequest {
+  reqId: string;
+  method: string;
+  params?: Record<string, unknown>;
+}
+
+export interface TVUserProfile {
+  id: string;
+  name: string;
+  color: string;
+  isKids: boolean;
+}
+
+export interface DisplayModeInfo {
+  id: string;
+  width: number;
+  height: number;
+  refreshHz: number;
+  label: string;
+  active: boolean;
+}
+
+export interface ExternalDriveInfo {
+  id: string;
+  name: string;
+  path: string;
+  kind: "usb" | "network" | "disk";
+  freeBytes: number | null;
+  totalBytes: number | null;
+}
+
+export interface NetworkDiagnosticsInfo {
+  hostname: string;
+  dnsServers: string[];
+  interfaces: Array<{ name: string; address: string; family: string }>;
+}
+
+export interface SystemLogEntry {
+  id: number;
+  ts: string;
+  level: "info" | "warn" | "error";
+  tag: string;
+  message: string;
+}
+
+export interface SpeedTestResult {
+  nasTarget: string;
+  nasMbps: number | null;
+  tmdbRttMs: number | null;
+  fanartRttMs: number | null;
+}
+
+export interface UpdateCheckResult {
+  currentCommit: string;
+  branch: string;
+  behindCount: number;
+  hasUpdate: boolean;
+  message: string;
+}
+
+export interface TVSystemPrefs {
+  overscanScale: number;
+  screensaverMinutes: number;
+  autoSleepMinutes: number;
+  uiSoundEnabled: boolean;
+  reduceMotion: boolean;
+  clock24h: boolean;
+  subtitleScale: number;
+  preferredAudioLang: "zh" | "en" | "orig";
+  preferredSubLang: "zh" | "en" | "off";
+  audioDelayMs: number;
+  proxyURL: string;
+  matchFrameRate: boolean;
+  matchDynamicRange: boolean;
+  cecEnabled: boolean;
+  cecPowerOnTv: boolean;
+  cecStandbyTv: boolean;
+  openAtLogin: boolean;
+  startupAppId: string;
+  profiles: TVUserProfile[];
+  activeProfileId: string;
+  pinCode: string;
+  pinLockSettings: boolean;
+}
+
+export interface SystemStorageInfo {
+  artworkCacheBytes: number;
+  artworkCacheCount: number;
+  diskFreeBytes: number | null;
+  diskTotalBytes: number | null;
+  mediaItemCount: number;
+  scrapeCacheCount: number;
+  negativeCacheCount: number;
+}
+
+export interface SystemStatusSnapshot {
+  platform: "darwin" | "win32" | "linux" | string;
+  arch: string;
+  deviceId?: string;
+  hostname: string;
+  serverURL: string;
+  mdnsURL?: string;
+  qrURL?: string;
+  lanIPs?: string[];
+  tvosMode: boolean;
+  connectedClients: number;
+  players: ConnectedPlayerInfo[];
+  mpvAvailable: boolean;
+  mpvVersion: string | null;
+  ffmpegAvailable: boolean;
+  hdrEnabled: boolean;
+  audioPassthrough: boolean;
+  audioDevice?: string;
+  passthroughDetail?: string;
+  volume?: number;
+  isMuted?: boolean;
+  audioDevices: Array<{ id: string; name: string; active: boolean; driver?: string; isHdmi?: boolean }>;
+  wifi: {
+    supported: boolean;
+    connectedSsid: string | null;
+    networks: Array<{ ssid: string; signal: number; secure: boolean; active: boolean }>;
+  };
+  bluetooth: {
+    supported: boolean;
+    devices: Array<{ mac: string; name: string; connected: boolean; paired: boolean }>;
+  };
+  cecSupported: boolean;
+  openAtLogin?: boolean;
+  networkInfo?: NetworkDiagnosticsInfo;
+  storage?: SystemStorageInfo;
+  prefs?: Partial<TVSystemPrefs>;
+}
+
+export interface FallbackVideoDirective {
+  action: "open" | "togglePlay" | "seek" | "seekDelta" | "setRate" | "setHold2x" | "stop";
+  url?: string;
+  startSeconds?: number;
+  time?: number;
+  delta?: number;
+  rate?: number;
+  active?: boolean;
+}
+
+/**
+ * 遥控器 / CoraOS 原生宿主下发的统一指令。
+ * - nav:     key = up | down | left | right | select | back
+ * - touch:   action = move | end，dx/dy 为手指相对触控板中心的位置（-1..1），用于焦点视差
+ * - player:  action = togglePlay | seekTo | seekDelta | holdRateStart | holdRateEnd
+ * - gamepad: playerIndex (0..3), button / pressed / axes
+ * - game:    action = menu | restart | exit
+ * - ai:      action = toggle | open | close | ask
+ * - home / open_channel / nas / bili / search …
+ */
+export interface RemoteCommand {
+  type: string;
+  key?: string;
+  action?: string;
+  value?: number;
+  dx?: number;
+  dy?: number;
+  sx?: number;
+  sy?: number;
+  playerIndex?: number;
+  button?: string;
+  pressed?: boolean;
+  axes?: [number, number];
+  gameId?: string;
+  url?: string;
+  stringValue?: string;
+  channelId?: string;
+  text?: string;
+  webdav?: {
+    name: string;
+    baseURL: string;
+    username: string;
+    password: string;
+    tmdbApiKey?: string;
+    fanartApiKey?: string;
+    selectedPaths?: string[];
+  };
+}

@@ -1,0 +1,10 @@
+{
+  "id": "cora-board",
+  "name": "Cora 看板",
+  "description": "AI 原生电视备忘与追剧清单看板，说一句话即可由 Cora 自动增删卡片。",
+  "tint": "#0EA5E9",
+  "version": "1.0.0",
+  "author": "CoraOS",
+  "entry": "index.html",
+  "icon": "icon.svg"
+}

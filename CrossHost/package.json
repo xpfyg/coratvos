@@ -1,0 +1,25 @@
+{
+  "name": "coraos-crosshost",
+  "version": "3.0.0",
+  "private": true,
+  "description": "CoraOS cross-platform AI-native TVOS host (Windows / macOS / Linux) powered by Electron + mpv",
+  "main": "dist/main.js",
+  "bin": {
+    "cora": "./dist/cli/cora.js"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "start": "electron dist/main.js",
+    "dev": "tsc -p tsconfig.json && electron dist/main.js"
+  },
+  "dependencies": {
+    "bonjour-service": "^1.2.1",
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/ws": "^8.5.13",
+    "electron": "^33.2.0",
+    "typescript": "^5.6.3"
+  }
+}

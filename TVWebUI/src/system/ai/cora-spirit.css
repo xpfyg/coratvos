@@ -1,0 +1,300 @@
+/* ────────────────────────────────────────────────────────────
+   Cora 流体光灵 —— 带灵动眼神的电视伴侣
+   与边缘光同源的极光色谱；只动合成层属性
+   ──────────────────────────────────────────────────────────── */
+
+.cora-spirit {
+  position: fixed;
+  z-index: 940;
+  top: calc(var(--safe-y) + 78 * var(--u));
+  right: var(--safe-x);
+  display: flex;
+  align-items: center;
+  gap: calc(18 * var(--u));
+  pointer-events: none;
+}
+
+.cora-spirit.is-floating {
+  top: calc(var(--safe-y) + 8 * var(--u));
+}
+
+/* ── 台词气泡 ─────────────────────────────── */
+.cora-spirit-bubble {
+  max-width: calc(620 * var(--u));
+  padding: calc(16 * var(--u)) calc(26 * var(--u));
+  border-radius: calc(30 * var(--u));
+  background: rgba(16, 16, 22, 0.5);
+  backdrop-filter: blur(26px) saturate(1.6);
+  -webkit-backdrop-filter: blur(26px) saturate(1.6);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.13),
+    0 calc(16 * var(--u)) calc(44 * var(--u)) rgba(0, 0, 0, 0.42);
+  color: var(--c-label-1);
+  font-size: calc(27 * var(--u));
+  line-height: 1.4;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+}
+
+/* ── 光灵本体 ─────────────────────────────── */
+.cora-orb {
+  --size: calc(76 * var(--u));
+  --look-x: 0;
+  --look-y: 0;
+  --amp: 0;
+  --spin: 7s;
+  --eye-w: calc(9 * var(--u));
+  --eye-h: calc(19 * var(--u));
+  --eye-gap: calc(13 * var(--u));
+  position: relative;
+  width: var(--size);
+  height: var(--size);
+  flex-shrink: 0;
+  animation: cora-float 5.2s ease-in-out infinite;
+  transition: filter 600ms var(--ease-out);
+}
+
+@keyframes cora-float {
+  0%,
+  100% {
+    translate: 0 0;
+  }
+  50% {
+    translate: 0 calc(-6 * var(--u));
+  }
+}
+
+.cora-orb-aura {
+  position: absolute;
+  inset: -45%;
+  border-radius: 50%;
+  background: conic-gradient(from var(--cora-angle, 0deg), #ff6ec4, #b26bff, #5b8cff, #37e2d5, #ffd36e, #ff6ec4);
+  filter: blur(calc(26 * var(--u)));
+  opacity: calc(0.38 + var(--amp) * 0.45);
+  animation: cora-spin calc(var(--spin) * 1.4) linear infinite;
+  transition: opacity 300ms var(--ease-out);
+}
+
+.cora-orb-body {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: 46% 54% 58% 42% / 48% 42% 58% 52%;
+  scale: calc(1 + var(--amp) * 0.12);
+  animation: cora-morph 9s ease-in-out infinite;
+  box-shadow:
+    inset 0 0 calc(14 * var(--u)) rgba(255, 255, 255, 0.35),
+    0 0 calc(22 * var(--u)) rgba(178, 107, 255, 0.55);
+  transition: scale 90ms linear;
+}
+
+@keyframes cora-morph {
+  0%,
+  100% {
+    border-radius: 46% 54% 58% 42% / 48% 42% 58% 52%;
+  }
+  25% {
+    border-radius: 56% 44% 46% 54% / 52% 58% 42% 48%;
+  }
+  50% {
+    border-radius: 42% 58% 54% 46% / 58% 46% 54% 42%;
+  }
+  75% {
+    border-radius: 52% 48% 42% 58% / 44% 54% 46% 56%;
+  }
+}
+
+.cora-orb-swirl {
+  position: absolute;
+  inset: -35%;
+  background: conic-gradient(from 0deg, #ff6ec4, #b26bff, #5b8cff, #37e2d5, #ffd36e, #ff7a59, #ff6ec4);
+  filter: blur(calc(8 * var(--u)));
+  animation: cora-rotate var(--spin) linear infinite;
+}
+
+@keyframes cora-rotate {
+  to {
+    rotate: 360deg;
+  }
+}
+
+.cora-orb-core {
+  position: absolute;
+  inset: 18%;
+  border-radius: 50%;
+  background: radial-gradient(circle at 50% 50%, rgba(255, 255, 255, 0.55), rgba(255, 255, 255, 0) 70%);
+  filter: blur(calc(6 * var(--u)));
+  mix-blend-mode: screen;
+}
+
+.cora-orb-sheen {
+  position: absolute;
+  top: 9%;
+  left: 18%;
+  width: 42%;
+  height: 26%;
+  border-radius: 50%;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.75), rgba(255, 255, 255, 0));
+  filter: blur(calc(2 * var(--u)));
+  opacity: 0.7;
+}
+
+/* ── 眼睛 ─────────────────────────────── */
+.cora-orb-eyes {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--eye-gap);
+  translate: calc(var(--look-x) * 11 * var(--u)) calc(var(--look-y) * 8 * var(--u));
+  transition:
+    translate 420ms var(--ease-spring),
+    rotate 400ms var(--ease-spring);
+}
+
+.cora-eye {
+  display: block;
+  width: var(--eye-w);
+  height: var(--eye-h);
+  border-radius: 999px;
+  background: #fff;
+  box-shadow: 0 0 calc(8 * var(--u)) rgba(255, 255, 255, 0.95);
+  transform-origin: center;
+  animation: cora-blink 5.4s infinite;
+  transition:
+    height 260ms var(--ease-spring),
+    width 260ms var(--ease-spring),
+    border-radius 260ms var(--ease-out),
+    background-color 200ms;
+}
+
+.cora-eye.is-right {
+  animation-delay: 0.04s;
+}
+
+@keyframes cora-blink {
+  0%,
+  91%,
+  100% {
+    transform: scaleY(1);
+  }
+  94% {
+    transform: scaleY(0.08);
+  }
+  97% {
+    transform: scaleY(1);
+  }
+}
+
+/* 注意到焦点移动：轻轻一跳 */
+.cora-orb.is-noticing .cora-orb-body {
+  scale: 1.07;
+}
+.cora-orb.is-noticing .cora-eye {
+  height: calc(var(--eye-h) * 1.12);
+}
+
+/* ── 情绪 ─────────────────────────────── */
+
+/* 开心：眼睛弯成 ∩ */
+.cora-orb[data-mood="happy"] .cora-eye {
+  height: calc(var(--eye-w) * 1.1);
+  width: calc(var(--eye-w) * 1.9);
+  background: transparent;
+  border: calc(3.5 * var(--u)) solid #fff;
+  border-bottom: 0;
+  border-radius: 999px 999px 0 0;
+  animation: none;
+}
+
+/* 好奇：歪头，一只眼睛更大 */
+.cora-orb[data-mood="curious"] .cora-orb-eyes {
+  rotate: -10deg;
+}
+.cora-orb[data-mood="curious"] .cora-eye.is-right {
+  height: calc(var(--eye-h) * 1.25);
+  width: calc(var(--eye-w) * 1.15);
+}
+
+/* 惊喜：圆眼 */
+.cora-orb[data-mood="surprised"] .cora-eye {
+  width: calc(var(--eye-w) * 1.5);
+  height: calc(var(--eye-w) * 1.5);
+}
+
+/* 思考：望向右上，流光加速 */
+.cora-orb[data-mood="thinking"] {
+  --spin: 1.8s;
+}
+.cora-orb[data-mood="thinking"] .cora-orb-eyes {
+  translate: calc(7 * var(--u)) calc(-7 * var(--u));
+}
+.cora-orb[data-mood="thinking"] .cora-eye {
+  height: calc(var(--eye-h) * 0.8);
+}
+
+/* 说话：眼睛略眯，随音量呼吸 */
+.cora-orb[data-mood="talking"] {
+  --spin: 3.2s;
+}
+.cora-orb[data-mood="talking"] .cora-eye {
+  height: calc(var(--eye-h) * (0.8 + var(--amp) * 0.25));
+}
+
+/* 探头：暂停凝视时的轻提示 */
+.cora-orb[data-mood="peek"] .cora-orb-eyes {
+  translate: calc(-8 * var(--u)) calc(5 * var(--u));
+}
+.cora-orb[data-mood="peek"] .cora-eye {
+  height: calc(var(--eye-h) * 0.85);
+}
+
+/* 打盹：眯成一条线，光变暗、浮动变慢 */
+.cora-orb[data-mood="sleepy"] {
+  --spin: 16s;
+  filter: saturate(0.6) brightness(0.8);
+  animation-duration: 8s;
+}
+.cora-orb[data-mood="sleepy"] .cora-eye {
+  height: calc(3 * var(--u));
+  animation: none;
+}
+.cora-orb[data-mood="sleepy"] .cora-orb-eyes {
+  translate: 0 calc(3 * var(--u));
+}
+
+.cora-orb-zzz {
+  position: absolute;
+  top: -18%;
+  right: -12%;
+  font-size: calc(22 * var(--u));
+  font-weight: 700;
+  color: rgba(255, 255, 255, 0.75);
+  animation: cora-zzz 2.8s ease-in-out infinite;
+}
+
+@keyframes cora-zzz {
+  0% {
+    opacity: 0;
+    translate: 0 0;
+    scale: 0.7;
+  }
+  40% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    translate: calc(10 * var(--u)) calc(-22 * var(--u));
+    scale: 1.2;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cora-orb,
+  .cora-orb-body,
+  .cora-orb-swirl,
+  .cora-orb-aura {
+    animation-duration: 30s;
+  }
+}

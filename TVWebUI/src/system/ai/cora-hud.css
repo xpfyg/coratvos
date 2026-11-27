@@ -1,0 +1,245 @@
+/* ────────────────────────────────────────────────────────────
+   Cora Edge Glow —— AI 原生唤起光环（参考 iOS Siri 边缘浮现）
+   不遮挡内容、没有对话框、没有历史记录
+   ──────────────────────────────────────────────────────────── */
+
+@property --cora-angle {
+  syntax: "<angle>";
+  initial-value: 0deg;
+  inherits: true;
+}
+
+.cora-edge {
+  position: fixed;
+  inset: 0;
+  z-index: 950;
+  pointer-events: none;
+  --cora-speed: 9s;
+  --cora-gradient: conic-gradient(
+    from var(--cora-angle),
+    #ff6ec4,
+    #b26bff,
+    #5b8cff,
+    #37e2d5,
+    #ffd36e,
+    #ff7a59,
+    #ff6ec4
+  );
+  animation: cora-spin var(--cora-speed) linear infinite;
+  transition: filter 600ms var(--ease-out);
+}
+
+/* 状态驱动的「情绪」：聆听舒缓 · 思考加速 · 执行脉动 · 回答柔和 · 出错转暖 */
+.cora-edge[data-phase="listening"] {
+  --cora-speed: 9s;
+}
+.cora-edge[data-phase="thinking"] {
+  --cora-speed: 2.8s;
+}
+.cora-edge[data-phase="acting"] {
+  --cora-speed: 1.9s;
+}
+.cora-edge[data-phase="speaking"] {
+  --cora-speed: 6s;
+}
+.cora-edge[data-phase="error"] {
+  --cora-speed: 5s;
+  --cora-gradient: conic-gradient(from var(--cora-angle), #ff453a, #ff9f0a, #ff6ec4, #ff453a);
+}
+
+@keyframes cora-spin {
+  to {
+    --cora-angle: 360deg;
+  }
+}
+
+/* 光环本体：conic 渐变 + 遮罩挖空，只保留贴边的一圈 */
+.cora-edge-ring {
+  position: absolute;
+  inset: 0;
+  padding: var(--cora-thick, calc(4 * var(--u)));
+  background: var(--cora-gradient);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+}
+
+.cora-edge-ring.is-line {
+  --cora-thick: calc(3 * var(--u));
+  opacity: 0.95;
+}
+
+/* 模糊层套在外层：先遮罩、后模糊，光才能向画面内侧自然晕开 */
+.cora-edge-blur {
+  position: absolute;
+  inset: 0;
+}
+
+.cora-edge-blur.is-glow {
+  filter: blur(calc(14 * var(--u)));
+  opacity: 0.9;
+}
+.cora-edge-blur.is-glow .cora-edge-ring {
+  --cora-thick: calc(12 * var(--u));
+}
+
+.cora-edge-blur.is-bloom {
+  filter: blur(calc(56 * var(--u)));
+  opacity: 0.55;
+  animation: cora-breathe 3.6s ease-in-out infinite;
+}
+.cora-edge-blur.is-bloom .cora-edge-ring {
+  --cora-thick: calc(44 * var(--u));
+}
+
+.cora-edge[data-phase="thinking"] .cora-edge-blur.is-bloom,
+.cora-edge[data-phase="acting"] .cora-edge-blur.is-bloom {
+  animation-duration: 1.4s;
+}
+
+@keyframes cora-breathe {
+  0%,
+  100% {
+    opacity: 0.42;
+  }
+  50% {
+    opacity: 0.72;
+  }
+}
+
+/* ── 底部：一行字 / 一枚输入胶囊 ─────────────────────────── */
+
+.cora-bottom-scrim {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 32vh;
+  z-index: 949;
+  pointer-events: none;
+  background: linear-gradient(to top, rgba(0, 0, 0, 0.62), rgba(0, 0, 0, 0.18) 55%, transparent);
+}
+
+.cora-bottom {
+  position: fixed;
+  left: 50%;
+  bottom: calc(var(--safe-y) + 6 * var(--u));
+  transform: translateX(-50%);
+  width: min(72vw, calc(1280 * var(--u)));
+  z-index: 951;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: calc(14 * var(--u));
+  pointer-events: none;
+}
+
+.cora-bottom > * {
+  pointer-events: auto;
+}
+
+.cora-echo {
+  font-size: calc(24 * var(--u));
+  color: var(--c-label-2);
+  letter-spacing: 0.01em;
+  text-align: center;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cora-line {
+  font-size: calc(32 * var(--u));
+  line-height: 1.4;
+  font-weight: 500;
+  color: var(--c-label-1);
+  text-align: center;
+  text-shadow: 0 calc(2 * var(--u)) calc(18 * var(--u)) rgba(0, 0, 0, 0.6);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  max-width: 100%;
+}
+
+.cora-line.is-answer {
+  font-size: calc(36 * var(--u));
+  font-weight: 600;
+}
+
+.cora-line.is-error {
+  color: #ffd2cc;
+}
+
+.cora-pill {
+  position: relative;
+  width: calc(760 * var(--u));
+  height: calc(76 * var(--u));
+  border-radius: 999px;
+  display: flex;
+  align-items: center;
+  gap: calc(18 * var(--u));
+  padding: 0 calc(30 * var(--u)) 0 calc(24 * var(--u));
+  background: rgba(16, 16, 22, 0.42);
+  backdrop-filter: blur(28px) saturate(1.6);
+  -webkit-backdrop-filter: blur(28px) saturate(1.6);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.12),
+    0 calc(18 * var(--u)) calc(48 * var(--u)) rgba(0, 0, 0, 0.45);
+}
+
+.cora-pill-orb {
+  width: calc(30 * var(--u));
+  height: calc(30 * var(--u));
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: conic-gradient(from var(--cora-angle), #ff6ec4, #b26bff, #5b8cff, #37e2d5, #ffd36e, #ff6ec4);
+  animation:
+    cora-spin 4s linear infinite,
+    cora-orb-pulse 2.4s ease-in-out infinite;
+  box-shadow: 0 0 calc(18 * var(--u)) rgba(178, 107, 255, 0.65);
+}
+
+@keyframes cora-orb-pulse {
+  0%,
+  100% {
+    transform: scale(0.88);
+  }
+  50% {
+    transform: scale(1.06);
+  }
+}
+
+.cora-pill input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--c-label-1);
+  font-family: var(--font-sans);
+  font-size: calc(30 * var(--u));
+  caret-color: #b26bff;
+}
+
+.cora-pill input::placeholder {
+  color: var(--c-label-3);
+}
+
+.cora-key-hint-anchor {
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cora-edge,
+  .cora-pill-orb {
+    animation-duration: 24s;
+  }
+  .cora-edge-blur.is-bloom {
+    animation: none;
+  }
+}

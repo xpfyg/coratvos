@@ -1,0 +1,4 @@
+# 蓝牙/USB 手柄与 HDMI-CEC 总线权限，确保 tvos 用户无感热插拔
+KERNEL=="uinput", MODE="0660", GROUP="input", OPTIONS+="static_node=uinput"
+KERNEL=="cec*", MODE="0660", GROUP="video"
+SUBSYSTEM=="input", ATTRS{name}=="*Controller*|*Gamepad*|*DualSense*|*Xbox*", MODE="0660", GROUP="input"

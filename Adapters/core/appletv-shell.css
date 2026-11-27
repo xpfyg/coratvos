@@ -1,0 +1,839 @@
+/* ==========================================================================
+   Apple TV+ (tvOS 18) Streaming Web Adapter Design System (`MacTVAdapterKit`)
+   ========================================================================== */
+
+#mactv-atv-shell {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483000;
+  background: #000000;
+  color: #f5f5f7;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang SC", "Helvetica Neue", sans-serif;
+  overflow: hidden;
+  user-select: none;
+  -webkit-font-smoothing: antialiased;
+}
+
+#mactv-atv-shell.hidden {
+  display: none !important;
+}
+
+#mactv-atv-shell * {
+  box-sizing: border-box;
+}
+
+/* --------------------------------------------------------------------------
+   1. Full-Bleed Dynamic Hero Backdrop Canvas (Crossfading Cinema Artwork)
+   -------------------------------------------------------------------------- */
+.atv-backdrop-stage {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100vw;
+  height: 82vh;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+  transition: opacity 0.45s ease;
+}
+
+.atv-backdrop-stage.dimmed {
+  opacity: 0.22;
+}
+
+.atv-backdrop-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 22%;
+  opacity: 0;
+  transform: scale(1.04);
+  filter: saturate(1.08) contrast(1.04);
+  transition: opacity 0.65s ease, transform 5.5s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.atv-backdrop-img.active {
+  opacity: 1;
+  transform: scale(1.0);
+}
+
+/* Multi-stop Apple TV+ Editorial Scrim Gradients */
+.atv-backdrop-scrim {
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(90deg, rgba(0, 0, 0, 0.88) 0%, rgba(0, 0, 0, 0.56) 38%, rgba(0, 0, 0, 0.12) 72%, rgba(0, 0, 0, 0.25) 100%),
+    linear-gradient(180deg, rgba(0, 0, 0, 0.52) 0%, rgba(0, 0, 0, 0.04) 26%, rgba(0, 0, 0, 0.35) 62%, #000000 96%);
+}
+
+/* --------------------------------------------------------------------------
+   2. tvOS Floating Translucent Pill Tab Bar (Top Center)
+   -------------------------------------------------------------------------- */
+.atv-top-bar {
+  position: fixed;
+  top: 28px;
+  left: 64px;
+  right: 64px;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  pointer-events: auto;
+}
+
+.atv-brand-lockup {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 18px;
+  border-radius: 999px;
+  background: rgba(24, 26, 32, 0.55);
+  backdrop-filter: blur(36px) saturate(180%);
+  -webkit-backdrop-filter: blur(36px) saturate(180%);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.atv-brand-name {
+  font-size: 19px;
+  font-weight: 800;
+  letter-spacing: -0.4px;
+  color: #fff;
+}
+
+.atv-brand-plus {
+  font-size: 12px;
+  font-weight: 800;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: var(--atv-accent, #fb7299);
+  color: #fff;
+  letter-spacing: 0.3px;
+}
+
+.atv-nav-capsule {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px;
+  border-radius: 999px;
+  background: rgba(30, 32, 38, 0.62);
+  backdrop-filter: blur(42px) saturate(190%);
+  -webkit-backdrop-filter: blur(42px) saturate(190%);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.45);
+}
+
+.atv-nav-pill {
+  padding: 9px 24px;
+  border-radius: 999px;
+  border: none;
+  background: transparent;
+  color: rgba(245, 245, 247, 0.68);
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.1px;
+  transition: all 0.22s var(--atv-spring);
+}
+
+.atv-nav-pill.active {
+  background: rgba(255, 255, 255, 0.18);
+  color: #ffffff;
+}
+
+.atv-nav-pill.mactv-focused {
+  background: #f5f5f7 !important;
+  color: #000000 !important;
+  transform: scale(1.06);
+  box-shadow: 0 8px 24px rgba(255, 255, 255, 0.28);
+}
+
+.atv-account-pill {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 16px 7px 9px;
+  border-radius: 999px;
+  background: rgba(30, 32, 38, 0.62);
+  backdrop-filter: blur(36px) saturate(180%);
+  -webkit-backdrop-filter: blur(36px) saturate(180%);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #f5f5f7;
+  font-size: 15px;
+  font-weight: 600;
+  transition: all 0.22s var(--atv-spring);
+}
+
+.atv-account-pill.mactv-focused {
+  background: #f5f5f7 !important;
+  color: #000 !important;
+  transform: scale(1.06);
+}
+
+.atv-account-avatar {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  object-fit: cover;
+  background: rgba(255, 255, 255, 0.18);
+}
+
+.atv-vip-tag {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, #fb7299, #ff9eb5);
+  color: #fff;
+}
+
+/* --------------------------------------------------------------------------
+   3. Main Vertical Scroll Viewport (Hero Stage + Shelves / Grid)
+   -------------------------------------------------------------------------- */
+.atv-main-scroller {
+  position: relative;
+  z-index: 10;
+  width: 100%;
+  height: 100vh;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scroll-behavior: smooth;
+  padding-bottom: 110px;
+}
+
+.atv-main-scroller::-webkit-scrollbar {
+  display: none;
+}
+
+/* Hero Editorial Stage */
+.atv-hero-section {
+  min-height: 62vh;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  padding: 110px 68px 34px;
+  position: relative;
+}
+
+.atv-hero-content {
+  max-width: 720px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.atv-hero-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 1.1px;
+  color: rgba(245, 245, 247, 0.78);
+}
+
+.atv-hero-eyebrow-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--atv-accent, #fb7299);
+}
+
+.atv-hero-title {
+  font-size: 46px;
+  font-weight: 800;
+  line-height: 1.14;
+  letter-spacing: -0.8px;
+  color: #ffffff;
+  text-shadow: 0 6px 28px rgba(0, 0, 0, 0.65);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  margin: 0;
+}
+
+.atv-hero-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: 15px;
+  font-weight: 600;
+  color: rgba(245, 245, 247, 0.82);
+}
+
+.atv-meta-badge {
+  padding: 3px 8px;
+  border-radius: 5px;
+  border: 1px solid rgba(255, 255, 255, 0.36);
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.3px;
+  color: #fff;
+}
+
+.atv-hero-desc {
+  font-size: 17px;
+  line-height: 1.48;
+  font-weight: 450;
+  color: rgba(245, 245, 247, 0.72);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  margin: 0;
+}
+
+.atv-hero-actions-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 8px;
+}
+
+.atv-hero-buttons {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.atv-cta-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 32px;
+  border-radius: 999px;
+  border: none;
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: -0.2px;
+  background: rgba(255, 255, 255, 0.16);
+  backdrop-filter: blur(28px);
+  -webkit-backdrop-filter: blur(28px);
+  color: #ffffff;
+  transition: all 0.24s var(--atv-spring);
+}
+
+.atv-cta-btn.primary {
+  background: rgba(245, 245, 247, 0.88);
+  color: #000000;
+}
+
+.atv-cta-btn.mactv-focused {
+  transform: scale(1.07);
+  background: #ffffff !important;
+  color: #000000 !important;
+  box-shadow: 0 14px 38px rgba(255, 255, 255, 0.34);
+}
+
+.atv-hero-dots {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.atv-hero-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.28);
+  border: none;
+  padding: 0;
+  transition: all 0.25s ease;
+}
+
+.atv-hero-dot.active {
+  width: 24px;
+  background: #ffffff;
+}
+
+/* --------------------------------------------------------------------------
+   4. Apple TV+ Horizontal Shelves & Specular Parallax Cards
+   -------------------------------------------------------------------------- */
+.atv-shelves-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 38px;
+  padding-top: 8px;
+}
+
+.atv-shelf {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.atv-shelf-header {
+  padding: 0 68px;
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+}
+
+.atv-shelf-title {
+  font-size: 23px;
+  font-weight: 700;
+  letter-spacing: -0.3px;
+  color: #f5f5f7;
+  margin: 0;
+}
+
+.atv-shelf-sub {
+  font-size: 14px;
+  font-weight: 500;
+  color: rgba(245, 245, 247, 0.48);
+}
+
+.atv-shelf-track {
+  display: flex;
+  gap: 26px;
+  overflow-x: auto;
+  overflow-y: visible;
+  padding: 18px 68px 28px;
+  scroll-behavior: smooth;
+}
+
+.atv-shelf-track::-webkit-scrollbar {
+  display: none;
+}
+
+/* Universal Apple TV+ Card (16:9 Widescreen & 2:3 Cinema Poster) */
+.atv-card {
+  flex: 0 0 auto;
+  width: 332px;
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  position: relative;
+  opacity: 0.86;
+  transition: opacity 0.24s ease, transform 0.28s var(--atv-spring);
+}
+
+.atv-card.poster-card {
+  width: 224px;
+}
+
+.atv-card-artwork {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: 16px;
+  overflow: hidden;
+  background: #161820;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.5);
+  transition: transform 0.28s var(--atv-spring),
+              box-shadow 0.28s var(--atv-spring);
+}
+
+.atv-card.poster-card .atv-card-artwork {
+  aspect-ratio: 2 / 3;
+  border-radius: 18px;
+}
+
+.atv-card-artwork img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  transition: transform 0.38s var(--atv-spring);
+}
+
+/* Subtle Apple TV+ Specular Glass Sheen on Focus */
+.atv-card-artwork::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.24) 0%, rgba(255, 255, 255, 0.04) 36%, transparent 56%);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.26s ease;
+}
+
+.atv-card.mactv-focused {
+  opacity: 1;
+  z-index: 25;
+}
+
+.atv-card.mactv-focused .atv-card-artwork {
+  transform: scale(1.075) translateY(-6px);
+  box-shadow: 0 28px 56px -8px rgba(0, 0, 0, 0.88),
+              0 0 0 3px rgba(255, 255, 255, 0.96);
+}
+
+.atv-card.mactv-focused .atv-card-artwork::after {
+  opacity: 1;
+}
+
+.atv-card-badge-br {
+  position: absolute;
+  right: 10px;
+  bottom: 9px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.72);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  color: rgba(255, 255, 255, 0.95);
+  font-size: 12.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.atv-card-badge-tl {
+  position: absolute;
+  left: 10px;
+  top: 10px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.68);
+  backdrop-filter: blur(12px);
+  color: #fff;
+  font-size: 11.5px;
+  font-weight: 700;
+}
+
+.atv-card-info {
+  padding: 2px 4px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  transition: transform 0.28s var(--atv-spring);
+}
+
+.atv-card.mactv-focused .atv-card-info {
+  transform: translateY(2px);
+}
+
+.atv-card-title {
+  font-size: 16.5px;
+  font-weight: 600;
+  line-height: 1.34;
+  color: rgba(245, 245, 247, 0.85);
+  display: -webkit-box;
+  -webkit-line-clamp: 1;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.atv-card.mactv-focused .atv-card-title {
+  color: #ffffff;
+  -webkit-line-clamp: 2;
+}
+
+.atv-card-sub {
+  font-size: 13.5px;
+  font-weight: 500;
+  color: rgba(245, 245, 247, 0.48);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Non-Home Grid Layout (Popular / Dynamic / History / Search) */
+.atv-grid-page {
+  padding: 118px 68px 80px;
+  display: flex;
+  flex-direction: column;
+  gap: 26px;
+}
+
+.atv-grid-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.atv-grid-heading {
+  font-size: 34px;
+  font-weight: 800;
+  letter-spacing: -0.6px;
+  margin: 0;
+}
+
+.atv-bento-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 34px 28px;
+}
+
+.atv-bento-grid .atv-card {
+  width: 100%;
+}
+
+@media (max-width: 1440px) {
+  .atv-bento-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+.atv-empty-state {
+  grid-column: 1 / -1;
+  padding: 110px 24px;
+  text-align: center;
+  font-size: 21px;
+  font-weight: 500;
+  color: rgba(245, 245, 247, 0.55);
+}
+
+/* Search Input Bar on Search Tab */
+.atv-search-bar {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  max-width: 740px;
+  padding: 14px 24px;
+  border-radius: 18px;
+  background: rgba(255, 255, 255, 0.09);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+}
+
+.atv-search-input {
+  flex: 1;
+  background: transparent;
+  border: none;
+  outline: none;
+  color: #fff;
+  font-size: 22px;
+  font-weight: 600;
+}
+
+/* ==========================================================================
+   5. Apple TV+ Native-Style Cinema Player HUD & Up-Next / Episodes Drawer
+   ========================================================================== */
+#mactv-cinema-hud {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483500;
+  pointer-events: none;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang SC", sans-serif;
+  color: #f5f5f7;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+}
+
+#mactv-cinema-hud.hidden {
+  display: none !important;
+}
+
+.atv-player-scrim {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(0, 0, 0, 0.42) 0%, transparent 24%, transparent 52%, rgba(0, 0, 0, 0.86) 100%);
+  opacity: 0;
+  transition: opacity 0.32s ease;
+}
+
+#mactv-cinema-hud.osd-visible .atv-player-scrim,
+#mactv-cinema-hud.drawer-open .atv-player-scrim {
+  opacity: 1;
+}
+
+/* Standard Scrubber Bar (Apple TV+ Minimalist Frosted Timeline) */
+.atv-player-osd {
+  position: relative;
+  z-index: 2;
+  padding: 0 76px 52px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  opacity: 0;
+  transform: translateY(16px);
+  transition: opacity 0.28s ease, transform 0.32s var(--atv-spring);
+}
+
+#mactv-cinema-hud.osd-visible:not(.drawer-open) .atv-player-osd {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.atv-osd-meta-row {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 24px;
+}
+
+.atv-osd-titles {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-width: 75%;
+}
+
+.atv-osd-sub {
+  font-size: 15px;
+  font-weight: 600;
+  color: rgba(245, 245, 247, 0.68);
+}
+
+.atv-osd-main-title {
+  font-size: 28px;
+  font-weight: 700;
+  letter-spacing: -0.4px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.atv-osd-badges {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.atv-osd-pill {
+  padding: 5px 12px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.16);
+  backdrop-filter: blur(20px);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.atv-timeline-track {
+  width: 100%;
+  height: 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.24);
+  overflow: hidden;
+  position: relative;
+}
+
+.atv-timeline-fill {
+  height: 100%;
+  width: 0%;
+  border-radius: 999px;
+  background: #ffffff;
+  transition: width 0.2s linear;
+}
+
+.atv-osd-time-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 14px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: rgba(245, 245, 247, 0.72);
+}
+
+.atv-osd-hint {
+  font-size: 13px;
+  color: rgba(245, 245, 247, 0.52);
+}
+
+/* Swipe-Down / Press-Down Translucent Cinema Drawer (Episodes / Related / Controls) */
+.atv-player-drawer {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 5;
+  padding: 28px 68px 44px;
+  background: rgba(16, 18, 24, 0.84);
+  backdrop-filter: blur(46px) saturate(190%);
+  -webkit-backdrop-filter: blur(46px) saturate(190%);
+  border-top: 1px solid rgba(255, 255, 255, 0.14);
+  transform: translateY(104%);
+  opacity: 0;
+  pointer-events: none;
+  transition: transform 0.34s var(--atv-spring), opacity 0.26s ease;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+#mactv-cinema-hud.drawer-open .atv-player-drawer {
+  transform: translateY(0);
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.atv-drawer-tabs {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.atv-drawer-tab-group {
+  display: flex;
+  gap: 10px;
+}
+
+.atv-drawer-tab {
+  padding: 8px 20px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.07);
+  color: rgba(245, 245, 247, 0.75);
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.atv-drawer-tab.active {
+  background: rgba(255, 255, 255, 0.22);
+  color: #fff;
+}
+
+.atv-drawer-tab.mactv-focused {
+  background: #ffffff !important;
+  color: #000000 !important;
+  transform: scale(1.06);
+}
+
+.atv-drawer-track {
+  display: flex;
+  gap: 20px;
+  overflow-x: auto;
+  padding: 12px 6px 14px;
+  scroll-behavior: smooth;
+}
+
+.atv-drawer-track::-webkit-scrollbar {
+  display: none;
+}
+
+.atv-ep-chip {
+  flex: 0 0 auto;
+  min-width: 210px;
+  max-width: 280px;
+  padding: 16px 20px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: #f5f5f7;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  text-align: left;
+  transition: all 0.22s var(--atv-spring);
+}
+
+.atv-ep-chip.current {
+  border-color: var(--atv-accent, #fb7299);
+  background: rgba(251, 114, 153, 0.18);
+}
+
+.atv-ep-chip.mactv-focused {
+  background: #ffffff !important;
+  color: #000000 !important;
+  transform: scale(1.06);
+}
+
+.atv-ep-chip small {
+  font-size: 12px;
+  opacity: 0.65;
+}
+
+.atv-ep-chip strong {
+  font-size: 15px;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}

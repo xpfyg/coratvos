@@ -1,0 +1,10 @@
+// 允许 tvos 用户无需密码通过 logind 休眠、重启、关机，并管理 NetworkManager 与蓝牙
+polkit.addRule(function(action, subject) {
+    if (subject.user == "tvos" && (
+        action.id.indexOf("org.freedesktop.login1.") === 0 ||
+        action.id.indexOf("org.freedesktop.NetworkManager.") === 0 ||
+        action.id.indexOf("org.bluez.") === 0
+    )) {
+        return polkit.Result.YES;
+    }
+});

@@ -1,0 +1,1 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 480"><defs><filter id="s" x="-30%" y="-30%" width="160%" height="160%"><feDropShadow dx="0" dy="10" stdDeviation="14" flood-color="#001433" flood-opacity=".45"/></filter></defs><path filter="url(#s)" d="M362 168c0-14 15-23 27-16l124 72c12 7 12 25 0 32l-124 72c-12 7-27-2-27-16z" fill="#fff"/></svg>

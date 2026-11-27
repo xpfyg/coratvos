@@ -1,0 +1,11 @@
+{
+  "id": "astro-survivors",
+  "title": "星渊幸存者",
+  "subtitle": "1–4P 多人同屏科幻肉鸽 · 手机扫码化身 P1–P4 战机",
+  "author": "AI Arcade Studio",
+  "genre": "多人肉鸽弹幕",
+  "players": "1-4P",
+  "cover": "/games/astro-survivors/cover.svg",
+  "tint": "#A855F7",
+  "controlsHint": "左摇杆 / 方向键 / WASD 走位 · A / 空格释放脉冲冲击波 · 支持 4 部手机同屏"
+}

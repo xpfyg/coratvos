@@ -1,0 +1,113 @@
+/* ==========================================================================
+   CoraOS Design Tokens · 「暗场玻璃 Cinema Noir Glass」
+   所有尺寸以 1920×1080 设计画布为基准，通过 --u 等比缩放。
+   应用代码禁止硬编码 px，统一使用 calc(N * var(--u)) 或下列变量。
+   ========================================================================== */
+:root {
+  /* ---- 画布单位：按 1920×1080 等比适配，非 16:9 窗口取较小边，保证完整可见 ---- */
+  --u: min(calc(100vw / 1920), calc(100vh / 1080));
+  --safe-x: calc(90 * var(--u));
+  --safe-y: calc(60 * var(--u));
+
+  /* ---- 字号（tvOS HIG 1080p） ---- */
+  --fs-title1: calc(76 * var(--u));
+  --fs-title2: calc(57 * var(--u));
+  --fs-title3: calc(48 * var(--u));
+  --fs-headline: calc(38 * var(--u));
+  --fs-callout: calc(31 * var(--u));
+  --fs-body: calc(29 * var(--u));
+  --fs-caption: calc(25 * var(--u));
+  --fs-footnote: calc(23 * var(--u));
+
+  --fw-regular: 400;
+  --fw-medium: 500;
+  --fw-semibold: 600;
+  --fw-bold: 700;
+  --fw-heavy: 800;
+
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "PingFang SC",
+    "Helvetica Neue", sans-serif;
+  --font-rounded: ui-rounded, "SF Pro Rounded", -apple-system, "PingFang SC", sans-serif;
+
+  /* ---- 颜色 ---- */
+  --c-canvas: #050507;
+  --c-elevated: #101014;
+  --c-label-1: rgba(255, 255, 255, 0.96);
+  --c-label-2: rgba(255, 255, 255, 0.62);
+  --c-label-3: rgba(255, 255, 255, 0.38);
+  --c-label-4: rgba(255, 255, 255, 0.18);
+  --c-hairline: rgba(255, 255, 255, 0.1);
+  --c-focus: #ffffff;
+  --c-on-focus: #0b0b0f;
+  --c-positive: #30d158;
+  --c-warning: #ff9f0a;
+  --c-critical: #ff453a;
+  --c-rating: #ffd60a;
+
+  /* 环境色（RGB 三元组），由当前焦点内容动态写入 */
+  --ambient: 28 32 48;
+
+  /* ---- 材质 ---- */
+  --glass-thin-bg: rgba(255, 255, 255, 0.07);
+  --glass-thin-blur: blur(30px) saturate(170%);
+  --glass-regular-bg: rgba(44, 44, 52, 0.55);
+  --glass-regular-blur: blur(50px) saturate(180%);
+  --glass-thick-bg: rgba(18, 18, 22, 0.78);
+  --glass-thick-blur: blur(70px) saturate(160%);
+  --glass-edge: inset 0 1px 0 rgba(255, 255, 255, 0.14), inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+
+  /* ---- 圆角 ---- */
+  --r-icon: calc(24 * var(--u));
+  --r-card: calc(20 * var(--u));
+  --r-poster: calc(16 * var(--u));
+  --r-sheet: calc(40 * var(--u));
+  --r-control: calc(14 * var(--u));
+  --r-pill: 999px;
+
+  /* ---- 间距（8pt 网格） ---- */
+  --s-1: calc(8 * var(--u));
+  --s-2: calc(16 * var(--u));
+  --s-3: calc(24 * var(--u));
+  --s-4: calc(32 * var(--u));
+  --s-5: calc(40 * var(--u));
+  --s-6: calc(48 * var(--u));
+  --s-8: calc(64 * var(--u));
+  --s-10: calc(80 * var(--u));
+  --s-12: calc(96 * var(--u));
+
+  /* ---- 阴影 / 抬升 ---- */
+  --elev-rest: 0 calc(8 * var(--u)) calc(20 * var(--u)) rgba(0, 0, 0, 0.35);
+  --elev-focus: 0 calc(34 * var(--u)) calc(64 * var(--u)) rgba(0, 0, 0, 0.55),
+    0 calc(10 * var(--u)) calc(22 * var(--u)) rgba(0, 0, 0, 0.35);
+
+  /* ---- 焦点 ---- */
+  --focus-scale: 1.12;
+  --focus-scale-small: 1.06;
+  --tilt-max: 8deg;
+
+  /* ---- 动效（CSS 侧，与 motion/tokens.ts 一致） ---- */
+  --ease-spring: cubic-bezier(0.2, 0.9, 0.25, 1.06);
+  --ease-out: cubic-bezier(0.32, 0.72, 0, 1);
+  --ease-inout: cubic-bezier(0.65, 0, 0.35, 1);
+  --dur-focus: 260ms;
+  --dur-fade: 320ms;
+  --dur-ambient: 900ms;
+
+  /* ---- 图标规格 ---- */
+  --icon-w: calc(320 * var(--u));
+  --icon-h: calc(192 * var(--u));
+  --icon-gap-x: calc(40 * var(--u));
+  --icon-gap-y: calc(88 * var(--u));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dur-focus: 120ms;
+    --tilt-max: 0deg;
+  }
+}
+
+html[data-reduce-motion="true"] {
+  --dur-focus: 120ms;
+  --tilt-max: 0deg;
+}

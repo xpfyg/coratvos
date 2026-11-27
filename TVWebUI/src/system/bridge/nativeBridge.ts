@@ -1,0 +1,657 @@
+import { isUiSoundEnabled, playWebUiSound } from "../prefs/systemPrefs";
+import type {
+  AIChatMessage,
+  AIConfigSnapshot,
+  AIConfigUpdate,
+  AIStreamEvent,
+  CompanionConfigSnapshot,
+  CompanionConfigUpdate,
+  CompanionMood,
+  CompanionTrigger,
+  TTSProvider,
+  DisplayModeInfo,
+  ExternalDriveInfo,
+  FallbackVideoDirective,
+  GameManifestItem,
+  InstalledAppEntry,
+  NativePlayerTick,
+  NetworkDiagnosticsInfo,
+  RemoteCommand,
+  SpeedTestResult,
+  SystemLogEntry,
+  SystemStatusSnapshot,
+  TVSystemPrefs,
+  UIRpcRequest,
+  UpdateCheckResult
+} from "./types";
+
+export type {
+  AIChatMessage,
+  AIConfigSnapshot,
+  AIConfigUpdate,
+  AIProviderType,
+  AIVisionMode,
+  AIStreamEvent,
+  AIToolTrace,
+  ConnectedPlayerInfo,
+  DisplayModeInfo,
+  ExternalDriveInfo,
+  FallbackVideoDirective,
+  GameManifestItem,
+  GamepadButtonName,
+  InstalledAppEntry,
+  NativeAudioTrack,
+  NativePlayerTick,
+  NetworkDiagnosticsInfo,
+  RemoteCommand,
+  SpeedTestResult,
+  SystemLogEntry,
+  SystemStatusSnapshot,
+  SystemStorageInfo,
+  TVSystemPrefs,
+  TVUserProfile,
+  UIRpcRequest,
+  UpdateCheckResult,
+  CompanionConfigSnapshot,
+  CompanionConfigUpdate,
+  CompanionMood,
+  CompanionTrigger,
+  TTSProvider
+} from "./types";
+
+interface ElectronCoraHost {
+  postMessage: (msg: Record<string, unknown>) => void;
+  onRemote?: (fn: (cmd: RemoteCommand) => void) => () => void;
+  onPlayerTick?: (fn: (tick: NativePlayerTick) => void) => () => void;
+  onLocalFolder?: (fn: (folder: { name: string; path: string }) => void) => () => void;
+  onFallbackVideo?: (fn: (dir: FallbackVideoDirective) => void) => () => void;
+  onAIEvent?: (fn: (ev: AIStreamEvent) => void) => () => void;
+  onUIRpcRequest?: (fn: (req: UIRpcRequest) => void) => () => void;
+  sendUIRpcResponse?: (resp: { reqId: string; result?: unknown; error?: string }) => void;
+}
+
+declare global {
+  interface Window {
+    coraHost?: ElectronCoraHost;
+    __CORA_ON_REMOTE__?: (cmd: RemoteCommand) => void;
+    __CORA_ON_PLAYER_TICK__?: (tick: NativePlayerTick) => void;
+    __CORA_ON_LOCAL_FOLDER__?: (folder: { name: string; path: string }) => void;
+    __CORA_FALLBACK_VIDEO__?: (dir: FallbackVideoDirective) => void;
+    __CORA_ON_AI_EVENT__?: (ev: AIStreamEvent) => void;
+  }
+}
+
+type RemoteListener = (cmd: RemoteCommand) => void;
+type TickListener = (tick: NativePlayerTick) => void;
+type FolderListener = (folder: { name: string; path: string }) => void;
+type FallbackListener = (dir: FallbackVideoDirective) => void;
+type AIEventListener = (ev: AIStreamEvent) => void;
+type UIRpcHandler = (req: UIRpcRequest) => Promise<unknown> | unknown;
+
+const remoteListeners = new Set<RemoteListener>();
+const tickListeners = new Set<TickListener>();
+const folderListeners = new Set<FolderListener>();
+const fallbackListeners = new Set<FallbackListener>();
+const aiEventListeners = new Set<AIEventListener>();
+let uiRpcHandler: UIRpcHandler | null = null;
+
+const emitRemote = (cmd: RemoteCommand) => {
+  for (const fn of remoteListeners) fn(cmd);
+};
+const emitTick = (tick: NativePlayerTick) => {
+  for (const fn of tickListeners) fn(tick);
+};
+const emitFolder = (folder: { name: string; path: string }) => {
+  for (const fn of folderListeners) fn(folder);
+};
+const emitFallback = (dir: FallbackVideoDirective) => {
+  for (const fn of fallbackListeners) fn(dir);
+};
+const emitAIEvent = (ev: AIStreamEvent) => {
+  for (const fn of aiEventListeners) fn(ev);
+};
+
+if (typeof window !== "undefined") {
+  window.__CORA_ON_REMOTE__ = emitRemote;
+  window.__CORA_ON_PLAYER_TICK__ = emitTick;
+  window.__CORA_ON_LOCAL_FOLDER__ = emitFolder;
+  window.__CORA_FALLBACK_VIDEO__ = emitFallback;
+  window.__CORA_ON_AI_EVENT__ = emitAIEvent;
+
+  window.coraHost?.onRemote?.(emitRemote);
+  window.coraHost?.onPlayerTick?.(emitTick);
+  window.coraHost?.onLocalFolder?.(emitFolder);
+  window.coraHost?.onFallbackVideo?.(emitFallback);
+  window.coraHost?.onAIEvent?.(emitAIEvent);
+  window.coraHost?.onUIRpcRequest?.(async (req) => {
+    try {
+      const result = uiRpcHandler ? await uiRpcHandler(req) : null;
+      window.coraHost?.sendUIRpcResponse?.({ reqId: req.reqId, result });
+    } catch (err) {
+      window.coraHost?.sendUIRpcResponse?.({
+        reqId: req.reqId,
+        error: err instanceof Error ? err.message : String(err)
+      });
+    }
+  });
+}
+
+/** 是否运行在 CoraOS 跨平台原生宿主中 */
+export const isNativeHost = (): boolean => typeof window !== "undefined" && !!window.coraHost;
+
+function postNative(type: string, payload: Record<string, unknown> = {}) {
+  if (typeof window === "undefined") return;
+  const msg = { type, ...payload };
+  window.coraHost?.postMessage(msg);
+}
+
+export type RemoteScene =
+  | "launcher"
+  | "nas.browse"
+  | "nas.play"
+  | "game.browse"
+  | "game.play"
+  | "app.installed"
+  | "settings";
+
+export interface RemoteSyncParams {
+  scene: RemoteScene;
+  activeAppName: string;
+  player?: {
+    title?: string;
+    duration?: number;
+    currentTime?: number;
+    paused?: boolean;
+    subtitlesEnabled?: boolean;
+  };
+  webdavServers?: Array<{ id: string; name: string; baseURL: string; username: string }>;
+}
+
+export const NativeBridge = {
+  sound(kind: "focus" | "select" | "back" = "focus") {
+    if (!isUiSoundEnabled()) return;
+    playWebUiSound(kind);
+    postNative("sound", { kind });
+  },
+
+  openExternalChannel(channelId: string) {
+    postNative("openExternalChannel", { channelId });
+  },
+
+  toggleFullscreen() {
+    postNative("toggleFullscreen");
+  },
+
+  pickLocalFolder() {
+    postNative("pickLocalFolder");
+  },
+
+  sendHostKeyEvent(ev: { type: "keyDown" | "keyUp"; keyCode: string }) {
+    postNative("sendHostKeyEvent", ev);
+  },
+
+  reportFallbackTelemetry(payload: {
+    isActive: boolean;
+    isPlaying: boolean;
+    isBuffering: boolean;
+    currentTime: number;
+    duration: number;
+    playbackRate: number;
+    isBoosting2x: boolean;
+    error?: string | null;
+  }) {
+    postNative("fallbackPlayer.telemetry", payload);
+  },
+
+  /** 底层 mpv / ffmpeg 硬解播放器 */
+  player: {
+    open(url: string, authHeader?: string, startSeconds = 0) {
+      postNative("nativePlayer.open", { url, authHeader: authHeader || "", startSeconds });
+    },
+    togglePlay() {
+      postNative("nativePlayer.togglePlay");
+    },
+    seek(time: number) {
+      postNative("nativePlayer.seek", { time });
+    },
+    seekDelta(delta: number) {
+      postNative("nativePlayer.seekDelta", { delta });
+    },
+    setRate(rate: number) {
+      postNative("nativePlayer.setRate", { rate });
+    },
+    setHold2x(active: boolean) {
+      postNative("nativePlayer.setHold2x", { active });
+    },
+    selectAudio(index: number) {
+      postNative("nativePlayer.selectAudio", { index });
+    },
+    stop() {
+      postNative("nativePlayer.stop");
+    }
+  },
+
+  syncRemoteState(params: RemoteSyncParams) {
+    postNative("syncState", {
+      scene: params.scene,
+      activeAppName: params.activeAppName,
+      player: params.player || {},
+      webdavServers: (params.webdavServers || []).map((s) => ({
+        id: s.id,
+        name: s.name,
+        baseURL: s.baseURL,
+        username: s.username
+      }))
+    });
+  },
+
+  /** CoraOS 可安装 Web 应用包管理（Apps/<id>/） */
+  apps: {
+    async listInstalled(): Promise<InstalledAppEntry[]> {
+      try {
+        const res = await fetch("/api/apps");
+        if (!res.ok) return [];
+        const data = (await res.json()) as { apps?: InstalledAppEntry[] };
+        return Array.isArray(data.apps) ? data.apps : [];
+      } catch {
+        return [];
+      }
+    },
+    openFolder() {
+      postNative("openAppsFolder");
+    }
+  },
+
+  /** Cora AI Agent 与系统级控制 */
+  /** Cora 电视伴侣：主动互动触发、语音大模型播报（MiMo / 豆包）、长期记忆 */
+  companion: {
+    async getConfig(): Promise<CompanionConfigSnapshot> {
+      const res = await fetch("/api/ai/companion/config");
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return res.json();
+    },
+    async saveConfig(patch: CompanionConfigUpdate): Promise<{ ok: boolean; config: CompanionConfigSnapshot }> {
+      const res = await fetch("/api/ai/companion/config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(patch)
+      });
+      return res.json();
+    },
+    async trigger(trigger: CompanionTrigger, context: Record<string, unknown> = {}): Promise<{ ok: boolean; text?: string; reason?: string }> {
+      const res = await fetch("/api/ai/companion/trigger", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ trigger, context })
+      });
+      return res.json();
+    },
+    async tts(spec: {
+      text: string;
+      mood?: CompanionMood;
+      purpose?: "reply" | "companion" | "test";
+      provider?: TTSProvider;
+    }): Promise<{ ok: boolean; mimeType?: string; base64?: string; error?: string; skipped?: boolean }> {
+      const res = await fetch("/api/ai/tts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(spec)
+      });
+      return res.json();
+    },
+    async forgetMemory(): Promise<{ ok: boolean }> {
+      const res = await fetch("/api/ai/memory/forget", { method: "POST" });
+      return res.json();
+    }
+  },
+
+  ai: {
+    async getConfig(): Promise<AIConfigSnapshot> {
+      const res = await fetch("/api/ai/config");
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return res.json();
+    },
+    async saveConfig(patch: AIConfigUpdate): Promise<{ ok: boolean; config: AIConfigSnapshot }> {
+      const res = await fetch("/api/ai/config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(patch)
+      });
+      return res.json();
+    },
+    async testConnection(patch?: AIConfigUpdate): Promise<{ ok: boolean; reply?: string; error?: string }> {
+      const res = await fetch("/api/ai/test", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(patch || {})
+      });
+      return res.json();
+    },
+    async getHistory(): Promise<{ messages: AIChatMessage[]; running: boolean }> {
+      const res = await fetch("/api/ai/history");
+      if (!res.ok) return { messages: [], running: false };
+      return res.json();
+    },
+    async clearHistory(): Promise<{ ok: boolean }> {
+      const res = await fetch("/api/ai/clear", { method: "POST" });
+      return res.json();
+    },
+    async sendMessage(
+      text: string,
+      opts?: { includeScreen?: boolean }
+    ): Promise<{ ok: boolean; message?: AIChatMessage; error?: string }> {
+      const res = await fetch("/api/ai/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text, includeScreen: opts?.includeScreen })
+      });
+      return res.json();
+    },
+    /** 边缘光状态：visible=光环可见（宿主内缩原生频道露出光环），captureInput=系统壳接管键盘输入 */
+    setHudState(state: { visible: boolean; captureInput: boolean }) {
+      postNative("ai.hudState", { open: state.captureInput, visible: state.visible, captureInput: state.captureInput });
+    },
+    setHudOpen(open: boolean) {
+      postNative("ai.hudState", { open, visible: open, captureInput: open });
+    },
+    async callChannelTool(
+      channelId: string,
+      tool: string,
+      args: Record<string, unknown> = {}
+    ): Promise<unknown> {
+      const res = await fetch("/api/ai/channel-tool", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ channelId, tool, args })
+      });
+      return res.json();
+    },
+    onEvent(fn: AIEventListener) {
+      aiEventListeners.add(fn);
+      return () => {
+        aiEventListeners.delete(fn);
+      };
+    }
+  },
+
+  /** AI 游戏工坊目录与自定义 JS/HTML5 游戏管理 */
+  games: {
+    async list(): Promise<GameManifestItem[]> {
+      try {
+        const res = await fetch("/api/games");
+        if (!res.ok) return [];
+        const data = (await res.json()) as { games?: GameManifestItem[] };
+        return Array.isArray(data.games) ? data.games : [];
+      } catch {
+        return [];
+      }
+    },
+    async addUrlGame(spec: {
+      title: string;
+      url: string;
+      subtitle?: string;
+      players?: string;
+    }): Promise<GameManifestItem[]> {
+      const res = await fetch("/api/games", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(spec)
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = (await res.json()) as { games?: GameManifestItem[] };
+      return Array.isArray(data.games) ? data.games : [];
+    },
+    async removeGame(id: string): Promise<GameManifestItem[]> {
+      const res = await fetch(`/api/games?id=${encodeURIComponent(id)}`, { method: "DELETE" });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = (await res.json()) as { games?: GameManifestItem[] };
+      return Array.isArray(data.games) ? data.games : [];
+    },
+    openFolder() {
+      postNative("openGamesFolder");
+    }
+  },
+
+  /** 跨平台 / Linux TVOS 系统硬件控制 */
+  system: {
+    async getStatus(): Promise<SystemStatusSnapshot> {
+      const res = await fetch("/api/system/status");
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return res.json();
+    },
+    async setAudioPassthrough(enabled: boolean): Promise<{ ok: boolean; audioPassthrough: boolean }> {
+      const res = await fetch("/api/system/audio-passthrough", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ enabled })
+      });
+      return res.json();
+    },
+    async selectAudioDevice(id: string): Promise<{ ok: boolean }> {
+      const res = await fetch("/api/system/audio-device", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id })
+      });
+      return res.json();
+    },
+    async scanWifi(): Promise<SystemStatusSnapshot["wifi"]> {
+      const res = await fetch("/api/system/wifi/scan", { method: "POST" });
+      return res.json();
+    },
+    async connectWifi(ssid: string, password = ""): Promise<{ ok: boolean; error?: string }> {
+      const res = await fetch("/api/system/wifi/connect", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ssid, password })
+      });
+      return res.json();
+    },
+    async scanBluetooth(): Promise<SystemStatusSnapshot["bluetooth"]> {
+      const res = await fetch("/api/system/bluetooth/scan", { method: "POST" });
+      return res.json();
+    },
+    async pairBluetooth(
+      mac: string,
+      action: "connect" | "disconnect"
+    ): Promise<{ ok: boolean; error?: string }> {
+      const res = await fetch("/api/system/bluetooth/pair", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mac, action })
+      });
+      return res.json();
+    },
+    async powerAction(action: "sleep" | "reboot" | "poweroff" | "fullscreen"): Promise<{ ok: boolean }> {
+      const res = await fetch("/api/system/power", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action })
+      });
+      return res.json();
+    },
+    async setVolume(spec: {
+      volume?: number;
+      delta?: number;
+      toggleMute?: boolean;
+    }): Promise<{ ok: boolean; volume: number; isMuted: boolean }> {
+      const res = await fetch("/api/system/volume", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(spec)
+      });
+      return res.json();
+    },
+    async savePrefs(prefs: Partial<TVSystemPrefs>): Promise<{ ok: boolean; prefs: TVSystemPrefs }> {
+      const res = await fetch("/api/system/prefs", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(prefs)
+      });
+      return res.json();
+    },
+    async clearCache(
+      target: "artwork" | "negative_scrape"
+    ): Promise<{ ok: boolean; freedBytes?: number; removedEntries?: number }> {
+      const res = await fetch("/api/system/cache/clear", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ target })
+      });
+      return res.json();
+    },
+    async listDisplayModes(): Promise<DisplayModeInfo[]> {
+      const res = await fetch("/api/system/display/modes");
+      if (!res.ok) return [];
+      const data = (await res.json()) as { modes?: DisplayModeInfo[] };
+      return Array.isArray(data.modes) ? data.modes : [];
+    },
+    async setDisplayMode(spec: { width: number; height: number; refreshHz: number }): Promise<{ ok: boolean }> {
+      const res = await fetch("/api/system/display/mode", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(spec)
+      });
+      return res.json();
+    },
+    async cecAction(action: "wake_tv" | "standby_tv"): Promise<{ ok: boolean }> {
+      const res = await fetch("/api/system/cec/action", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action })
+      });
+      return res.json();
+    },
+    async listDrives(): Promise<ExternalDriveInfo[]> {
+      const res = await fetch("/api/system/drives");
+      if (!res.ok) return [];
+      const data = (await res.json()) as { drives?: ExternalDriveInfo[] };
+      return Array.isArray(data.drives) ? data.drives : [];
+    },
+    async addDriveToNas(spec: { name: string; path: string }): Promise<{ ok: boolean; alreadyExists?: boolean }> {
+      const res = await fetch("/api/system/drives/add-to-nas", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(spec)
+      });
+      return res.json();
+    },
+    async mountSmb(spec: {
+      url: string;
+      username?: string;
+      password?: string;
+      addToNas?: boolean;
+    }): Promise<{ ok: boolean; localPath?: string; name?: string; error?: string }> {
+      const res = await fetch("/api/system/smb/mount", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(spec)
+      });
+      return res.json();
+    },
+    async getNetworkInfo(): Promise<NetworkDiagnosticsInfo> {
+      const res = await fetch("/api/system/network-info");
+      return res.json();
+    },
+    async runSpeedTest(): Promise<SpeedTestResult> {
+      const res = await fetch("/api/system/speedtest", { method: "POST" });
+      return res.json();
+    },
+    async getLogs(): Promise<SystemLogEntry[]> {
+      const res = await fetch("/api/system/logs");
+      if (!res.ok) return [];
+      const data = (await res.json()) as { entries?: SystemLogEntry[] };
+      return Array.isArray(data.entries) ? data.entries : [];
+    },
+    async clearLogs(): Promise<{ ok: boolean }> {
+      const res = await fetch("/api/system/logs", { method: "DELETE" });
+      return res.json();
+    },
+    async checkUpdate(): Promise<UpdateCheckResult> {
+      const res = await fetch("/api/system/update/check");
+      return res.json();
+    },
+    async applyUpdate(): Promise<{ ok: boolean; message: string }> {
+      const res = await fetch("/api/system/update/apply", { method: "POST" });
+      return res.json();
+    }
+  },
+
+  /** 通过原生宿主做无 CORS 的 HTTP / WebDAV PROPFIND 代理 */
+  async proxyFetch(spec: {
+    url: string;
+    method?: string;
+    headers?: Record<string, string>;
+    body?: string;
+  }): Promise<{ ok: boolean; status: number; body: string; error?: string }> {
+    const res = await fetch("/api/proxy", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(spec)
+    });
+    return res.json();
+  },
+
+  async scanLocalFolder(path: string): Promise<
+    Array<{
+      fileName: string;
+      parentFolder: string;
+      fullURL: string;
+      sizeBytes: number;
+      subtitleURLs: string[];
+    }>
+  > {
+    const res = await fetch(`/api/local-scan?path=${encodeURIComponent(path)}`);
+    return res.json();
+  },
+
+  async loadPersistentStore(): Promise<Record<string, unknown>> {
+    const res = await fetch("/api/nas-store");
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return res.json();
+  },
+
+  async savePersistentStore(payload: Record<string, unknown>): Promise<void> {
+    try {
+      await fetch("/api/nas-store", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      });
+    } catch {
+      /* 浏览器调试环境无原生服务 */
+    }
+  },
+
+  registerUIRpcHandler(fn: UIRpcHandler | null) {
+    uiRpcHandler = fn;
+  },
+
+  onRemoteCommand(fn: RemoteListener) {
+    remoteListeners.add(fn);
+    return () => {
+      remoteListeners.delete(fn);
+    };
+  },
+
+  onPlayerTick(fn: TickListener) {
+    tickListeners.add(fn);
+    return () => {
+      tickListeners.delete(fn);
+    };
+  },
+
+  onLocalFolderPicked(fn: FolderListener) {
+    folderListeners.add(fn);
+    return () => {
+      folderListeners.delete(fn);
+    };
+  },
+
+  onFallbackVideo(fn: FallbackListener) {
+    fallbackListeners.add(fn);
+    return () => {
+      fallbackListeners.delete(fn);
+    };
+  }
+};

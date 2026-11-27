@@ -1,0 +1,133 @@
+/* Reset + 全局基础 + 系统材质类 */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+input,
+textarea {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  width: 100vw;
+  height: 100vh;
+  overflow: hidden;
+  background: var(--c-canvas);
+  color: var(--c-label-1);
+  font-family: var(--font-sans);
+  font-size: var(--fs-body);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  cursor: default;
+}
+
+/* 底层 AVPlayerLayer 播放时整页透明 */
+html.native-video-playing,
+html.native-video-playing body,
+html.native-video-playing #root {
+  background: transparent !important;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+}
+
+img {
+  -webkit-user-drag: none;
+}
+
+::-webkit-scrollbar {
+  display: none;
+}
+
+/* ---- 字体层级 ---- */
+.t-title1 { font-size: var(--fs-title1); font-weight: var(--fw-bold); letter-spacing: -0.02em; line-height: 1.08; }
+.t-title2 { font-size: var(--fs-title2); font-weight: var(--fw-bold); letter-spacing: -0.015em; line-height: 1.1; }
+.t-title3 { font-size: var(--fs-title3); font-weight: var(--fw-semibold); line-height: 1.15; }
+.t-headline { font-size: var(--fs-headline); font-weight: var(--fw-semibold); line-height: 1.2; }
+.t-callout { font-size: var(--fs-callout); font-weight: var(--fw-medium); line-height: 1.3; }
+.t-body { font-size: var(--fs-body); line-height: 1.42; }
+.t-caption { font-size: var(--fs-caption); font-weight: var(--fw-medium); line-height: 1.3; }
+.t-footnote { font-size: var(--fs-footnote); font-weight: var(--fw-medium); line-height: 1.3; }
+.t-secondary { color: var(--c-label-2); }
+.t-tertiary { color: var(--c-label-3); }
+.t-num { font-variant-numeric: tabular-nums; }
+.t-clamp2 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.t-ellipsis { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* ---- 材质 ---- */
+.glass-thin {
+  background: var(--glass-thin-bg);
+  backdrop-filter: var(--glass-thin-blur);
+  -webkit-backdrop-filter: var(--glass-thin-blur);
+  box-shadow: var(--glass-edge);
+}
+.glass-regular {
+  background: var(--glass-regular-bg);
+  backdrop-filter: var(--glass-regular-blur);
+  -webkit-backdrop-filter: var(--glass-regular-blur);
+  box-shadow: var(--glass-edge);
+}
+.glass-thick {
+  background: var(--glass-thick-bg);
+  backdrop-filter: var(--glass-thick-blur);
+  -webkit-backdrop-filter: var(--glass-thick-blur);
+  box-shadow: var(--glass-edge);
+}
+
+/* ---- 通用可聚焦元素：焦点抬起 ---- */
+.focusable {
+  position: relative;
+  transition:
+    scale var(--dur-focus) var(--ease-spring),
+    box-shadow var(--dur-focus) var(--ease-out),
+    background-color 200ms var(--ease-out),
+    color 200ms var(--ease-out);
+}
+.focusable.is-focused {
+  z-index: 5;
+}
+
+/* 镜面高光：随 --tx/--ty 视差移动 */
+.specular {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  border-radius: inherit;
+  opacity: 0;
+  transition: opacity var(--dur-focus) var(--ease-out);
+  background: radial-gradient(
+    ellipse 70% 60% at calc(50% + var(--tx, 0) * 40%) calc(10% + var(--ty, 0) * 30%),
+    rgba(255, 255, 255, 0.34) 0%,
+    rgba(255, 255, 255, 0.08) 38%,
+    transparent 64%
+  );
+  mix-blend-mode: soft-light;
+}
+.is-focused > .specular,
+.is-focused .specular {
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+  }
+}

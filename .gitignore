@@ -1,0 +1,31 @@
+# Dependencies & build outputs
+node_modules/
+.build/
+build/
+dist/
+*.tsbuildinfo
+
+# OS & IDE user state
+.DS_Store
+**/xcuserdata/
+*.xcuserstate
+DerivedData/
+
+# Local test media & workspace agent metadata
+TestMedia/
+paseo.json
+
+# Local environment variables & runtime user stores / secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.vault
+nas_store.json
+ai_config.json
+custom_games.json
+audio_settings.json
+system_prefs.json
+device_id.txt
+artwork_cache/

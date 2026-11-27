@@ -1,0 +1,209 @@
+/* ==========================================================================
+   SDK 组件样式（应用可直接使用，不得覆盖焦点样式）
+   ========================================================================== */
+
+/* ---------------- TVButton ---------------- */
+.tv-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s-1);
+  border-radius: var(--r-pill);
+  font-weight: var(--fw-semibold);
+  white-space: nowrap;
+  outline: none;
+}
+.tv-btn-md {
+  height: calc(64 * var(--u));
+  padding: 0 var(--s-4);
+  font-size: var(--fs-caption);
+}
+.tv-btn-lg {
+  height: calc(76 * var(--u));
+  padding: 0 var(--s-5);
+  font-size: var(--fs-callout);
+}
+.tv-btn-glass {
+  background: rgba(255, 255, 255, 0.12);
+  box-shadow: var(--glass-edge);
+  color: var(--c-label-1);
+}
+.tv-btn-plain {
+  color: var(--c-label-2);
+}
+.tv-btn.is-active {
+  color: var(--c-label-1);
+  background: rgba(255, 255, 255, 0.22);
+}
+.tv-btn.is-focused {
+  background: var(--c-focus);
+  color: var(--c-on-focus);
+  scale: var(--focus-scale-small);
+  box-shadow: var(--elev-focus);
+}
+.tv-btn-icon {
+  display: inline-flex;
+  font-size: 1.05em;
+}
+
+/* ---------------- Poster ---------------- */
+.tv-poster {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  scroll-margin: var(--s-10) var(--safe-x);
+}
+.tv-poster.is-poster {
+  width: calc(248 * var(--u));
+}
+.tv-poster.is-landscape {
+  width: calc(400 * var(--u));
+}
+.tv-poster-art {
+  position: relative;
+  width: 100%;
+  border-radius: var(--r-poster);
+  overflow: hidden;
+  background: linear-gradient(160deg, #1d1e25, #111116);
+  box-shadow: var(--elev-rest);
+  transform: perspective(calc(900 * var(--u))) rotateX(calc(var(--ty, 0) * -0.7 * var(--tilt-max)))
+    rotateY(calc(var(--tx, 0) * 0.7 * var(--tilt-max)));
+  transition:
+    scale var(--dur-focus) var(--ease-spring),
+    box-shadow var(--dur-focus) var(--ease-out);
+}
+.tv-poster.is-poster .tv-poster-art {
+  aspect-ratio: 2 / 3;
+}
+.tv-poster.is-landscape .tv-poster-art {
+  aspect-ratio: 16 / 9;
+}
+.tv-poster-art img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.tv-poster-fallback {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--s-2);
+  text-align: center;
+  color: var(--c-label-2);
+}
+.tv-poster.is-focused .tv-poster-art {
+  scale: var(--focus-scale);
+  box-shadow: var(--elev-focus);
+}
+.tv-poster-badge {
+  position: absolute;
+  top: var(--s-1);
+  left: var(--s-1);
+  padding: calc(2 * var(--u)) calc(10 * var(--u));
+  border-radius: calc(8 * var(--u));
+  background: rgba(0, 0, 0, 0.55);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  font-weight: var(--fw-semibold);
+}
+.tv-poster-progress,
+.tv-progress {
+  height: calc(6 * var(--u));
+  border-radius: var(--r-pill);
+  background: rgba(255, 255, 255, 0.28);
+  overflow: hidden;
+}
+.tv-poster-progress {
+  position: absolute;
+  left: var(--s-2);
+  right: var(--s-2);
+  bottom: var(--s-2);
+}
+.tv-poster-progress > div,
+.tv-progress > div {
+  height: 100%;
+  background: var(--c-label-1);
+  border-radius: inherit;
+}
+.tv-poster-caption {
+  padding: 0 calc(4 * var(--u));
+  transition:
+    translate var(--dur-focus) var(--ease-spring),
+    opacity 200ms;
+}
+.tv-poster-title {
+  color: var(--c-label-2);
+  font-weight: var(--fw-semibold);
+  transition: color 200ms;
+}
+.tv-poster-sub {
+  color: var(--c-label-3);
+}
+.tv-poster.is-focused .tv-poster-caption {
+  translate: 0 calc(16 * var(--u));
+}
+.tv-poster.is-focused .tv-poster-title {
+  color: var(--c-label-1);
+}
+
+/* ---------------- Shelf ---------------- */
+.tv-shelf {
+  display: flex;
+  flex-direction: column;
+}
+.tv-shelf-title {
+  margin: 0 0 calc(-8 * var(--u));
+  padding: 0 var(--safe-x);
+  color: var(--c-label-1);
+  font-size: var(--fs-caption);
+  font-weight: var(--fw-semibold);
+  letter-spacing: 0.01em;
+}
+.tv-shelf-row {
+  display: flex;
+  gap: var(--s-5);
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: var(--s-5) var(--safe-x) var(--s-6);
+  scroll-padding: 0 var(--safe-x);
+}
+
+/* ---------------- Sheet ---------------- */
+.tv-sheet-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 80;
+  background: rgba(0, 0, 0, 0.55);
+}
+.tv-sheet {
+  position: absolute;
+  z-index: 81;
+  left: var(--s-8);
+  right: var(--s-8);
+  bottom: 0;
+  max-height: 82vh;
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--r-sheet) var(--r-sheet) 0 0;
+  padding: var(--s-6) 0 var(--s-6);
+  overflow: hidden;
+}
+.tv-sheet.is-tall {
+  height: 82vh;
+}
+.tv-sheet-head {
+  padding: 0 var(--s-8) var(--s-2);
+  display: flex;
+  flex-direction: column;
+  gap: calc(6 * var(--u));
+}
+.tv-sheet-body {
+  flex: 1;
+  overflow-y: auto;
+  overflow-x: hidden;
+}

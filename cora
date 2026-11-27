@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+DIR="$(cd "$(dirname "$(readlink -f "$0" 2>/dev/null || echo "$0")")" && pwd)"
+CLI_ENTRY="$DIR/CrossHost/dist/cli/cora.js"
+
+if [[ ! -f "$CLI_ENTRY" ]]; then
+  echo "CoraOS CLI 尚未构建，请先运行 ./start.sh --build-only" >&2
+  exit 1
+fi
+
+exec node "$CLI_ENTRY" "$@"

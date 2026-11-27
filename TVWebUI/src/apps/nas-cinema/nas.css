@@ -1,0 +1,546 @@
+/* ==========================================================================
+   NAS 影院
+   ========================================================================== */
+.nas-library {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background: var(--c-canvas);
+}
+
+.nas-backdrop-wrap {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+.nas-backdrop {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 100%;
+  height: 78%;
+  object-fit: cover;
+  object-position: center 20%;
+}
+.nas-backdrop.is-poster {
+  filter: blur(40px) saturate(140%);
+  opacity: 0.6;
+}
+.nas-scrim {
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(90deg, rgba(5, 5, 7, 0.92) 0%, rgba(5, 5, 7, 0.55) 40%, rgba(5, 5, 7, 0.05) 75%),
+    linear-gradient(180deg, rgba(5, 5, 7, 0.45) 0%, rgba(5, 5, 7, 0) 20%, rgba(5, 5, 7, 0.55) 52%, var(--c-canvas) 78%);
+}
+
+.nas-header {
+  position: absolute;
+  z-index: 3;
+  top: var(--safe-y);
+  left: var(--safe-x);
+  right: var(--safe-x);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.nas-brand {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s-2);
+}
+.nas-kids-pill {
+  padding: calc(4 * var(--u)) calc(14 * var(--u));
+  border-radius: var(--r-pill);
+  background: rgba(48, 209, 88, 0.22);
+  color: var(--c-positive);
+  font-weight: var(--fw-semibold);
+}
+.nas-scan-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-1);
+  color: var(--c-label-2);
+  margin-left: var(--s-2);
+}
+.nas-toolbar {
+  display: flex;
+  gap: var(--s-2);
+}
+
+.nas-spotlight {
+  position: absolute;
+  z-index: 2;
+  left: var(--safe-x);
+  top: calc(150 * var(--u));
+  width: calc(980 * var(--u));
+  height: calc(300 * var(--u));
+  display: flex;
+  align-items: flex-end;
+}
+.nas-spot-inner {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+}
+.nas-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+  color: var(--c-label-2);
+}
+.nas-chip {
+  padding: calc(2 * var(--u)) calc(10 * var(--u));
+  border-radius: calc(8 * var(--u));
+  box-shadow: inset 0 0 0 1.5px var(--c-label-3);
+  font-size: var(--fs-footnote);
+  font-weight: var(--fw-bold);
+  color: var(--c-label-1);
+}
+.nas-rating {
+  color: var(--c-rating);
+  font-weight: var(--fw-bold);
+}
+.nas-spot-title {
+  margin: 0;
+  text-shadow: 0 4px 30px rgba(0, 0, 0, 0.4);
+}
+.nas-spot-logo {
+  display: block;
+  max-height: calc(130 * var(--u));
+  max-width: calc(560 * var(--u));
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  object-position: left bottom;
+  filter: drop-shadow(0 calc(6 * var(--u)) calc(24 * var(--u)) rgba(0, 0, 0, 0.65));
+}
+.nas-spot-overview {
+  margin: 0;
+  color: var(--c-label-2);
+}
+
+.nas-rows {
+  position: absolute;
+  z-index: 2;
+  left: 0;
+  right: 0;
+  top: calc(500 * var(--u));
+  bottom: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-mask-image: linear-gradient(180deg, transparent 0, transparent calc(36 * var(--u)), #000 calc(96 * var(--u)), #000 100%);
+  mask-image: linear-gradient(180deg, transparent 0, transparent calc(36 * var(--u)), #000 calc(96 * var(--u)), #000 100%);
+}
+.nas-rows .tv-shelf + .tv-shelf {
+  margin-top: calc(-8 * var(--u));
+}
+.nas-rows-tail {
+  height: calc(240 * var(--u));
+}
+
+/* ---------- 居中状态 ---------- */
+.nas-center {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s-3);
+  text-align: center;
+  background:
+    radial-gradient(ellipse 60% 50% at 50% 35%, rgba(26, 123, 255, 0.22), transparent 70%),
+    var(--c-canvas);
+}
+.nas-center-copy {
+  max-width: calc(900 * var(--u));
+}
+.nas-center-actions {
+  display: flex;
+  gap: var(--s-3);
+  margin: var(--s-3) 0 var(--s-2);
+}
+.nas-welcome-glyph {
+  width: calc(150 * var(--u));
+  height: calc(150 * var(--u));
+  border-radius: calc(40 * var(--u));
+  display: grid;
+  place-items: center;
+  background: linear-gradient(140deg, #1a7bff, #0b2f73);
+  box-shadow: 0 30px 80px rgba(26, 123, 255, 0.35), var(--glass-edge);
+  margin-bottom: var(--s-2);
+}
+.nas-welcome-glyph svg {
+  width: 55%;
+  height: 55%;
+}
+
+.nas-spinner {
+  width: calc(56 * var(--u));
+  height: calc(56 * var(--u));
+  border-radius: 50%;
+  border: calc(5 * var(--u)) solid rgba(255, 255, 255, 0.18);
+  border-top-color: var(--c-label-1);
+  animation: nas-spin 0.9s linear infinite;
+}
+.nas-spinner.is-small {
+  width: calc(22 * var(--u));
+  height: calc(22 * var(--u));
+  border-width: calc(3 * var(--u));
+}
+@keyframes nas-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* ---------- 选集 ---------- */
+.nas-episode-grid {
+  display: grid;
+  grid-template-columns: repeat(4, calc(400 * var(--u)));
+  justify-content: center;
+  gap: var(--s-4) var(--s-5);
+  padding: var(--s-5) var(--s-8) var(--s-8);
+}
+
+/* ---------- 设置 ---------- */
+.nas-setup {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4);
+  padding: var(--s-4) var(--s-8) var(--s-2);
+}
+.nas-server-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+}
+.nas-server-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-3);
+  padding: var(--s-2) var(--s-3);
+  border-radius: var(--r-card);
+  background: rgba(255, 255, 255, 0.05);
+}
+.nas-server-info {
+  min-width: 0;
+  flex: 1;
+}
+.nas-server-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  flex-shrink: 0;
+}
+.nas-draft-path-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-3);
+  padding: var(--s-2) var(--s-3);
+  border-radius: var(--r-control);
+  background: rgba(255, 255, 255, 0.05);
+}
+
+/* ---------- 目录选择器 ---------- */
+.nas-folder-picker {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+  padding: var(--s-3) var(--s-8) var(--s-4);
+  height: 100%;
+}
+.nas-folder-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-3);
+}
+.nas-folder-crumb {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s-2);
+  min-width: 0;
+}
+.nas-folder-nav-btns {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  flex-shrink: 0;
+}
+.nas-folder-selected-wrap {
+  min-height: calc(52 * var(--u));
+  display: flex;
+  align-items: center;
+}
+.nas-folder-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+}
+.nas-folder-scroll {
+  flex: 1;
+  min-height: calc(340 * var(--u));
+  max-height: calc(480 * var(--u));
+  overflow-y: auto;
+  padding: var(--s-1) 0;
+}
+.nas-folder-state {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s-2);
+  height: calc(280 * var(--u));
+}
+.nas-folder-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+}
+.nas-folder-row {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+}
+.nas-folder-enter {
+  flex: 1;
+  min-width: 0;
+}
+.nas-folder-enter-inner {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  padding: var(--s-2) var(--s-3);
+  border-radius: var(--r-control);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--c-label-1);
+  transition: scale var(--dur-focus) var(--ease-spring), background-color 180ms var(--ease-out);
+}
+.nas-folder-enter-inner.is-focused {
+  background: var(--c-focus);
+  color: var(--c-on-focus);
+  scale: 1.015;
+  box-shadow: var(--elev-focus);
+}
+.nas-folder-icon,
+.nas-folder-chevron {
+  display: inline-flex;
+  flex-shrink: 0;
+  opacity: 0.75;
+}
+.nas-folder-name {
+  flex: 1;
+  text-align: left;
+}
+.nas-form {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--s-3);
+}
+.nas-field {
+  display: flex;
+  flex-direction: column;
+  gap: calc(6 * var(--u));
+  padding: var(--s-2) var(--s-3);
+  border-radius: var(--r-control);
+  background: rgba(255, 255, 255, 0.07);
+  box-shadow: inset 0 0 0 1px var(--c-hairline);
+  color: var(--c-label-2);
+  cursor: text;
+}
+.nas-field.is-wide {
+  grid-column: 1 / -1;
+}
+.nas-field.is-focused {
+  background: rgba(255, 255, 255, 0.14);
+  box-shadow: inset 0 0 0 calc(3 * var(--u)) var(--c-focus), var(--elev-focus);
+  scale: 1.02;
+}
+.nas-field input {
+  background: transparent;
+  border: none;
+  outline: none;
+  color: var(--c-label-1);
+  font: inherit;
+  font-size: var(--fs-callout);
+  padding: 0;
+}
+.nas-field input::placeholder {
+  color: var(--c-label-4);
+}
+.nas-form-msg {
+  min-height: 1.4em;
+  color: var(--c-label-2);
+}
+.nas-form-msg.is-ok {
+  color: var(--c-positive);
+}
+.nas-form-msg.is-err {
+  color: var(--c-warning);
+}
+.nas-form-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+}
+
+/* ---------- 播放器 ---------- */
+.nas-player {
+  position: absolute;
+  inset: 0;
+  background: transparent;
+}
+.player-top {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  padding: var(--safe-y) var(--safe-x) var(--s-12);
+  background: linear-gradient(180deg, rgba(0, 0, 0, 0.6), transparent);
+  display: flex;
+  flex-direction: column;
+  gap: calc(6 * var(--u));
+}
+.player-pill {
+  position: absolute;
+  top: var(--s-5);
+  left: 50%;
+  translate: -50% 0;
+  padding: var(--s-1) var(--s-4);
+  border-radius: var(--r-pill);
+  font-weight: var(--fw-semibold);
+}
+.player-flash {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: calc(150 * var(--u));
+  height: calc(150 * var(--u));
+  margin: calc(-75 * var(--u)) 0 0 calc(-75 * var(--u));
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+}
+.player-flash svg {
+  width: 40%;
+  height: 40%;
+}
+.player-seek {
+  position: absolute;
+  top: 50%;
+  right: calc(240 * var(--u));
+  translate: 0 -50%;
+  font-weight: var(--fw-bold);
+  text-shadow: 0 2px 20px rgba(0, 0, 0, 0.6);
+}
+.player-seek.is-back {
+  right: auto;
+  left: calc(240 * var(--u));
+}
+.player-buffering {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  margin: calc(-28 * var(--u)) 0 0 calc(-28 * var(--u));
+}
+.player-error {
+  position: absolute;
+  left: 50%;
+  top: 40%;
+  translate: -50% 0;
+  padding: var(--s-3) var(--s-5);
+  border-radius: var(--r-card);
+  color: var(--c-warning);
+}
+.player-subtitle {
+  position: absolute;
+  left: 10%;
+  right: 10%;
+  bottom: calc(80 * var(--u));
+  text-align: center;
+  font-size: calc(44 * var(--u) * var(--sub-scale, 1));
+  font-weight: var(--fw-semibold);
+  line-height: 1.35;
+  white-space: pre-line;
+  text-shadow:
+    0 0 calc(4 * var(--u)) rgba(0, 0, 0, 0.9),
+    0 calc(2 * var(--u)) calc(10 * var(--u)) rgba(0, 0, 0, 0.8);
+}
+.player-bottom {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: var(--s-12) var(--safe-x) var(--s-8);
+  background: linear-gradient(0deg, rgba(0, 0, 0, 0.72), transparent);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+}
+.player-track {
+  position: relative;
+  height: calc(10 * var(--u));
+  border-radius: var(--r-pill);
+  background: rgba(255, 255, 255, 0.25);
+  cursor: pointer;
+}
+.player-track-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: inherit;
+  background: var(--c-label-1);
+  transition: width 0.25s linear;
+}
+.player-track-knob {
+  position: absolute;
+  top: 50%;
+  width: calc(22 * var(--u));
+  height: calc(22 * var(--u));
+  margin: calc(-11 * var(--u)) 0 0 calc(-11 * var(--u));
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.4);
+  transition: left 0.25s linear;
+}
+.player-times {
+  display: flex;
+  justify-content: space-between;
+  color: var(--c-label-1);
+}
+.player-hint {
+  font-size: var(--fs-footnote);
+}
+.player-panel {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: var(--s-5) var(--safe-x) var(--s-6);
+  border-radius: var(--r-sheet) var(--r-sheet) 0 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+}
+.panel-row {
+  display: flex;
+  align-items: center;
+  gap: var(--s-4);
+}
+.panel-row-title {
+  width: calc(110 * var(--u));
+  flex: 0 0 auto;
+}
+.panel-row-items {
+  display: flex;
+  gap: var(--s-2);
+  padding: calc(6 * var(--u)) 0;
+}
+.panel-row-items.is-scroll {
+  overflow-x: auto;
+  padding: calc(10 * var(--u)) calc(12 * var(--u));
+  margin: 0 calc(-12 * var(--u));
+}
