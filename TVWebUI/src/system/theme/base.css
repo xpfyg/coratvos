@@ -21,20 +21,15 @@ body,
   width: 100vw;
   height: 100vh;
   overflow: hidden;
-  background: var(--c-canvas);
+  /* 必须自首帧起保持根元素 100% 透明：Chromium macOS 一旦在 html/body 首帧检测到不透明背景色，
+     会将 NSWindow/CAMetalLayer 底色永久锁死为不透明，导致后续切换透明类也无法穿透到底层 mpv 视频层 */
+  background: transparent !important;
   color: var(--c-label-1);
   font-family: var(--font-sans);
   font-size: var(--fs-body);
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
   cursor: default;
-}
-
-/* 底层 AVPlayerLayer 播放时整页透明 */
-html.native-video-playing,
-html.native-video-playing body,
-html.native-video-playing #root {
-  background: transparent !important;
 }
 
 button {

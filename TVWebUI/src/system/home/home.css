@@ -1,6 +1,18 @@
 /* ==========================================================================
    Home · Top Shelf · App Grid
    ========================================================================== */
+/* 独立窗口画布底色层（代替 html/body 背景，避免锁死 macOS NSWindow 透明通道；播放底层视频时完全隐藏） */
+.cora-window-canvas {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  background: var(--c-canvas);
+  pointer-events: none;
+}
+html.native-video-playing .cora-window-canvas {
+  display: none;
+}
+
 .system-root {
   position: fixed;
   inset: 0;
@@ -22,7 +34,8 @@ html.native-video-playing .system-root {
   will-change: transform;
 }
 
-/* 首页在应用打开期间保持已光栅化（仅暂停动画），返回时无需重绘；底层视频播放时才隐藏 */
+/* 应用全屏打开或底层视频播放时隐藏首页图层，释放 4K 高斯模糊瓦片显存 */
+.home-layer.is-hidden,
 html.native-video-playing .home-layer {
   visibility: hidden;
 }
@@ -616,6 +629,114 @@ html[data-reduce-motion="true"] .aurora-blob {
   translate: 0 0;
 }
 
+/* ---------------- Home Edit Mode (Jiggle / Drag / Uninstall) ---------------- */
+.app-icon-motion {
+  position: relative;
+}
+
+.app-icon-cell {
+  position: relative;
+}
+
+@keyframes tvos-jiggle {
+  0% {
+    transform: rotate(-1.35deg) translate3d(0, 0, 0);
+  }
+  50% {
+    transform: rotate(1.35deg) translate3d(0, calc(-2 * var(--u)), 0);
+  }
+  100% {
+    transform: rotate(-1.35deg) translate3d(0, 0, 0);
+  }
+}
+
+.app-icon-motion.is-jiggling .app-icon {
+  animation: tvos-jiggle 0.28s ease-in-out infinite;
+  animation-delay: var(--jiggle-delay, 0s);
+  cursor: grab;
+}
+
+.app-icon-motion.is-dragging {
+  opacity: 0.55;
+  z-index: 12;
+}
+
+.app-icon-cell.is-editing .app-icon-label {
+  opacity: 0.92;
+  translate: 0 0;
+}
+
+.app-edit-badge {
+  position: absolute;
+  top: calc(-12 * var(--u));
+  right: calc(-12 * var(--u));
+  z-index: 10;
+  width: calc(38 * var(--u));
+  height: calc(38 * var(--u));
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  border: 2px solid rgba(255, 255, 255, 0.35);
+  box-shadow: 0 calc(8 * var(--u)) calc(20 * var(--u)) rgba(0, 0, 0, 0.55);
+  font-size: calc(18 * var(--u));
+}
+
+.app-edit-badge.is-delete {
+  background: #ff453a;
+  color: #ffffff;
+  cursor: pointer;
+  transition: transform 140ms ease, background 140ms ease;
+}
+
+.app-edit-badge.is-delete:hover {
+  transform: scale(1.12);
+  background: #ff6961;
+}
+
+.app-edit-badge.is-locked {
+  background: rgba(28, 28, 34, 0.88);
+  color: rgba(255, 255, 255, 0.85);
+}
+
+.home-edit-banner {
+  position: absolute;
+  top: var(--safe-y);
+  left: var(--safe-x);
+  z-index: 30;
+  display: inline-flex;
+  align-items: center;
+  gap: calc(14 * var(--u));
+  padding: calc(10 * var(--u)) calc(14 * var(--u)) calc(10 * var(--u)) calc(22 * var(--u));
+  border-radius: 999px;
+  background: rgba(20, 22, 28, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  backdrop-filter: blur(28px);
+  box-shadow: 0 calc(16 * var(--u)) calc(42 * var(--u)) rgba(0, 0, 0, 0.52);
+  font-size: calc(22 * var(--u));
+  color: rgba(255, 255, 255, 0.92);
+}
+
+.home-edit-done {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(6 * var(--u));
+  padding: calc(7 * var(--u)) calc(18 * var(--u));
+  border-radius: 999px;
+  border: 0;
+  background: #ffffff;
+  color: #0b0b0f;
+  font-size: calc(21 * var(--u));
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.home-uninstall-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: calc(14 * var(--u));
+  padding-bottom: calc(20 * var(--u));
+}
+
 /* ---------------- App Host ---------------- */
 .home-dim {
   position: absolute;
@@ -642,6 +763,10 @@ html[data-reduce-motion="true"] .aurora-blob {
 }
 html.native-video-playing .app-host-card {
   background: transparent;
+  contain: none;
+}
+html.native-video-playing .app-host-shadow {
+  display: none;
 }
 .app-host-shadow {
   position: absolute;

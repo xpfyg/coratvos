@@ -5,6 +5,7 @@ import type { AppManifest, ShelfHeroItem, TopShelfContent } from "../apps/types"
 import { Focusable, FocusGroup } from "../focus/react";
 import { useSystem } from "../apps/AppManager";
 import { duration, ease, stagger } from "../motion/tokens";
+import { useI18n } from "../i18n";
 import { hexToRgb } from "./ambient";
 
 const contentCache = new Map<string, TopShelfContent | null>();
@@ -51,6 +52,7 @@ interface Props {
 export const TopShelf: React.FC<Props> = ({ app, allApps, dimmed, paused }) => {
   const content = useShelfContent(app);
   const { launch } = useSystem();
+  const { t } = useI18n();
   const [page, setPage] = useState(0);
   const [ambient, setAmbient] = useState<string>(() => hexToRgb(app?.tint || "#1c2030", 0.5));
   const [failedLogo, setFailedLogo] = useState<string | null>(null);
@@ -181,7 +183,9 @@ export const TopShelf: React.FC<Props> = ({ app, allApps, dimmed, paused }) => {
             ) : app ? (
               <>
                 <Line className="shelf-meta t-caption">
-                  {app.kind === "web" ? "流媒体" : app.kind === "installed" ? "CoraOS 扩展应用" : "CoraOS 应用"}
+                  {app.tier === "external"
+                    ? `${t("home.tierExternalTag")}${app.category ? ` · ${app.category}` : ""}`
+                    : `${t("home.tierSystemTag")}${app.category ? ` · ${app.category}` : ""}`}
                 </Line>
                 <Line className="shelf-title t-title1">{app.name}</Line>
                 {app.description && <Line className="shelf-overview t-callout">{app.description}</Line>}
@@ -211,7 +215,7 @@ export const TopShelf: React.FC<Props> = ({ app, allApps, dimmed, paused }) => {
               }}
             >
               <Play size="1em" fill="currentColor" strokeWidth={0} />
-              <span>{hero.actionLabel || "播放"}</span>
+              <span>{hero.actionLabel || (hero.progress && hero.progress > 0.01 ? t("topShelf.defaultResume") : t("topShelf.defaultOpen"))}</span>
               {hero.progress !== undefined && hero.progress > 0.01 && (
                 <span className="shelf-play-progress">
                   <span style={{ width: `${Math.min(100, hero.progress * 100)}%` }} />

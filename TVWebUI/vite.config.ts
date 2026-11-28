@@ -4,6 +4,7 @@ import { fileURLToPath, URL } from "node:url";
 
 export default defineConfig({
   base: "/tv/",
+  envDir: "..",
   plugins: [react()],
   resolve: {
     alias: {

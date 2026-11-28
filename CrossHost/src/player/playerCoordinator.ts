@@ -35,6 +35,11 @@ export class PlayerCoordinator {
     this.fallback.localHTTPPort = port;
   }
 
+  public refreshBinaries() {
+    this.mpv.refreshBinaries();
+    this.fallback.refreshBinaries();
+  }
+
   public async open(url: string, authHeader?: string, startSeconds = 0, bounds?: WindowBounds) {
     this.stop();
     if (this.mpv.available) {

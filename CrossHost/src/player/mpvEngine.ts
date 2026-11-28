@@ -10,6 +10,10 @@ export interface WindowBounds {
   y: number;
   width: number;
   height: number;
+  scaleFactor?: number;
+  screenIndex?: number;
+  relX?: number;
+  relY?: number;
 }
 
 const SPDIF_PASSTHROUGH_CODECS = "ac3,eac3,dts,dts-hd,truehd";
@@ -26,10 +30,11 @@ const SPDIF_PASSTHROUGH_CODECS = "ac3,eac3,dts,dts-hd,truehd";
  *               补丁的定制 `mpv` 二进制则自动解锁 TrueHD Atmos 源码直通）
  */
 export class MpvEngine {
+  private projectRoot?: string;
   private binaryPath: string | null;
   private versionText: string | null = null;
-  public readonly isCustomBinary: boolean = false;
-  public readonly macHdmiHbrPatched: boolean = false;
+  public isCustomBinary: boolean = false;
+  public macHdmiHbrPatched: boolean = false;
 
   private proc: ChildProcess | null = null;
   private socketPath: string;
@@ -53,7 +58,12 @@ export class MpvEngine {
   public onVideoFormatDetected?: (info: { fps: number; isHdr: boolean }) => void;
 
   private isPlaying = false;
+  private eofReached = false;
   private formatNotifiedForFile = false;
+  private currentUrl = "";
+  private currentAuthHeader: string | undefined;
+  private lastBounds: WindowBounds | undefined;
+  private resizeTimer: NodeJS.Timeout | null = null;
   private isBuffering = false;
   private currentTime = 0;
   private duration = 0;
@@ -68,13 +78,22 @@ export class MpvEngine {
   private audioOutputSummary: string | null = null;
 
   constructor(projectRoot?: string) {
-    const located = MpvEngine.locateBinary(projectRoot);
-    this.binaryPath = located.path;
-    this.isCustomBinary = located.isCustom;
+    this.projectRoot = projectRoot;
+    this.binaryPath = null;
     this.socketPath =
       process.platform === "win32"
         ? `\\\\.\\pipe\\coraos-mpv-${process.pid}`
         : path.join(os.tmpdir(), `coraos-mpv-${process.pid}.sock`);
+    this.refreshBinaries();
+  }
+
+  public refreshBinaries() {
+    const located = MpvEngine.locateBinary(this.projectRoot);
+    this.binaryPath = located.path;
+    this.isCustomBinary = located.isCustom;
+    this.cachedDevices = null;
+    this.versionText = null;
+    this.macHdmiHbrPatched = false;
 
     if (this.binaryPath) {
       try {
@@ -149,6 +168,21 @@ export class MpvEngine {
 
     for (const c of systemCandidates) {
       if (fs.existsSync(c)) return { path: c, isCustom: false };
+    }
+
+    if (process.platform === "win32") {
+      const wingetRoot = path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local"), "Microsoft", "WinGet", "Packages");
+      if (fs.existsSync(wingetRoot)) {
+        try {
+          for (const dir of fs.readdirSync(wingetRoot)) {
+            if (!dir.toLowerCase().includes("mpv")) continue;
+            const direct = path.join(wingetRoot, dir, "mpv.exe");
+            if (fs.existsSync(direct)) return { path: direct, isCustom: false };
+          }
+        } catch {
+          /* ignore */
+        }
+      }
     }
 
     const probeCmd = process.platform === "win32" ? "where" : "which";
@@ -258,6 +292,27 @@ export class MpvEngine {
     return "";
   }
 
+  private static formatSigned(n: number): string {
+    const r = Math.round(n);
+    return r >= 0 ? `+${r}` : `${r}`;
+  }
+
+  private static buildGeometryArg(bounds: WindowBounds): string {
+    if (process.platform === "darwin") {
+      // macOS `mpv` 会将 `--geometry` 数值除以屏幕 `backingScaleFactor`；
+      // 配合 `--macos-geometry-calculation=whole` 与 `--screen=<idx>` 传入物理像素坐标即可实现 1:1 像素级重合。
+      const scale = bounds.scaleFactor && bounds.scaleFactor > 0 ? bounds.scaleFactor : 1;
+      const w = Math.max(320, Math.round(bounds.width * scale));
+      const h = Math.max(200, Math.round(bounds.height * scale));
+      const rx = Math.round((bounds.relX ?? bounds.x) * scale);
+      const ry = Math.round((bounds.relY ?? bounds.y) * scale);
+      return `${w}x${h}${MpvEngine.formatSigned(rx)}${MpvEngine.formatSigned(ry)}`;
+    }
+    const w = Math.max(320, Math.round(bounds.width));
+    const h = Math.max(200, Math.round(bounds.height));
+    return `${w}x${h}${MpvEngine.formatSigned(bounds.x)}${MpvEngine.formatSigned(bounds.y)}`;
+  }
+
   public async open(
     url: string,
     authHeader?: string,
@@ -265,16 +320,19 @@ export class MpvEngine {
     bounds?: WindowBounds
   ): Promise<void> {
     if (!this.binaryPath) return;
-    await this.ensureRunning(bounds);
 
+    // 每次播放启动全新洁净的 `mpv` 实例，彻底根除 macOS 复用窗口导致的离屏残留窗口泄漏与坐标偏移
+    this.killProcessOnly();
+
+    this.currentUrl = url;
+    this.currentAuthHeader = authHeader;
+    this.lastBounds = bounds;
     this.isActive = true;
-    if (bounds) {
-      this.syncBounds(bounds);
-    }
     this.isBuffering = true;
     this.isPlaying = false;
+    this.eofReached = false;
     this.formatNotifiedForFile = false;
-    this.currentTime = startSeconds;
+    this.currentTime = startSeconds > 1 ? startSeconds : 0;
     this.duration = 0;
     this.playbackRate = 1;
     this.isBoosting2x = false;
@@ -287,23 +345,7 @@ export class MpvEngine {
     this.emitTick();
     this.onWindowStateNeeded?.(true);
 
-    if (authHeader) {
-      await this.sendIPC(["set_property", "http-header-fields", [`Authorization: ${authHeader}`]]);
-    } else {
-      await this.sendIPC(["set_property", "http-header-fields", []]);
-    }
-
-    await this.applyAudioPropertiesIPC(false);
-
-    if (startSeconds > 1) {
-      await this.sendIPC(["set_property", "start", String(Math.floor(startSeconds))]);
-    } else {
-      await this.sendIPC(["set_property", "start", "none"]);
-    }
-
-    await this.sendIPC(["set_property", "pause", false]);
-    await this.sendIPC(["set_property", "speed", 1.0]);
-    await this.sendIPC(["loadfile", url, "replace"]);
+    await this.spawnForPlayback(url, authHeader, startSeconds, bounds);
   }
 
   private resolveEffectiveAudioOutput(): { exclusive: "yes" | "no"; spdif: string; channels: string } {
@@ -380,13 +422,45 @@ export class MpvEngine {
   }
 
   public syncBounds(bounds: WindowBounds) {
+    const prev = this.lastBounds;
+    this.lastBounds = bounds;
     if (!this.isActive || !this.ipcClient) return;
-    const geom = `${Math.max(320, Math.round(bounds.width))}x${Math.max(200, Math.round(bounds.height))}+${Math.round(bounds.x)}+${Math.round(bounds.y)}`;
-    void this.sendIPC(["set_property", "geometry", geom]);
+
+    const changed =
+      !prev ||
+      Math.abs(prev.x - bounds.x) > 4 ||
+      Math.abs(prev.y - bounds.y) > 4 ||
+      Math.abs(prev.width - bounds.width) > 4 ||
+      Math.abs(prev.height - bounds.height) > 4 ||
+      prev.screenIndex !== bounds.screenIndex ||
+      prev.scaleFactor !== bounds.scaleFactor;
+    if (!changed) return;
+
+    if (process.platform === "darwin") {
+      // macOS `mpv` 运行期修改 `geometry` 会以中心点缩放导致 X 轴偏移，防抖重建即可保持 1:1 贴合且自动续播
+      if (this.resizeTimer) clearTimeout(this.resizeTimer);
+      this.resizeTimer = setTimeout(() => {
+        if (!this.isActive || !this.currentUrl) return;
+        const resumeAt = this.currentTime;
+        this.killProcessOnly();
+        void this.spawnForPlayback(this.currentUrl, this.currentAuthHeader, resumeAt, this.lastBounds);
+      }, 160);
+      return;
+    }
+
+    void this.sendIPC(["set_property", "geometry", MpvEngine.buildGeometryArg(bounds)]);
   }
 
   public togglePlay() {
     if (!this.isActive) return;
+    if (this.eofReached || (this.duration > 0 && this.currentTime >= this.duration - 0.4 && !this.isPlaying)) {
+      this.eofReached = false;
+      void (async () => {
+        await this.sendIPC(["seek", 0, "absolute"]);
+        await this.sendIPC(["set_property", "pause", false]);
+      })();
+      return;
+    }
     void this.sendIPC(["cycle", "pause"]);
   }
 
@@ -445,30 +519,24 @@ export class MpvEngine {
     }
   }
 
-  public stop() {
-    this.isActive = false;
-    this.isPlaying = false;
-    this.isBuffering = false;
-    this.formatNotifiedForFile = false;
-    this.audioOutputMode = null;
-    this.audioOutputSummary = null;
-    this.onWindowStateNeeded?.(false);
-    if (this.ipcClient) {
-      void this.sendIPC(["stop"]);
-      // 空闲态立即释放声卡硬件独占，避免阻塞桌面 UI 音效与游戏工坊音频
-      void this.sendIPC(["set_property", "audio-exclusive", "no"]);
+  private killProcessOnly() {
+    if (this.resizeTimer) {
+      clearTimeout(this.resizeTimer);
+      this.resizeTimer = null;
     }
-    this.emitTick();
-  }
-
-  public dispose() {
-    this.stop();
-    if (this.pollTimer) clearInterval(this.pollTimer);
-    this.pollTimer = null;
+    if (this.pollTimer) {
+      clearInterval(this.pollTimer);
+      this.pollTimer = null;
+    }
+    this.pending.clear();
     this.ipcClient?.destroy();
     this.ipcClient = null;
     if (this.proc && !this.proc.killed) {
-      this.proc.kill("SIGTERM");
+      try {
+        this.proc.kill("SIGTERM");
+      } catch {
+        /* ignore */
+      }
     }
     this.proc = null;
     if (process.platform !== "win32" && fs.existsSync(this.socketPath)) {
@@ -480,12 +548,30 @@ export class MpvEngine {
     }
   }
 
-  private async ensureRunning(bounds?: WindowBounds): Promise<void> {
-    if (this.proc && !this.proc.killed && this.ipcClient && !this.ipcClient.destroyed) {
-      if (bounds) this.syncBounds(bounds);
-      return;
-    }
+  public stop() {
+    this.isActive = false;
+    this.isPlaying = false;
+    this.eofReached = false;
+    this.isBuffering = false;
+    this.formatNotifiedForFile = false;
+    this.currentUrl = "";
+    this.audioOutputMode = null;
+    this.audioOutputSummary = null;
+    this.onWindowStateNeeded?.(false);
+    this.killProcessOnly();
+    this.emitTick();
+  }
 
+  public dispose() {
+    this.stop();
+  }
+
+  private async spawnForPlayback(
+    url: string,
+    authHeader: string | undefined,
+    startSeconds: number,
+    bounds?: WindowBounds
+  ): Promise<void> {
     if (process.platform !== "win32" && fs.existsSync(this.socketPath)) {
       try {
         fs.unlinkSync(this.socketPath);
@@ -498,7 +584,6 @@ export class MpvEngine {
     const effAudio = this.resolveEffectiveAudioOutput();
     const { alang, slang } = this.resolveLangLists();
     const args = [
-      "--idle=yes",
       "--keep-open=yes",
       "--no-border",
       "--ontop",
@@ -507,7 +592,6 @@ export class MpvEngine {
       "--no-input-default-bindings",
       "--input-vo-keyboard=no",
       "--input-cursor=no",
-      "--force-window=no",
       "--hwdec=auto-safe",
       "--vo=gpu-next",
       "--target-colorspace-hint=yes",
@@ -524,7 +608,10 @@ export class MpvEngine {
     ];
 
     if (process.platform === "darwin") {
-      args.push("--macos-app-activation-policy=accessory");
+      args.push("--macos-app-activation-policy=accessory", "--macos-geometry-calculation=whole");
+      if (bounds && typeof bounds.screenIndex === "number" && bounds.screenIndex >= 0) {
+        args.push(`--screen=${bounds.screenIndex}`, `--fs-screen=${bounds.screenIndex}`);
+      }
     }
     if (alang) args.push(`--alang=${alang}`);
     if (slang) args.push(`--slang=${slang}`);
@@ -534,11 +621,19 @@ export class MpvEngine {
     if (effAudio.spdif) {
       args.push(`--audio-spdif=${effAudio.spdif}`);
     }
-    if (bounds) {
-      args.push(
-        `--geometry=${Math.max(320, Math.round(bounds.width))}x${Math.max(200, Math.round(bounds.height))}+${Math.round(bounds.x)}+${Math.round(bounds.y)}`
-      );
+    if (authHeader) {
+      args.push(`--http-header-fields=Authorization: ${authHeader}`);
     }
+    if (startSeconds > 1) {
+      args.push(`--start=${Math.floor(startSeconds)}`);
+    }
+    if (this.playbackRate !== 1) {
+      args.push(`--speed=${this.playbackRate}`);
+    }
+    if (bounds) {
+      args.push(`--geometry=${MpvEngine.buildGeometryArg(bounds)}`);
+    }
+    args.push(url);
 
     const proc = spawn(this.binaryPath!, args, { stdio: ["ignore", "ignore", "pipe"] });
     this.proc = proc;
@@ -558,7 +653,8 @@ export class MpvEngine {
         })();
       }
     });
-    this.proc.on("exit", () => {
+    proc.on("exit", () => {
+      if (this.proc !== proc) return;
       this.proc = null;
       this.ipcClient?.destroy();
       this.ipcClient = null;
@@ -668,10 +764,11 @@ export class MpvEngine {
   }
 
   private async pollState() {
-    const [pos, dur, paused, idle, tracks, subText, aid, audioOutParams, currentAo, fps, vParams] = await Promise.all([
+    const [pos, dur, paused, eof, idle, tracks, subText, aid, audioOutParams, currentAo, fps, vParams] = await Promise.all([
       this.sendIPC(["get_property", "time-pos"]),
       this.sendIPC(["get_property", "duration"]),
       this.sendIPC(["get_property", "pause"]),
+      this.sendIPC(["get_property", "eof-reached"]),
       this.sendIPC(["get_property", "core-idle"]),
       this.sendIPC(["get_property", "track-list"]),
       this.sendIPC(["get_property", "sub-text"]),
@@ -684,8 +781,9 @@ export class MpvEngine {
 
     if (typeof pos === "number" && Number.isFinite(pos)) this.currentTime = Math.max(0, pos);
     if (typeof dur === "number" && Number.isFinite(dur)) this.duration = Math.max(0, dur);
-    this.isPlaying = paused === false;
-    this.isBuffering = idle === true && paused === false;
+    this.eofReached = eof === true;
+    this.isPlaying = paused === false && !this.eofReached;
+    this.isBuffering = idle === true && paused === false && !this.eofReached;
     this.embeddedSubtitleText = typeof subText === "string" && subText.trim() ? subText : null;
     if (typeof aid === "number") this.selectedAudioTrack = aid;
 

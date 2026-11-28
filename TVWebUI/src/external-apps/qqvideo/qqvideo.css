@@ -1,0 +1,662 @@
+/* ==========================================================================
+   腾讯视频 · CoraOS 原生 TVOS 应用样式（「极光暗场玻璃 Aurora Cinema Noir Glass」）
+   对标豆瓣电影视觉层级，严格使用 calc(N * var(--u)) 与 tokens.css 变量，零硬编码 px。
+   ========================================================================== */
+
+.qv-root {
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  background: var(--c-canvas);
+  color: var(--c-label-1);
+}
+
+/* ---------- 动态全屏背景与暗场遮罩 ---------- */
+.qv-backdrop-wrap {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.qv-backdrop {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 82%;
+  object-fit: cover;
+  object-position: center 22%;
+}
+
+.qv-backdrop.is-poster {
+  filter: blur(calc(48 * var(--u))) saturate(145%) brightness(0.74);
+  opacity: 0.58;
+  transform: scale(1.08);
+}
+
+.qv-ambient-glow {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse 66% 48% at 22% 12%, rgba(22, 132, 252, 0.18), transparent 70%),
+    radial-gradient(ellipse 52% 40% at 78% 16%, rgba(32, 213, 116, 0.09), transparent 68%),
+    radial-gradient(ellipse 46% 36% at 56% 8%, rgba(255, 133, 25, 0.08), transparent 66%);
+}
+
+.qv-scrim {
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(90deg, rgba(5, 5, 7, 0.94) 0%, rgba(5, 5, 7, 0.64) 44%, rgba(5, 5, 7, 0.16) 82%),
+    linear-gradient(180deg, rgba(5, 5, 7, 0.55) 0%, rgba(5, 5, 7, 0.08) 22%, rgba(5, 5, 7, 0.65) 54%, var(--c-canvas) 82%);
+}
+
+/* ---------- 悬浮顶部导航栏 ---------- */
+.qv-header {
+  position: absolute;
+  z-index: 12;
+  top: var(--safe-y);
+  left: var(--safe-x);
+  right: var(--safe-x);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-4);
+}
+
+.qv-brand {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  flex-shrink: 0;
+}
+
+.qv-brand-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: calc(46 * var(--u));
+  height: calc(46 * var(--u));
+  border-radius: calc(12 * var(--u));
+  background: linear-gradient(145deg, #122954, #09152e);
+  color: #ffffff;
+  box-shadow: var(--glass-edge);
+  flex-shrink: 0;
+}
+
+.qv-brand-prism {
+  width: calc(28 * var(--u));
+  height: calc(28 * var(--u));
+  display: block;
+}
+
+.qv-header-tools {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  flex-shrink: 0;
+}
+
+/* ---------- 极光三色克制徽标与安全按钮着色 ---------- */
+.qv-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(6 * var(--u));
+  padding: calc(4 * var(--u)) calc(14 * var(--u));
+  border-radius: var(--r-pill);
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--c-label-1);
+  font-weight: var(--fw-semibold);
+}
+
+.qv-chip.is-aurora {
+  background: rgba(22, 132, 252, 0.24);
+  color: #84c5ff;
+}
+
+.qv-chip.is-emerald {
+  background: rgba(32, 213, 116, 0.22);
+  color: #75eca9;
+}
+
+.qv-chip.is-vip {
+  background: rgba(245, 201, 123, 0.22);
+  color: #fbd996;
+}
+
+.qv-btn-primary:not(.is-focused) {
+  background: rgba(22, 132, 252, 0.32);
+}
+
+.qv-btn-vip:not(.is-focused) {
+  background: rgba(245, 201, 123, 0.2);
+  color: #fde2a9;
+}
+
+.qv-btn-watch-active:not(.is-focused) {
+  background: rgba(32, 213, 116, 0.28);
+}
+
+/* ---------- 精选 Spotlight ---------- */
+.qv-spotlight {
+  position: absolute;
+  z-index: 4;
+  left: var(--safe-x);
+  top: calc(152 * var(--u));
+  width: calc(1080 * var(--u));
+  height: calc(286 * var(--u));
+  display: flex;
+  align-items: flex-end;
+}
+
+.qv-spot-inner {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+}
+
+.qv-meta-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+  color: var(--c-label-2);
+}
+
+.qv-spot-title {
+  margin: 0;
+  text-shadow: 0 calc(4 * var(--u)) calc(28 * var(--u)) rgba(0, 0, 0, 0.45);
+}
+
+.qv-spot-overview {
+  margin: 0;
+  color: var(--c-label-2);
+  max-width: calc(920 * var(--u));
+}
+
+/* ---------- 精选货架滚动区 ---------- */
+.qv-shelves-scroll {
+  position: absolute;
+  z-index: 5;
+  left: 0;
+  right: 0;
+  top: calc(468 * var(--u));
+  bottom: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-mask-image: linear-gradient(
+    180deg,
+    transparent 0,
+    transparent calc(28 * var(--u)),
+    #000 calc(84 * var(--u)),
+    #000 100%
+  );
+  mask-image: linear-gradient(
+    180deg,
+    transparent 0,
+    transparent calc(28 * var(--u)),
+    #000 calc(84 * var(--u)),
+    #000 100%
+  );
+}
+
+.qv-shelves-scroll .tv-shelf + .tv-shelf {
+  margin-top: calc(-6 * var(--u));
+}
+
+.qv-rows-tail {
+  height: calc(180 * var(--u));
+}
+
+/* ---------- 频道分类浏览与片单 ---------- */
+.qv-catalog-wrap {
+  position: absolute;
+  z-index: 5;
+  inset: calc(148 * var(--u)) 0 0 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.qv-filter-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-3);
+  padding: var(--s-1) var(--safe-x) var(--s-2);
+  flex-shrink: 0;
+}
+
+.qv-filter-tags {
+  flex: 1;
+}
+
+.qv-filter-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  flex-shrink: 0;
+}
+
+.qv-grid-scroll {
+  flex: 1;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: var(--s-3) var(--safe-x) var(--s-12);
+}
+
+.qv-shelves-subscroll {
+  flex: 1;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: var(--s-2) 0 var(--s-12);
+}
+
+.qv-shelves-subscroll .tv-shelf + .tv-shelf {
+  margin-top: calc(-6 * var(--u));
+}
+
+/* ---------- 空状态 & 加载态 ---------- */
+.qv-center-state {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s-3);
+  text-align: center;
+  padding: 0 var(--safe-x);
+}
+
+.qv-inline-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s-3);
+  padding: var(--s-12) var(--safe-x);
+  text-align: center;
+}
+
+.qv-spinner {
+  width: calc(52 * var(--u));
+  height: calc(52 * var(--u));
+  border-radius: 50%;
+  border: calc(5 * var(--u)) solid rgba(255, 255, 255, 0.16);
+  border-top-color: #1684fc;
+  animation: qvSpin 0.9s linear infinite;
+}
+
+@keyframes qvSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* ---------- 影片详情页 ---------- */
+.qv-detail {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  overflow-y: auto;
+  overflow-x: hidden;
+  background: transparent;
+  scroll-padding-top: calc(96 * var(--u));
+  scroll-padding-bottom: calc(96 * var(--u));
+}
+
+.qv-detail-topbar {
+  position: absolute;
+  z-index: 8;
+  top: var(--safe-y);
+  left: var(--safe-x);
+  right: var(--safe-x);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.qv-detail-hero {
+  position: relative;
+  min-height: calc(640 * var(--u));
+  padding: calc(120 * var(--u)) var(--safe-x) var(--s-6);
+  display: flex;
+  align-items: flex-end;
+  gap: var(--s-6);
+}
+
+.qv-detail-poster-wrap {
+  position: relative;
+  z-index: 3;
+  flex: 0 0 auto;
+  width: calc(310 * var(--u));
+  aspect-ratio: 2 / 3;
+  border-radius: var(--r-poster);
+  overflow: hidden;
+  background: #14151a;
+  box-shadow: var(--elev-focus);
+}
+
+.qv-detail-poster-wrap img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.qv-detail-info {
+  position: relative;
+  z-index: 3;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+}
+
+.qv-detail-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-1);
+}
+
+.qv-detail-title-row {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+}
+
+.qv-detail-title {
+  margin: 0;
+}
+
+.qv-detail-year {
+  color: var(--c-label-2);
+}
+
+.qv-status-card {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-3);
+  align-self: flex-start;
+  padding: var(--s-2) var(--s-3);
+  border-radius: var(--r-card);
+  background: rgba(255, 255, 255, 0.08);
+  box-shadow: var(--glass-edge);
+}
+
+.qv-status-meta {
+  display: flex;
+  flex-direction: column;
+  gap: calc(4 * var(--u));
+}
+
+.qv-intro-btn {
+  text-align: left;
+  padding: var(--s-1) var(--s-2);
+  margin: 0 calc(-16 * var(--u));
+  border-radius: var(--r-control);
+  color: var(--c-label-2);
+  transition: scale var(--dur-focus) var(--ease-spring), background-color 180ms var(--ease-out);
+}
+
+.qv-intro-btn.is-focused {
+  background: var(--c-focus);
+  color: var(--c-on-focus);
+  scale: 1.01;
+  box-shadow: var(--elev-focus);
+}
+
+.qv-detail-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+  margin-top: var(--s-1);
+}
+
+/* ---------- 详情页下半部分区块 ---------- */
+.qv-detail-sections {
+  position: relative;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-5);
+  padding: var(--s-2) 0 var(--s-12);
+}
+
+.qv-section-block {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+}
+
+.qv-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-3);
+  padding: 0 var(--safe-x);
+}
+
+.qv-section-heading {
+  margin: 0;
+  color: var(--c-label-1);
+  font-size: var(--fs-caption);
+  font-weight: var(--fw-semibold);
+}
+
+.qv-ep-tabs-wrap {
+  padding: 0 var(--safe-x);
+}
+
+.qv-ep-grid {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: var(--s-2);
+  padding: var(--s-1) var(--safe-x) var(--s-2);
+}
+
+.qv-ep-grid.is-wide {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.qv-ep-card {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: calc(6 * var(--u));
+  text-align: left;
+  padding: var(--s-2) var(--s-3);
+}
+
+.qv-ep-card.is-active:not(.is-focused) {
+  background: rgba(22, 132, 252, 0.24);
+  box-shadow: inset 0 0 0 calc(1.5 * var(--u)) rgba(132, 197, 255, 0.45);
+}
+
+.qv-ep-card-head {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-1);
+}
+
+.qv-ep-num {
+  font-size: var(--fs-callout);
+  font-weight: var(--fw-bold);
+}
+
+.qv-ep-sub {
+  width: 100%;
+  font-size: var(--fs-footnote);
+  color: var(--c-label-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.qv-ep-card.is-focused .qv-ep-sub {
+  color: rgba(11, 11, 15, 0.72);
+}
+
+.qv-ep-card.is-focused .qv-chip {
+  background: rgba(11, 11, 15, 0.12);
+  color: var(--c-on-focus);
+}
+
+.qv-h-scroll {
+  display: flex;
+  gap: var(--s-3);
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: var(--s-4) var(--safe-x) var(--s-5);
+  scroll-padding: 0 var(--safe-x);
+}
+
+/* 预告片花絮卡 */
+.qv-media-card {
+  flex: 0 0 auto;
+  width: calc(400 * var(--u));
+  aspect-ratio: 16 / 9;
+}
+
+.qv-media-card img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.qv-media-badge {
+  position: absolute;
+  left: var(--s-2);
+  bottom: var(--s-2);
+  display: inline-flex;
+  align-items: center;
+  gap: calc(6 * var(--u));
+  padding: calc(6 * var(--u)) calc(14 * var(--u));
+  border-radius: var(--r-pill);
+  background: rgba(5, 5, 7, 0.78);
+  color: var(--c-label-1);
+  max-width: calc(352 * var(--u));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 演职员卡 */
+.qv-cast-card {
+  flex: 0 0 auto;
+  width: calc(176 * var(--u));
+  align-items: center;
+  gap: var(--s-1);
+  text-align: center;
+}
+
+.qv-cast-avatar {
+  width: calc(112 * var(--u));
+  height: calc(112 * var(--u));
+  border-radius: 50%;
+  overflow: hidden;
+  background: linear-gradient(145deg, rgba(22, 132, 252, 0.28), rgba(32, 213, 116, 0.2));
+  color: var(--c-label-1);
+  display: grid;
+  place-items: center;
+  font-size: var(--fs-headline);
+  font-weight: var(--fw-bold);
+}
+
+.qv-cast-role {
+  color: var(--c-label-2);
+  width: 100%;
+}
+
+.qv-cast-card.is-focused .qv-cast-avatar {
+  background: rgba(11, 11, 15, 0.12);
+  color: var(--c-on-focus);
+}
+
+.qv-cast-card.is-focused .qv-cast-role {
+  color: rgba(11, 11, 15, 0.7);
+}
+
+/* ---------- 搜索 Sheet & 简介弹窗 ---------- */
+.qv-search-sheet {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+  padding: var(--s-2) var(--s-8) var(--s-6);
+}
+
+.qv-search-bar-row {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+}
+
+.qv-search-input-flex {
+  flex: 1;
+}
+
+.qv-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+}
+
+.qv-search-grid-pad {
+  padding-top: var(--s-2);
+}
+
+.qv-sheet-copy {
+  padding: var(--s-2) var(--s-8) var(--s-6);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+  line-height: 1.6;
+}
+
+.qv-drawer-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--s-2);
+  padding: var(--s-2) var(--s-8) var(--s-6);
+}
+
+/* ---------- VIP 扫码拦截浮层 ---------- */
+.qv-vip-gate {
+  position: relative;
+  z-index: 6;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s-3);
+  padding: var(--safe-x);
+  background:
+    radial-gradient(ellipse 64% 52% at 50% 34%, rgba(22, 132, 252, 0.2), transparent 68%),
+    rgba(5, 5, 7, 0.94);
+  text-align: center;
+}
+
+.qv-vip-gate-card {
+  max-width: calc(840 * var(--u));
+  padding: var(--s-6) var(--s-8);
+  border-radius: var(--r-sheet);
+  background: var(--glass-thick-bg);
+  box-shadow: var(--glass-edge), var(--elev-focus);
+  backdrop-filter: var(--glass-thick-blur);
+  -webkit-backdrop-filter: var(--glass-thick-blur);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--s-3);
+}

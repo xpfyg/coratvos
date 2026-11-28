@@ -1,11 +1,21 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
+import https from "node:https";
 import os from "node:os";
 import path from "node:path";
 import { WebSocket, WebSocketServer } from "ws";
+import { isTrustedQishuiHost, QISHUI_IMAGE_HOSTS, QISHUI_MEDIA_HOSTS, QISHUI_UA, QishuiService } from "../qishui/qishuiService";
 import { sysLog } from "../system/systemLogger";
 import type { ConnectedPlayerInfo, GameManifestItem, RemoteCommand, ServerStateSnapshot } from "../types";
+import {
+  GAME_MIME_MAP,
+  importCustomGame,
+  injectGameLifecyclePrelude,
+  removeImportedGameFiles,
+  serveImportedGameAsset,
+  type ImportGameSpec
+} from "./gameImporter";
 import { detectLANAddresses, loadOrCreateDeviceId, MdnsResponder, type NetworkChangeInfo } from "./networkDiscovery";
 
 const VIDEO_EXTS = new Set([
@@ -14,24 +24,44 @@ const VIDEO_EXTS = new Set([
 const SUB_EXTS = new Set([".srt", ".ass", ".ssa", ".vtt"]);
 const ALLOWED_ARTWORK_HOSTS = new Set(["image.tmdb.org", "assets.fanart.tv"]);
 const ALLOWED_ARTWORK_EXTS = new Set([".jpg", ".jpeg", ".png", ".webp", ".svg"]);
+const DOUBAN_UA =
+  "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36";
+const QQVIDEO_UA = DOUBAN_UA;
+const QQVIDEO_IMAGE_HOSTS = ["qpic.cn", "gtimg.cn", "gtimg.com", "qlogo.cn"];
+const QQVIDEO_MEDIA_HOSTS = ["tc.qq.com", "gtimg.com", "gtimg.cn", "ugcbsy.qq.com", "video.qq.com"];
+
+function isHostInSuffixList(hostname: string, suffixes: readonly string[]): boolean {
+  const host = hostname.toLowerCase();
+  return suffixes.some((s) => host === s || host.endsWith(`.${s}`));
+}
+
+function isDoubanHost(hostname: string): boolean {
+  const host = hostname.toLowerCase();
+  return host === "doubanio.com" || host.endsWith(".doubanio.com");
+}
+
+function isQQVideoImageHost(hostname: string): boolean {
+  return isHostInSuffixList(hostname, QQVIDEO_IMAGE_HOSTS);
+}
+
+function isQQVideoMediaHost(hostname: string): boolean {
+  return isHostInSuffixList(hostname, QQVIDEO_MEDIA_HOSTS);
+}
+
+function isAllowedArtworkHost(hostname: string): boolean {
+  return (
+    ALLOWED_ARTWORK_HOSTS.has(hostname.toLowerCase()) ||
+    isDoubanHost(hostname) ||
+    isTrustedQishuiHost(hostname, QISHUI_IMAGE_HOSTS) ||
+    isQQVideoImageHost(hostname)
+  );
+}
 
 const MIME_MAP: Record<string, string> = {
-  ".html": "text/html; charset=utf-8",
-  ".css": "text/css; charset=utf-8",
-  ".js": "application/javascript; charset=utf-8",
-  ".mjs": "application/javascript; charset=utf-8",
-  ".json": "application/json; charset=utf-8",
+  ...GAME_MIME_MAP,
   ".webmanifest": "application/manifest+json; charset=utf-8",
-  ".svg": "image/svg+xml",
-  ".png": "image/png",
-  ".jpg": "image/jpeg",
-  ".jpeg": "image/jpeg",
-  ".webp": "image/webp",
-  ".ico": "image/x-icon",
   ".m3u8": "application/vnd.apple.mpegurl",
-  ".mp4": "video/mp4",
-  ".m4s": "video/iso.segment",
-  ".woff2": "font/woff2"
+  ".m4s": "video/iso.segment"
 };
 
 export interface ServerRoots {
@@ -39,6 +69,8 @@ export interface ServerRoots {
   tvWebUIRoot: string;
   gamesRoot: string;
   appsRoot?: string;
+  extraGamesRoot?: string;
+  extraAppsRoot?: string;
   userDataDir: string;
 }
 
@@ -73,7 +105,8 @@ export interface SystemRouteHandlers {
   scanWifi: () => Promise<unknown>;
   connectWifi: (ssid: string, password: string) => Promise<{ ok: boolean; error?: string }>;
   scanBluetooth: () => Promise<unknown>;
-  pairBluetooth: (mac: string, action: "connect" | "disconnect") => Promise<{ ok: boolean; error?: string }>;
+  setBluetoothPower?: (enabled: boolean) => Promise<{ ok: boolean; powered?: boolean; error?: string }>;
+  pairBluetooth: (mac: string, action: "connect" | "disconnect" | "unpair") => Promise<{ ok: boolean; error?: string }>;
   powerAction: (action: "sleep" | "reboot" | "poweroff" | "fullscreen") => Promise<{ ok: boolean }>;
   setVolume?: (spec: { volume?: number; delta?: number; toggleMute?: boolean }) => {
     ok: boolean;
@@ -95,6 +128,10 @@ export interface SystemRouteHandlers {
   getNetworkInfo?: () => Record<string, unknown>;
   checkUpdate?: () => Promise<Record<string, unknown>>;
   applyUpdate?: () => Promise<{ ok: boolean; message: string }>;
+  getLifecycle?: () => Record<string, unknown>;
+  lifecycleAction?: (spec: { action: string; id?: string }) => Record<string, unknown>;
+  listDeps?: () => unknown[];
+  installDep?: (id: string) => Promise<unknown>;
 }
 
 interface ClientSession {
@@ -110,6 +147,7 @@ export class LocalControlServer {
   private clients = new Map<string, ClientSession>();
   private readonly artworkCacheDir: string;
   private inFlightArtwork = new Map<string, Promise<{ filePath: string; mime: string } | null>>();
+  private readonly qishuiService: QishuiService;
   public readonly deviceId: string;
   private readonly mdnsResponder: MdnsResponder;
 
@@ -126,6 +164,7 @@ export class LocalControlServer {
     fs.mkdirSync(this.roots.userDataDir, { recursive: true });
     this.artworkCacheDir = path.join(this.roots.userDataDir, "artwork_cache");
     fs.mkdirSync(this.artworkCacheDir, { recursive: true });
+    this.qishuiService = new QishuiService(this.roots.userDataDir);
     this.deviceId = loadOrCreateDeviceId(this.roots.userDataDir);
     this.mdnsResponder = new MdnsResponder(this.deviceId);
   }
@@ -353,6 +392,55 @@ export class LocalControlServer {
         return;
       }
 
+      if (pathname.startsWith("/api/app-store/")) {
+        const rawId = pathname.slice("/api/app-store/".length);
+        const appId = rawId.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 64);
+        if (!appId) {
+          return sendJSON(res, 400, { error: "Invalid appId" });
+        }
+        const appStoreDir = path.join(this.roots.userDataDir, "app_store");
+        fs.mkdirSync(appStoreDir, { recursive: true });
+        const storeFile = path.join(appStoreDir, `${appId}.json`);
+        if (req.method === "GET") {
+          if (fs.existsSync(storeFile)) {
+            res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+            res.end(fs.readFileSync(storeFile));
+          } else {
+            sendJSON(res, 200, {});
+          }
+          return;
+        }
+        if (req.method === "POST") {
+          const body = await readBody(req);
+          let parsed: unknown;
+          try {
+            parsed = JSON.parse(body || "{}");
+          } catch {
+            return sendJSON(res, 400, { error: "Invalid JSON payload" });
+          }
+          if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+            return sendJSON(res, 400, { error: "App store payload must be a JSON object" });
+          }
+          const tmpFile = `${storeFile}.tmp.${process.pid}.${Date.now()}`;
+          fs.writeFileSync(tmpFile, JSON.stringify(parsed), "utf8");
+          fs.renameSync(tmpFile, storeFile);
+          return sendJSON(res, 200, { ok: true });
+        }
+        if (req.method === "DELETE") {
+          if (fs.existsSync(storeFile)) fs.unlinkSync(storeFile);
+          return sendJSON(res, 200, { ok: true });
+        }
+      }
+
+      if (req.method === "POST" && pathname === "/api/qishui") {
+        const body = JSON.parse((await readBody(req)) || "{}") as {
+          operation?: string;
+          params?: Record<string, unknown>;
+        };
+        const result = await this.qishuiService.request(String(body.operation || ""), body.params || {});
+        return sendJSON(res, 200, result);
+      }
+
       if (req.method === "GET" && pathname === "/api/local-scan") {
         const targetDir = urlObj.searchParams.get("path") || "";
         return sendJSON(res, 200, scanLocalFolder(targetDir));
@@ -363,14 +451,25 @@ export class LocalControlServer {
         return await this.handleArtworkCache(rawUrl, res);
       }
 
+      if (req.method === "GET" && pathname === "/api/media-proxy") {
+        const rawUrl = urlObj.searchParams.get("url") || "";
+        return this.handleMediaProxy(rawUrl, req, res);
+      }
+
       if (pathname === "/api/games") {
         if (req.method === "GET") {
           return sendJSON(res, 200, { games: this.listAllGames() });
         }
         if (req.method === "POST") {
-          const spec = JSON.parse((await readBody(req)) || "{}") as Partial<GameManifestItem>;
-          const games = this.addCustomGame(spec);
-          return sendJSON(res, 200, { games });
+          try {
+            const spec = JSON.parse((await readBody(req)) || "{}") as ImportGameSpec;
+            const games = await this.addCustomGame(spec);
+            return sendJSON(res, 200, { games });
+          } catch (err) {
+            return sendJSON(res, 400, {
+              error: err instanceof Error ? err.message : String(err)
+            });
+          }
         }
         if (req.method === "DELETE") {
           const id = urlObj.searchParams.get("id") || "";
@@ -379,8 +478,18 @@ export class LocalControlServer {
         }
       }
 
-      if (pathname === "/api/apps" && req.method === "GET") {
-        return sendJSON(res, 200, { apps: this.listInstalledApps() });
+      if (pathname === "/api/apps") {
+        if (req.method === "GET") {
+          return sendJSON(res, 200, { apps: this.listInstalledApps() });
+        }
+        if (req.method === "DELETE") {
+          const appId = (urlObj.searchParams.get("id") || "").trim();
+          const result = this.uninstallInstalledApp(appId);
+          return sendJSON(res, result.ok ? 200 : 400, {
+            ...result,
+            apps: this.listInstalledApps()
+          });
+        }
       }
 
       if (pathname === "/api/ai/config") {
@@ -551,10 +660,21 @@ export class LocalControlServer {
           (await this.systemHandlers?.scanBluetooth()) ?? { supported: false, devices: [] }
         );
       }
+      if (pathname === "/api/system/bluetooth/power" && req.method === "POST") {
+        const body = JSON.parse((await readBody(req)) || "{}") as { enabled?: boolean };
+        return sendJSON(
+          res,
+          200,
+          (await this.systemHandlers?.setBluetoothPower?.(Boolean(body.enabled))) ?? {
+            ok: false,
+            error: "当前宿主未接入蓝牙开关控制"
+          }
+        );
+      }
       if (pathname === "/api/system/bluetooth/pair" && req.method === "POST") {
         const body = JSON.parse((await readBody(req)) || "{}") as {
           mac?: string;
-          action?: "connect" | "disconnect";
+          action?: "connect" | "disconnect" | "unpair";
         };
         return sendJSON(
           res,
@@ -594,6 +714,22 @@ export class LocalControlServer {
       }
       if (pathname === "/api/system/display/modes" && req.method === "GET") {
         return sendJSON(res, 200, { modes: (await this.systemHandlers?.listDisplayModes?.()) ?? [] });
+      }
+      if (pathname === "/api/system/deps" && req.method === "GET") {
+        return sendJSON(res, 200, { deps: this.systemHandlers?.listDeps?.() ?? [] });
+      }
+      if (pathname === "/api/system/deps/install" && req.method === "POST") {
+        const body = JSON.parse((await readBody(req)) || "{}") as { id?: string };
+        return sendJSON(
+          res,
+          200,
+          (await this.systemHandlers?.installDep?.(body.id || "all_missing")) ?? {
+            ok: false,
+            installedIds: [],
+            failedIds: [],
+            message: "未挂载依赖安装服务"
+          }
+        );
       }
       if (pathname === "/api/system/display/mode" && req.method === "POST") {
         const body = JSON.parse((await readBody(req)) || "{}") as {
@@ -665,6 +801,19 @@ export class LocalControlServer {
         }
         return sendJSON(res, 200, { entries: sysLog.list(120) });
       }
+      if (pathname === "/api/system/lifecycle") {
+        if (req.method === "GET") {
+          return sendJSON(res, 200, this.systemHandlers?.getLifecycle?.() ?? { channels: [], hostMemoryMB: 0, systemFreeMB: 0, systemTotalMB: 0 });
+        }
+        if (req.method === "POST") {
+          const body = JSON.parse((await readBody(req)) || "{}") as { action?: string; id?: string };
+          return sendJSON(
+            res,
+            200,
+            this.systemHandlers?.lifecycleAction?.({ action: body.action || "", id: body.id }) ?? { ok: false }
+          );
+        }
+      }
       if (pathname === "/api/system/update/check" && req.method === "GET") {
         return sendJSON(
           res,
@@ -704,18 +853,29 @@ export class LocalControlServer {
       }
 
       if (pathname === "/apps" || pathname.startsWith("/apps/")) {
+        const sub = pathname.replace(/^\/apps\/?/, "") || "index.html";
+        if (this.hasSafeStaticEntry(this.roots.extraAppsRoot, sub)) {
+          return serveStatic(this.roots.extraAppsRoot!, sub, res, false);
+        }
         if (!this.roots.appsRoot) {
           res.writeHead(404);
           res.end("Not Found");
           return;
         }
-        const sub = pathname.replace(/^\/apps\/?/, "");
-        return serveStatic(this.roots.appsRoot, sub || "index.html", res, false);
+        return serveStatic(this.roots.appsRoot, sub, res, false);
+      }
+
+      if (pathname.startsWith("/games/imported/")) {
+        const sub = decodeURIComponent(pathname.replace(/^\/games\/imported\/?/, ""));
+        return await serveImportedGameAsset(this.roots.userDataDir, sub, res);
       }
 
       if (pathname === "/games" || pathname.startsWith("/games/")) {
-        const sub = pathname.replace(/^\/games\/?/, "");
-        return serveStatic(this.roots.gamesRoot, sub || "index.html", res, false);
+        const sub = pathname.replace(/^\/games\/?/, "") || "index.html";
+        if (this.hasSafeStaticEntry(this.roots.extraGamesRoot, sub)) {
+          return serveStatic(this.roots.extraGamesRoot!, sub, res, false, true);
+        }
+        return serveStatic(this.roots.gamesRoot, sub, res, false, true);
       }
 
       if (pathname === "/tv" || pathname.startsWith("/tv/")) {
@@ -731,30 +891,44 @@ export class LocalControlServer {
     }
   }
 
-  public listInstalledApps(): Array<{
-    id: string;
-    name: string;
-    description?: string;
-    tint?: string;
-    version?: string;
-    author?: string;
-    entryUrl: string;
-    iconUrl?: string;
-    ai?: unknown;
-  }> {
-    const appsRoot = this.roots.appsRoot;
-    if (!appsRoot || !fs.existsSync(appsRoot)) return [];
-    const results: Array<{
-      id: string;
-      name: string;
-      description?: string;
-      tint?: string;
-      version?: string;
-      author?: string;
-      entryUrl: string;
-      iconUrl?: string;
-      ai?: unknown;
-    }> = [];
+  private hasSafeStaticEntry(rootDir: string | undefined, relPath: string): boolean {
+    if (!rootDir || !fs.existsSync(rootDir)) return false;
+    try {
+      const cleanRel = decodeURIComponent(relPath.split("?")[0]).replace(/^\/+/, "");
+      const resolvedRoot = path.resolve(rootDir);
+      const target = path.resolve(resolvedRoot, cleanRel);
+      if (target !== resolvedRoot && !target.startsWith(resolvedRoot + path.sep)) {
+        return false;
+      }
+      if (!fs.existsSync(target)) return false;
+      const st = fs.statSync(target);
+      if (st.isDirectory()) {
+        return fs.existsSync(path.join(target, "index.html"));
+      }
+      return st.isFile();
+    } catch {
+      return false;
+    }
+  }
+
+  private scanAppsDir(
+    appsRoot: string | undefined,
+    byId: Map<
+      string,
+      {
+        id: string;
+        name: string;
+        description?: string;
+        tint?: string;
+        version?: string;
+        author?: string;
+        entryUrl: string;
+        iconUrl?: string;
+        ai?: unknown;
+      }
+    >
+  ): void {
+    if (!appsRoot || !fs.existsSync(appsRoot)) return;
     for (const ent of fs.readdirSync(appsRoot, { withFileTypes: true })) {
       if (!ent.isDirectory()) continue;
       const dir = path.join(appsRoot, ent.name);
@@ -771,7 +945,7 @@ export class LocalControlServer {
       if (!fs.existsSync(path.join(dir, entry))) continue;
       const id = typeof meta.id === "string" && meta.id ? meta.id : ent.name;
       const iconRel = typeof meta.icon === "string" ? meta.icon : fs.existsSync(path.join(dir, "icon.svg")) ? "icon.svg" : "";
-      results.push({
+      byId.set(id, {
         id,
         name: typeof meta.name === "string" && meta.name ? meta.name : ent.name,
         description: typeof meta.description === "string" ? meta.description : undefined,
@@ -783,7 +957,80 @@ export class LocalControlServer {
         ai: meta.ai && typeof meta.ai === "object" ? meta.ai : undefined
       });
     }
-    return results;
+  }
+
+  public listInstalledApps(): Array<{
+    id: string;
+    name: string;
+    description?: string;
+    tint?: string;
+    version?: string;
+    author?: string;
+    entryUrl: string;
+    iconUrl?: string;
+    ai?: unknown;
+  }> {
+    const byId = new Map<
+      string,
+      {
+        id: string;
+        name: string;
+        description?: string;
+        tint?: string;
+        version?: string;
+        author?: string;
+        entryUrl: string;
+        iconUrl?: string;
+        ai?: unknown;
+      }
+    >();
+    this.scanAppsDir(this.roots.appsRoot, byId);
+    this.scanAppsDir(this.roots.extraAppsRoot, byId);
+    return Array.from(byId.values());
+  }
+
+  public uninstallInstalledApp(appId: string): { ok: boolean; removedId?: string; error?: string } {
+    const cleanId = String(appId || "").trim();
+    if (!cleanId || cleanId.includes("/") || cleanId.includes("\\") || cleanId.includes("..")) {
+      return { ok: false, error: "非法应用 ID" };
+    }
+    const candidateRoots = [this.roots.extraAppsRoot, this.roots.appsRoot].filter(
+      (r): r is string => Boolean(r && fs.existsSync(r))
+    );
+    if (candidateRoots.length === 0) {
+      return { ok: false, error: "运行时应用目录不存在" };
+    }
+    for (const appsRoot of candidateRoots) {
+      const resolvedRoot = path.resolve(appsRoot);
+      for (const ent of fs.readdirSync(appsRoot, { withFileTypes: true })) {
+        if (!ent.isDirectory()) continue;
+        const dir = path.resolve(appsRoot, ent.name);
+        if (!dir.startsWith(resolvedRoot + path.sep)) continue;
+        const manifestFile = path.join(dir, "app.json");
+        let metaId = ent.name;
+        if (fs.existsSync(manifestFile)) {
+          try {
+            const meta = JSON.parse(fs.readFileSync(manifestFile, "utf8")) as Record<string, unknown>;
+            if (typeof meta.id === "string" && meta.id.trim()) metaId = meta.id.trim();
+          } catch {
+            /* ignore */
+          }
+        }
+        if (ent.name === cleanId || metaId === cleanId) {
+          try {
+            fs.rmSync(dir, { recursive: true, force: true });
+            return { ok: true, removedId: metaId };
+          } catch (err) {
+            const code = (err as NodeJS.ErrnoException)?.code;
+            if (code === "EROFS" || code === "EACCES" || code === "EPERM") {
+              return { ok: false, error: "系统内置示例应用在打包模式下为只读，无法物理删除" };
+            }
+            return { ok: false, error: (err as Error).message || "删除应用失败" };
+          }
+        }
+      }
+    }
+    return { ok: false, error: `未找到可删除的运行时应用包：${cleanId}` };
   }
 
   private customGamesFile(): string {
@@ -801,20 +1048,10 @@ export class LocalControlServer {
     }
   }
 
-  private addCustomGame(spec: Partial<GameManifestItem>): GameManifestItem[] {
+  private async addCustomGame(spec: ImportGameSpec): Promise<GameManifestItem[]> {
+    const item = await importCustomGame(this.roots.userDataDir, spec);
     const list = this.readCustomGames();
-    const id = `custom-${Date.now().toString(36)}`;
-    list.unshift({
-      id,
-      title: (spec.title || "未命名游戏").slice(0, 28),
-      subtitle: spec.subtitle || "自定义 JS / 网页游戏",
-      genre: spec.genre || "网页游戏",
-      players: spec.players || "1-2P",
-      url: spec.url || "",
-      cover: spec.cover || "/games/neon-breaker/cover.svg",
-      tint: spec.tint || "#5E5CE6",
-      builtin: false
-    });
+    list.unshift(item);
     fs.writeFileSync(this.customGamesFile(), JSON.stringify(list, null, 2), "utf8");
     return this.listAllGames();
   }
@@ -822,58 +1059,64 @@ export class LocalControlServer {
   private removeCustomGame(id: string): GameManifestItem[] {
     const list = this.readCustomGames().filter((g) => g.id !== id);
     fs.writeFileSync(this.customGamesFile(), JSON.stringify(list, null, 2), "utf8");
+    removeImportedGameFiles(this.roots.userDataDir, id);
     return this.listAllGames();
   }
 
-  public listAllGames(): GameManifestItem[] {
-    const discovered: GameManifestItem[] = [];
-    if (fs.existsSync(this.roots.gamesRoot)) {
-      const entries = fs.readdirSync(this.roots.gamesRoot, { withFileTypes: true });
-      for (const ent of entries) {
-        if (ent.isDirectory()) {
-          const dir = path.join(this.roots.gamesRoot, ent.name);
-          const indexHtml = path.join(dir, "index.html");
-          if (!fs.existsSync(indexHtml)) continue;
-          const metaPath = path.join(dir, "game.json");
-          let meta: Partial<GameManifestItem> = {};
-          if (fs.existsSync(metaPath)) {
-            try {
-              meta = JSON.parse(fs.readFileSync(metaPath, "utf8")) as Partial<GameManifestItem>;
-            } catch {
-              /* ignore */
-            }
+  private scanGamesDir(gamesRoot: string | undefined, byId: Map<string, GameManifestItem>): void {
+    if (!gamesRoot || !fs.existsSync(gamesRoot)) return;
+    const entries = fs.readdirSync(gamesRoot, { withFileTypes: true });
+    for (const ent of entries) {
+      if (ent.isDirectory()) {
+        const dir = path.join(gamesRoot, ent.name);
+        const indexHtml = path.join(dir, "index.html");
+        if (!fs.existsSync(indexHtml)) continue;
+        const metaPath = path.join(dir, "game.json");
+        let meta: Partial<GameManifestItem> = {};
+        if (fs.existsSync(metaPath)) {
+          try {
+            meta = JSON.parse(fs.readFileSync(metaPath, "utf8")) as Partial<GameManifestItem>;
+          } catch {
+            /* ignore */
           }
-          const coverExists = fs.existsSync(path.join(dir, "cover.svg"));
-          discovered.push({
-            id: meta.id || ent.name,
-            title: meta.title || ent.name,
-            subtitle: meta.subtitle || "本地 HTML5 / JS 游戏作品",
-            author: meta.author,
-            genre: meta.genre || "AI 游戏",
-            players: meta.players || "1-2P",
-            url: meta.url || `/games/${encodeURIComponent(ent.name)}/index.html`,
-            cover: meta.cover || (coverExists ? `/games/${encodeURIComponent(ent.name)}/cover.svg` : undefined),
-            tint: meta.tint || "#5E5CE6",
-            controlsHint: meta.controlsHint,
-            keymap: meta.keymap,
-            builtin: ent.name === "neon-breaker" || ent.name === "astro-survivors"
-          });
-        } else if (ent.isFile() && ent.name.endsWith(".html")) {
-          const base = ent.name.replace(/\.html$/i, "");
-          discovered.push({
-            id: base,
-            title: base,
-            subtitle: "单文件 AI Vibe Coding HTML5 游戏",
-            genre: "AI 创意作品",
-            players: "1-2P",
-            url: `/games/${encodeURIComponent(ent.name)}`,
-            tint: "#5E5CE6",
-            builtin: false
-          });
         }
+        const coverExists = fs.existsSync(path.join(dir, "cover.svg"));
+        const item: GameManifestItem = {
+          id: meta.id || ent.name,
+          title: meta.title || ent.name,
+          subtitle: meta.subtitle || "本地 HTML5 / JS 游戏作品",
+          author: meta.author,
+          genre: meta.genre || "街机游戏",
+          players: meta.players || "1-2P",
+          url: meta.url || `/games/${encodeURIComponent(ent.name)}/index.html`,
+          cover: meta.cover || (coverExists ? `/games/${encodeURIComponent(ent.name)}/cover.svg` : undefined),
+          tint: meta.tint || "#5E5CE6",
+          controlsHint: meta.controlsHint,
+          keymap: meta.keymap,
+          builtin: ent.name === "neon-breaker" || ent.name === "astro-survivors"
+        };
+        byId.set(item.id, item);
+      } else if (ent.isFile() && ent.name.endsWith(".html")) {
+        const base = ent.name.replace(/\.html$/i, "");
+        byId.set(base, {
+          id: base,
+          title: base,
+          subtitle: "本地单文件 HTML5 游戏",
+          genre: "街机游戏",
+          players: "1-2P",
+          url: `/games/${encodeURIComponent(ent.name)}`,
+          tint: "#5E5CE6",
+          builtin: false
+        });
       }
     }
-    return [...discovered, ...this.readCustomGames()];
+  }
+
+  public listAllGames(): GameManifestItem[] {
+    const byId = new Map<string, GameManifestItem>();
+    this.scanGamesDir(this.roots.gamesRoot, byId);
+    this.scanGamesDir(this.roots.extraGamesRoot, byId);
+    return [...Array.from(byId.values()), ...this.readCustomGames()];
   }
 
   private async handleArtworkCache(rawUrl: string, res: http.ServerResponse) {
@@ -883,19 +1126,19 @@ export class LocalControlServer {
     } catch {
       return sendJSON(res, 400, { error: "Invalid artwork URL" });
     }
-    if (parsed.protocol !== "https:" || !ALLOWED_ARTWORK_HOSTS.has(parsed.hostname)) {
+    if (parsed.protocol !== "https:" || !isAllowedArtworkHost(parsed.hostname)) {
       return sendJSON(res, 400, { error: "Artwork host not allowed" });
     }
 
     const rawExt = path.extname(parsed.pathname).toLowerCase();
     const ext = ALLOWED_ARTWORK_EXTS.has(rawExt) ? rawExt : ".jpg";
-    const mime = MIME_MAP[ext] || "image/jpeg";
+    const fallbackMime = MIME_MAP[ext] || "image/jpeg";
     const hash = crypto.createHash("sha256").update(rawUrl).digest("hex");
     const cacheFile = path.join(this.artworkCacheDir, `${hash}${ext}`);
 
     if (fs.existsSync(cacheFile) && fs.statSync(cacheFile).size > 0) {
       res.writeHead(200, {
-        "Content-Type": mime,
+        "Content-Type": fallbackMime,
         "Cache-Control": "public, max-age=31536000, immutable"
       });
       fs.createReadStream(cacheFile).pipe(res);
@@ -906,8 +1149,15 @@ export class LocalControlServer {
     if (!pending) {
       pending = (async () => {
         try {
-          const upstream = await fetch(rawUrl, { signal: AbortSignal.timeout(15000) });
+          const headers: Record<string, string> = isDoubanHost(parsed.hostname)
+            ? { "User-Agent": DOUBAN_UA, Referer: "https://movie.douban.com/" }
+            : isQQVideoImageHost(parsed.hostname)
+              ? { "User-Agent": QQVIDEO_UA, Referer: "https://v.qq.com/" }
+              : {};
+          const upstream = await fetch(rawUrl, { headers, credentials: "omit", signal: AbortSignal.timeout(15000) });
           if (!upstream.ok) return null;
+          const ct = upstream.headers.get("content-type")?.split(";")[0].trim().toLowerCase() || "";
+          const mime = ct.startsWith("image/") ? ct : fallbackMime;
           const buf = Buffer.from(await upstream.arrayBuffer());
           if (buf.length === 0) return null;
           const tmpFile = `${cacheFile}.tmp.${process.pid}.${Date.now()}`;
@@ -935,6 +1185,88 @@ export class LocalControlServer {
       "Cache-Control": "public, max-age=31536000, immutable"
     });
     fs.createReadStream(hit.filePath).pipe(res);
+  }
+
+  private handleMediaProxy(rawUrl: string, req: http.IncomingMessage, res: http.ServerResponse, redirectsLeft = 3) {
+    let parsed: URL;
+    try {
+      parsed = new URL(rawUrl);
+    } catch {
+      if (!res.headersSent) sendJSON(res, 400, { error: "Invalid media URL" });
+      return;
+    }
+    const isDouban = isDoubanHost(parsed.hostname);
+    const isQishui = isTrustedQishuiHost(parsed.hostname, QISHUI_MEDIA_HOSTS);
+    const isQQVideo = isQQVideoMediaHost(parsed.hostname);
+    if (parsed.protocol !== "https:" || (!isDouban && !isQishui && !isQQVideo)) {
+      if (!res.headersSent) sendJSON(res, 400, { error: "Media host not allowed" });
+      return;
+    }
+
+    const reqHeaders: Record<string, string> = isDouban
+      ? { "User-Agent": DOUBAN_UA, Referer: "https://movie.douban.com/" }
+      : isQQVideo
+        ? { "User-Agent": QQVIDEO_UA, Referer: "https://v.qq.com/" }
+        : { "User-Agent": QISHUI_UA };
+    if (typeof req.headers.range === "string" && req.headers.range) {
+      reqHeaders.Range = req.headers.range;
+    }
+
+    const upstreamReq = https.request(
+      parsed,
+      { method: "GET", headers: reqHeaders, timeout: 20000 },
+      (upstreamRes) => {
+        upstreamReq.setTimeout(0);
+        const status = upstreamRes.statusCode || 502;
+        if ((status === 301 || status === 302 || status === 307 || status === 308) && upstreamRes.headers.location && redirectsLeft > 0) {
+          upstreamRes.resume();
+          try {
+            const nextUrl = new URL(upstreamRes.headers.location, parsed).toString();
+            this.handleMediaProxy(nextUrl, req, res, redirectsLeft - 1);
+            return;
+          } catch {
+            /* fall through */
+          }
+        }
+        const outHeaders: Record<string, string> = {};
+        for (const key of ["content-type", "content-length", "content-range", "accept-ranges", "cache-control"]) {
+          const val = upstreamRes.headers[key];
+          if (typeof val === "string") outHeaders[key] = val;
+        }
+        if (!outHeaders["content-type"]) {
+          outHeaders["content-type"] = isDouban || isQQVideo ? "video/mp4" : "audio/mp4";
+        }
+        if (!outHeaders["accept-ranges"]) {
+          outHeaders["accept-ranges"] = "bytes";
+        }
+        if (!res.headersSent && !res.destroyed) {
+          res.writeHead(status, outHeaders);
+        }
+        upstreamRes.on("error", () => {
+          if (!res.writableEnded) res.destroy();
+        });
+        upstreamRes.pipe(res);
+      }
+    );
+
+    upstreamReq.on("timeout", () => {
+      upstreamReq.destroy(new Error("Upstream timeout"));
+    });
+    upstreamReq.on("error", () => {
+      if (!res.headersSent && !res.destroyed) {
+        res.writeHead(502, { "Content-Type": "text/plain; charset=utf-8" });
+      }
+      if (!res.writableEnded && !res.destroyed) {
+        res.end("Media proxy error");
+      }
+    });
+    res.on("error", () => {
+      upstreamReq.destroy();
+    });
+    res.on("close", () => {
+      upstreamReq.destroy();
+    });
+    upstreamReq.end();
   }
 
   public getStorageStats() {
@@ -1153,7 +1485,7 @@ function sendJSON(res: http.ServerResponse, status: number, payload: unknown) {
   res.end(buf);
 }
 
-function serveStatic(root: string, rel: string, res: http.ServerResponse, spaFallback: boolean) {
+function serveStatic(root: string, rel: string, res: http.ServerResponse, spaFallback: boolean, injectGameLifecycle = false) {
   const cleanComps = rel.split("/").filter((s) => s && s !== ".." && s !== ".");
   let filePath = path.join(root, ...cleanComps);
   if (fs.existsSync(filePath) && fs.statSync(filePath).isDirectory()) {
@@ -1173,6 +1505,16 @@ function serveStatic(root: string, rel: string, res: http.ServerResponse, spaFal
     return;
   }
   const ext = path.extname(filePath).toLowerCase();
+  if (injectGameLifecycle && (ext === ".html" || ext === ".htm")) {
+    const patched = injectGameLifecyclePrelude(fs.readFileSync(filePath));
+    res.writeHead(200, {
+      "Content-Type": MIME_MAP[ext] || "text/html; charset=utf-8",
+      "Cache-Control": "no-cache",
+      "Content-Length": String(patched.length)
+    });
+    res.end(patched);
+    return;
+  }
   res.writeHead(200, { "Content-Type": MIME_MAP[ext] || "application/octet-stream" });
   fs.createReadStream(filePath).pipe(res);
 }

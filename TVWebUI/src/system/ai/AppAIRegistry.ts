@@ -1,4 +1,4 @@
-import type { AppAIToolContext, AppManifest, LaunchParams } from "../apps/types";
+import type { AppAIToolContext, AppManifest, AppTier, LaunchParams } from "../apps/types";
 import { NativeBridge } from "../bridge/nativeBridge";
 
 export interface RuntimeToolSpec {
@@ -10,6 +10,7 @@ export interface RuntimeToolSpec {
 export interface SerializedAppDescriptor {
   id: string;
   name: string;
+  tier: AppTier;
   kind: AppManifest["kind"];
   description: string;
   isActive: boolean;
@@ -142,6 +143,7 @@ class AppAIRegistryImpl {
       out.push({
         id: app.id,
         name: app.name,
+        tier: app.tier ?? (app.kind === "installed" ? "external" : "system"),
         kind: app.kind,
         description: app.description || "",
         isActive,
@@ -183,7 +185,7 @@ class AppAIRegistryImpl {
       return await declared.handler(args, ctx);
     }
 
-    // 3. Web 频道应用（B站 / YouTube / 爱奇艺 / 腾讯视频 / 豆瓣）：若未打开先打开，再由 CrossHost 调度频道内 CoraCore
+    // 3. Web 频道应用（B站 / YouTube / 爱奇艺 / 腾讯视频）：若未打开先打开，再由 CrossHost 调度频道内 CoraCore
     if (app.kind === "web") {
       if (this.controller.getActiveApp()?.id !== app.id) {
         this.controller.launch(app.id);

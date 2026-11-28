@@ -6,10 +6,15 @@
     "cora": "./CrossHost/dist/cli/cora.js"
   },
   "scripts": {
+    "setup": "node -e \"const {execFileSync}=require('child_process');const win=process.platform==='win32';execFileSync(win?'powershell':'bash',[win?'scripts\\\\setup-deps.ps1':'scripts/setup-deps.sh'],{stdio:'inherit'})\"",
     "build": "npm --prefix TVWebUI run build && npm --prefix CrossHost run build",
     "start": "npm --prefix CrossHost start",
     "dev": "npm --prefix CrossHost run dev",
     "test": "npm --prefix TVWebUI test",
-    "cora": "node CrossHost/dist/cli/cora.js"
+    "cora": "node CrossHost/dist/cli/cora.js",
+    "package:dir": "npm run build && npm --prefix CrossHost run dist:dir",
+    "package:mac": "npm run build && npm --prefix CrossHost run dist:mac",
+    "package:win": "npm run build && npm --prefix CrossHost run dist:win",
+    "package:linux": "npm run build && npm --prefix CrossHost run dist:linux"
   }
 }

@@ -4,6 +4,7 @@ import { FocusScope, useFocusable } from "../focus/react";
 import { NativeBridge, type AIConfigSnapshot, type AIStreamEvent } from "../bridge/nativeBridge";
 import { useSystem } from "../apps/AppManager";
 import { InputRouter } from "../input/InputRouter";
+import { useI18n } from "../i18n";
 import { Speech } from "./speech";
 import "./cora-hud.css";
 
@@ -22,7 +23,8 @@ type Phase = "idle" | "listening" | "thinking" | "acting" | "speaking" | "error"
 const EASE_OUT = [0.32, 0.72, 0, 1] as const;
 
 export const CoraAgentHUD: React.FC<{ open: boolean; onClose: () => void }> = ({ open, onClose }) => {
-  const { launch, refreshApps, apps } = useSystem();
+  const { launch, apps } = useSystem();
+  const { t } = useI18n();
   const [config, setConfig] = useState<AIConfigSnapshot | null>(null);
   const [phase, setPhase] = useState<Phase>("idle");
   const [caption, setCaption] = useState("");
@@ -59,36 +61,32 @@ export const CoraAgentHUD: React.FC<{ open: boolean; onClose: () => void }> = ({
 
   const appName = (id: unknown) => {
     const s = String(id ?? "");
-    if (!s || s === "home") return "桌面";
+    if (!s || s === "home") return t("hud.desktop");
     return appsRef.current.find((a) => a.id === s)?.name ?? s;
   };
 
   const describeTool = (tool: string, args?: Record<string, unknown>): string => {
     switch (tool) {
       case "inspect_screen":
-        return "正在看一眼当前画面";
+        return t("hud.toolInspect");
       case "get_tv_state":
-        return "正在看一眼屏幕";
+        return t("hud.toolState");
       case "list_tv_apps":
-        return "正在了解桌面上的应用";
+        return t("hud.toolApps");
       case "launch_tv_app":
-        return args?.appId === "home" ? "正在回到桌面" : `正在打开${appName(args?.appId)}`;
+        return args?.appId === "home" ? t("hud.toolHome") : t("hud.toolLaunch", { name: appName(args?.appId) });
       case "call_app_tool":
-        return `正在让${appName(args?.appId)}处理`;
+        return t("hud.toolAppAction", { name: appName(args?.appId) });
       case "screen_navigate":
-        return "正在操作屏幕";
+        return t("hud.toolNav");
       case "control_player":
-        return "正在控制播放";
+        return t("hud.toolPlayer");
       case "control_system":
-        return "正在调整系统";
-      case "create_tv_app":
-        return "正在生成新应用";
-      case "create_tv_game":
-        return "正在创作小游戏";
+        return t("hud.toolSystem");
       case "exec_cli":
-        return "正在执行系统指令";
+        return t("hud.toolCli");
       default:
-        return "正在处理";
+        return t("hud.toolDefault");
     }
   };
 
@@ -96,6 +94,7 @@ export const CoraAgentHUD: React.FC<{ open: boolean; onClose: () => void }> = ({
   useEffect(() => {
     if (!open) return;
     clearFade();
+    NativeBridge.sound("ai");
     setPhase((p) => (p === "idle" || p === "speaking" || p === "error" ? "listening" : p));
     void NativeBridge.ai.getConfig().then(setConfig).catch(() => {});
   }, [open]);
@@ -105,6 +104,7 @@ export const CoraAgentHUD: React.FC<{ open: boolean; onClose: () => void }> = ({
     if (open) return;
     setPhase((p) => (p === "listening" ? "idle" : p));
     setInput("");
+    setRemoteVoice(null);
   }, [open]);
 
   // 订阅 Agent 事件流（无论是否由本机唤起：手机 / CLI 触发也会点亮边缘光）
@@ -118,17 +118,15 @@ export const CoraAgentHUD: React.FC<{ open: boolean; onClose: () => void }> = ({
         clearFade();
         setPhase("acting");
         setCaption(describeTool(ev.tool, ev.args));
-      } else if (ev.type === "tool_result" && ev.tool) {
-        if (ev.tool === "create_tv_app") void refreshApps();
       } else if (ev.type === "assistant_message" && ev.message) {
-        const text = ev.message.content || "好的";
+        const text = ev.message.content || t("hud.okReply");
         setPhase("speaking");
         setCaption(text);
         void Speech.speak(text, { purpose: "reply" });
         scheduleRetreat(Math.min(9000, Math.max(3800, text.length * 140)));
       } else if (ev.type === "error") {
         setPhase("error");
-        setCaption(ev.error || ev.message?.content || "Cora 暂时无法完成");
+        setCaption(ev.error || ev.message?.content || t("hud.errorFallback"));
         scheduleRetreat(5200);
       } else if (ev.type === "done") {
         if (phaseRef.current === "thinking" || phaseRef.current === "acting") {
@@ -137,9 +135,49 @@ export const CoraAgentHUD: React.FC<{ open: boolean; onClose: () => void }> = ({
       }
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [refreshApps, scheduleRetreat]);
+  }, [scheduleRetreat]);
 
   useEffect(() => () => clearFade(), []);
+
+  // 手机遥控器 / 网页频道覆盖胶囊动作：voice 实时转写、submit 提交文本
+  const [remoteVoice, setRemoteVoice] = useState<string | null>(null);
+  const sendRef = useRef<(overrideText?: string) => Promise<void>>(async () => {});
+  useEffect(() => {
+    return NativeBridge.onRemoteCommand((cmd) => {
+      if (cmd.type !== "ai") return;
+      if (cmd.action === "submit") {
+        if (cmd.text?.trim()) {
+          void sendRef.current(cmd.text);
+        }
+        return;
+      }
+      if (cmd.action !== "voice") return;
+      const text = cmd.text || "";
+      switch (cmd.stringValue) {
+        case "start":
+          clearFade();
+          Speech.stop();
+          setCaption("");
+          setEcho("");
+          setPhase("listening");
+          setRemoteVoice(text);
+          break;
+        case "partial":
+          setRemoteVoice(text);
+          break;
+        case "end":
+          setRemoteVoice(null);
+          if (text.trim()) {
+            setEcho(text.trim());
+            setPhase("thinking");
+          }
+          break;
+        case "cancel":
+          setRemoteVoice(null);
+          break;
+      }
+    });
+  }, []);
 
   useEffect(() => {
     if (!open) return;
@@ -153,14 +191,10 @@ export const CoraAgentHUD: React.FC<{ open: boolean; onClose: () => void }> = ({
   const visible = open || phase !== "idle";
   const needsKey = open && config !== null && !config.hasApiKey;
   const showInput = open && !busy && phase !== "speaking" && !needsKey;
+  const lineText = needsKey ? "尚未配置 API Key · 按 OK 前往设置" : caption;
 
-  // 通知宿主：边缘光可见时让原生 Web 频道（B 站等）内缩，露出光环；输入时把焦点交给系统壳
-  useEffect(() => {
-    NativeBridge.ai.setHudState({ visible, captureInput: open });
-  }, [visible, open]);
-
-  const send = async () => {
-    const text = input.trim();
+  const send = async (overrideText?: string) => {
+    const text = (overrideText ?? input).trim();
     if (!text || busy) return;
     setInput("");
     setEcho(text);
@@ -175,11 +209,11 @@ export const CoraAgentHUD: React.FC<{ open: boolean; onClose: () => void }> = ({
         scheduleRetreat(5200);
       } else if (res.message?.content && phaseRef.current !== "speaking") {
         // 事件流未送达时（例如非原生宿主）用 HTTP 返回兜底展示回答
-        const text = res.message.content;
+        const replyText = res.message.content;
         setPhase("speaking");
-        setCaption(text);
-        void Speech.speak(text, { purpose: "reply" });
-        scheduleRetreat(Math.min(9000, Math.max(3800, text.length * 140)));
+        setCaption(replyText);
+        void Speech.speak(replyText, { purpose: "reply" });
+        scheduleRetreat(Math.min(9000, Math.max(3800, replyText.length * 140)));
       }
     } catch {
       setPhase("error");
@@ -187,13 +221,26 @@ export const CoraAgentHUD: React.FC<{ open: boolean; onClose: () => void }> = ({
       scheduleRetreat(4200);
     }
   };
+  sendRef.current = send;
+
+  // 通知宿主同步全局系统级边缘光与底部胶囊到任何原生 Web 频道之上（保持全屏不缩小）
+  useEffect(() => {
+    NativeBridge.ai.setHudState({
+      visible,
+      captureInput: open,
+      phase,
+      echo: visible && busy ? echo : "",
+      lineText: visible && !showInput ? lineText : "",
+      showInput,
+      needsKey,
+      remoteVoice
+    });
+  }, [visible, open, phase, busy, echo, lineText, showInput, needsKey, remoteVoice]);
 
   const goSettings = () => {
     onClose();
     launch("tv-settings", { route: "tab", params: { tab: "ai" } });
   };
-
-  const lineText = needsKey ? "尚未配置 API Key · 按 OK 前往设置" : caption;
 
   return (
     <>
@@ -276,6 +323,19 @@ export const CoraAgentHUD: React.FC<{ open: boolean; onClose: () => void }> = ({
               >
                 {needsKey ? (
                   <KeyHintTrigger onSelect={goSettings} />
+                ) : remoteVoice !== null ? (
+                  <div className="cora-pill is-voice">
+                    <span className="cora-pill-orb" />
+                    <span className={`cora-voice-text ${remoteVoice ? "" : "is-placeholder"}`}>
+                      {remoteVoice ? (remoteVoice.length > 28 ? `…${remoteVoice.slice(-28)}` : remoteVoice) : t("hud.listening")}
+                    </span>
+                    <span className="cora-voice-bars" aria-hidden>
+                      <i />
+                      <i />
+                      <i />
+                      <i />
+                    </span>
+                  </div>
                 ) : (
                   <CoraPill value={input} onChange={setInput} onSubmit={() => void send()} />
                 )}
@@ -294,10 +354,11 @@ const CoraPill: React.FC<{ value: string; onChange: (v: string) => void; onSubmi
   onChange,
   onSubmit
 }) => {
+  const { t } = useI18n();
   const inputRef = useRef<HTMLInputElement | null>(null);
   const { ref, focusSelf } = useFocusable<HTMLDivElement>({
     autoFocus: true,
-    aiLabel: "对 Cora 说",
+    aiLabel: t("cc.tileCoraTitle"),
     aiRole: "textbox",
     onSelect: () => inputRef.current?.focus()
   });
@@ -318,7 +379,7 @@ const CoraPill: React.FC<{ value: string; onChange: (v: string) => void; onSubmi
         autoComplete="off"
         onFocus={focusSelf}
         onChange={(e) => onChange(e.target.value)}
-        placeholder="对 Cora 说…"
+        placeholder={t("hud.inputPlaceholder")}
         onKeyDown={(e) => {
           if (e.key === "Enter") {
             e.preventDefault();

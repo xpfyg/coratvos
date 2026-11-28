@@ -1,0 +1,292 @@
+/* 游戏工坊 · 严格遵循 1920×1080 --u 等比设计语言 */
+.arcade-root {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  background: radial-gradient(circle at 22% 14%, rgba(94, 92, 230, 0.28), transparent 46%),
+    radial-gradient(circle at 82% 82%, rgba(0, 212, 255, 0.16), transparent 48%),
+    var(--c-canvas);
+  overflow: hidden;
+}
+
+.arcade-scroll {
+  height: 100%;
+  padding: var(--safe-y) var(--safe-x) calc(96 * var(--u));
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-6);
+}
+
+.arcade-header {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--s-4);
+}
+
+.arcade-title-block {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-1);
+}
+
+.arcade-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+}
+
+.arcade-hero {
+  position: relative;
+  display: grid;
+  grid-template-columns: 1.25fr 1fr;
+  gap: var(--s-6);
+  padding: var(--s-5);
+  border-radius: var(--r-card);
+  background: rgba(255, 255, 255, 0.05);
+  box-shadow: var(--glass-edge), var(--elev-rest);
+  align-items: center;
+}
+
+.arcade-hero-art {
+  aspect-ratio: 16 / 9;
+  border-radius: var(--r-poster);
+  overflow: hidden;
+  background: #0d101c;
+}
+
+.arcade-hero-art img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.arcade-hero-info {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+}
+
+.arcade-meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+  align-items: center;
+}
+
+.arcade-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-1);
+  padding: calc(6 * var(--u)) calc(14 * var(--u));
+  border-radius: var(--r-pill);
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--c-label-2);
+}
+
+.arcade-hero-btns {
+  display: flex;
+  gap: var(--s-2);
+  margin-top: var(--s-1);
+}
+
+.arcade-players-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  padding: var(--s-2) var(--s-3);
+  border-radius: var(--r-card);
+  background: rgba(255, 255, 255, 0.04);
+  box-shadow: var(--glass-edge);
+}
+
+.arcade-player-dot {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-1);
+  padding: calc(6 * var(--u)) calc(14 * var(--u));
+  border-radius: var(--r-pill);
+  background: rgba(94, 92, 230, 0.25);
+  color: var(--c-label-1);
+}
+
+/* 游戏全屏舞台 */
+.arcade-stage {
+  position: fixed;
+  inset: 0;
+  background: #000;
+  z-index: 20;
+}
+
+.arcade-iframe {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  display: block;
+  background: #000;
+}
+
+.arcade-stage-hud {
+  position: fixed;
+  top: calc(28 * var(--u));
+  right: calc(36 * var(--u));
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  padding: calc(10 * var(--u)) calc(20 * var(--u));
+  border-radius: var(--r-pill);
+  pointer-events: none;
+  z-index: 30;
+}
+
+.arcade-menu-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(5, 5, 10, 0.72);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 40;
+}
+
+.arcade-menu-card {
+  width: calc(680 * var(--u));
+  padding: var(--s-6);
+  border-radius: var(--r-sheet);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4);
+}
+
+.arcade-menu-actions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+}
+
+.arcade-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+  padding-bottom: var(--s-4);
+}
+
+
+/* 手柄与键位映射操作层 */
+.arcade-keymap-card {
+  width: min(calc(1320 * var(--u)), 92vw);
+  max-height: 86vh;
+  padding: var(--s-5);
+  border-radius: var(--r-sheet);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4);
+  overflow: hidden;
+}
+
+.arcade-keymap-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-4);
+  flex-shrink: 0;
+}
+
+.arcade-keymap-title {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-1);
+}
+
+.arcade-keymap-top-btns {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+}
+
+.arcade-keymap-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  flex-shrink: 0;
+}
+
+.arcade-keymap-group-title {
+  letter-spacing: 0.04em;
+}
+
+.arcade-keymap-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+}
+
+.arcade-keymap-switches {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--s-2);
+}
+
+.arcade-keymap-scroll,
+.arcade-keymap-picker-scroll {
+  flex: 1;
+  min-height: 0;
+  padding-right: var(--s-1);
+}
+
+.arcade-keymap-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--s-2);
+  padding-top: var(--s-1);
+  padding-bottom: var(--s-2);
+}
+
+.arcade-keymap-btn-inner {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+  width: 100%;
+  justify-content: space-between;
+}
+
+.arcade-keymap-btn-badge {
+  padding: calc(3 * var(--u)) calc(10 * var(--u));
+  border-radius: var(--r-pill);
+  background: rgba(94, 92, 230, 0.34);
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.arcade-keymap-btn-arrow {
+  opacity: 0.5;
+  flex-shrink: 0;
+}
+
+.arcade-keymap-btn-target {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: right;
+  flex: 1;
+}
+
+.arcade-keymap-groups {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4);
+  padding-bottom: var(--s-3);
+}
+
+.arcade-keymap-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+}
+
+.arcade-keymap-target-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--s-2);
+}

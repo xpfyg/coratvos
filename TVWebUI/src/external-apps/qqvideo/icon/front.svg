@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 480">
+  <defs>
+    <filter id="qv-shadow" x="-30%" y="-30%" width="160%" height="160%">
+      <feDropShadow dx="0" dy="10" stdDeviation="14" flood-color="#030816" flood-opacity="0.54"/>
+    </filter>
+    <linearGradient id="qv-blue" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#3BA4FF"/>
+      <stop offset="100%" stop-color="#1684FC"/>
+    </linearGradient>
+    <linearGradient id="qv-green" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#45EE92"/>
+      <stop offset="100%" stop-color="#20D574"/>
+    </linearGradient>
+    <linearGradient id="qv-orange" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#FFA940"/>
+      <stop offset="100%" stop-color="#FF8519"/>
+    </linearGradient>
+  </defs>
+  <g filter="url(#qv-shadow)">
+    <!-- 腾讯视频三色交叠播放棱镜 -->
+    <g transform="translate(324, 92)">
+      <path d="M24 22c0-14 15-22 27-15l96 55c12 7 12 24 0 31l-96 55c-12 7-27-1-27-15z" fill="url(#qv-blue)" opacity="0.95"/>
+      <path d="M12 58c0-14 15-22 27-15l96 55c12 7 12 24 0 31l-96 55c-12 7-27-1-27-15z" fill="url(#qv-green)" opacity="0.9"/>
+      <path d="M38 44c0-13 14-21 25-14l90 52c11 6 11 22 0 29l-90 52c-11 6-25-2-25-15z" fill="url(#qv-orange)" opacity="0.92"/>
+      <path d="M52 60c0-8 9-13 16-9l52 30c7 4 7 14 0 18l-52 30c-7 4-16-1-16-9z" fill="#FFFFFF"/>
+    </g>
+    <text x="400" y="346" text-anchor="middle" font-family="PingFang SC, Hiragino Sans GB, -apple-system, sans-serif" font-weight="800" font-size="78" letter-spacing="8" fill="#FFFFFF">腾讯视频</text>
+  </g>
+</svg>

@@ -27,6 +27,7 @@ export interface CompanionHost {
     player: { title: string; currentTime: number; duration: number; paused: boolean };
   };
   getProfile: () => { id: string; name: string; isKids: boolean };
+  getLocale?: () => "zh-CN" | "zh-TW" | "en" | "ja";
   isNativeVideoPlaying: () => boolean;
   captureScreen?: () => Promise<ScreenCaptureResult>;
   /** Agent 正在执行或用户已唤起 Cora 时，伴侣保持安静 */
@@ -138,8 +139,16 @@ export class CompanionEngine {
     if (!this.llmReady()) return null;
     const profile = this.host.getProfile();
     const mem = this.memory.summary(profile.id);
+    const locale = this.host.getLocale?.() || "zh-CN";
+    const langDirective: Record<string, string> = {
+      "zh-CN": "请用口语化简体中文短句输出。",
+      "zh-TW": "請用口語化繁體中文短句輸出。",
+      en: "Output the JSON `text` field in warm, natural conversational English (under 14 words).",
+      ja: "JSON の `text` フィールドは自然で親しみやすい日本語（24文字以内）で出力してください。"
+    };
     const sys = [
       PERSONA,
+      langDirective[locale] || langDirective["zh-CN"],
       profile.isKids ? "当前是儿童账户：语气更童趣、用词简单，只聊适合孩子的内容。" : `当前家庭成员：${profile.name}。`,
       mem ? `你记得：\n${mem}` : ""
     ]

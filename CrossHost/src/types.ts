@@ -23,12 +23,13 @@ export interface StreamingChannel {
   symbolName: string;
 }
 
-export const DEFAULT_CHANNELS: StreamingChannel[] = [
+/** 系统内置核心应用快捷入口 */
+export const SYSTEM_APP_SHORTCUTS: StreamingChannel[] = [
   {
     id: "nas-cinema",
     title: "NAS 私人影院",
     subtitle: "WebDAV 蓝光原盘直连 · TMDB 自动海报墙 · 杜比硬解",
-    badge: "杜比硬解",
+    badge: "系统应用",
     url: "cora://nas",
     adapterId: "native-nas",
     accentHex: "#0EA5E9",
@@ -37,9 +38,9 @@ export const DEFAULT_CHANNELS: StreamingChannel[] = [
   },
   {
     id: "ai-arcade",
-    title: "AI 游戏工坊",
+    title: "游戏工坊",
     subtitle: "JS / HTML5 创意游戏主机 · 手机扫码化身 P1–P4 手柄",
-    badge: "多人联机",
+    badge: "系统应用",
     url: "cora://arcade",
     adapterId: "ai-arcade",
     accentHex: "#5E5CE6",
@@ -47,10 +48,36 @@ export const DEFAULT_CHANNELS: StreamingChannel[] = [
     symbolName: "gamecontroller.fill"
   },
   {
+    id: "cora-board",
+    title: "Cora 看板",
+    subtitle: "AI 原生电视备忘与追剧清单看板",
+    badge: "系统应用",
+    url: "cora://board",
+    adapterId: "native-board",
+    accentHex: "#0EA5E9",
+    secondaryHex: "#0369A1",
+    symbolName: "rectangle.grid.2x2.fill"
+  },
+  {
+    id: "app-store",
+    title: "应用商店",
+    subtitle: "管理外部扩展应用与运行时应用包",
+    badge: "系统应用",
+    url: "cora://store",
+    adapterId: "native-store",
+    accentHex: "#007AFF",
+    secondaryHex: "#0A1F4D",
+    symbolName: "bag.fill"
+  }
+];
+
+/** 外部流媒体与影视扩展应用（对应 TVWebUI/src/external-apps/ + Adapters/） */
+export const EXTERNAL_STREAMING_CHANNELS: StreamingChannel[] = [
+  {
     id: "bilibili",
     title: "哔哩哔哩 TV",
     subtitle: "Apple TV+ 大屏重绘 · 弹幕与选集联动",
-    badge: "深度适配",
+    badge: "外部应用",
     url: "https://www.bilibili.com",
     adapterId: "bilibili",
     accentHex: "#FB7299",
@@ -61,7 +88,7 @@ export const DEFAULT_CHANNELS: StreamingChannel[] = [
     id: "youtube-tv",
     title: "YouTube TV",
     subtitle: "官方十尺大屏界面 · 纯遥控器焦点操控",
-    badge: "原生 TV",
+    badge: "外部应用",
     url: "https://www.youtube.com/tv",
     adapterId: "youtube-tv",
     accentHex: "#FF0033",
@@ -72,7 +99,7 @@ export const DEFAULT_CHANNELS: StreamingChannel[] = [
     id: "iqiyi",
     title: "爱奇艺大屏舱",
     subtitle: "网页会员直通 · 智能全屏嗅探",
-    badge: "智能全屏",
+    badge: "外部应用",
     url: "https://www.iqiyi.com",
     adapterId: "generic",
     accentHex: "#00CC4C",
@@ -81,26 +108,31 @@ export const DEFAULT_CHANNELS: StreamingChannel[] = [
   },
   {
     id: "qqvideo",
-    title: "腾讯视频网页舱",
-    subtitle: "臻彩视听 · 丝滑滚轮与倍速接管",
-    badge: "智能全屏",
-    url: "https://v.qq.com",
-    adapterId: "generic",
-    accentHex: "#FF7F00",
-    secondaryHex: "#1E6FFF",
+    title: "腾讯视频",
+    subtitle: "极光视界 · 剧集选集 · 原生腾讯解码内核",
+    badge: "外部应用",
+    url: "cora://qqvideo",
+    adapterId: "native-qqvideo",
+    accentHex: "#1684FC",
+    secondaryHex: "#0A1E46",
     symbolName: "sparkles.tv.fill"
   },
   {
     id: "douban",
-    title: "豆瓣高分选片",
-    subtitle: "口碑热榜找片 · 一键联动搜索",
-    badge: "选片指南",
-    url: "https://movie.douban.com/explore",
-    adapterId: "generic",
+    title: "豆瓣电影",
+    subtitle: "口碑热榜 · Top250 · 影评预告 · 全网联动",
+    badge: "外部应用",
+    url: "cora://douban",
+    adapterId: "native-douban",
     accentHex: "#2E963D",
     secondaryHex: "#174A1F",
     symbolName: "star.bubble.fill"
   }
+];
+
+export const DEFAULT_CHANNELS: StreamingChannel[] = [
+  ...SYSTEM_APP_SHORTCUTS,
+  ...EXTERNAL_STREAMING_CHANNELS
 ];
 
 export interface PlayerTelemetry {
@@ -189,7 +221,11 @@ export interface RemoteCommand {
   button?: string;
   pressed?: boolean;
   playerIndex?: number;
-  axes?: [number, number];
+  axes?: number[];
+  rightAxes?: [number, number];
+  target?: string;
+  moveMode?: "wasd" | "arrows" | "pad";
+  lookMode?: "mouse" | "rstick";
   channelId?: string;
   gameId?: string;
   url?: string;
@@ -216,6 +252,8 @@ export interface GameManifestItem {
   genre?: string;
   players?: string;
   url: string;
+  sourceUrl?: string;
+  localized?: boolean;
   cover?: string;
   tint?: string;
   controlsHint?: string;
@@ -237,7 +275,11 @@ export interface ServerStateSnapshot {
   mdnsURL?: string;
   qrURL?: string;
   lanIPs?: string[];
+  locale?: "zh-CN" | "zh-TW" | "en" | "ja";
+  edition?: "community" | "pro";
   scene: TVSceneMode;
+  gamepadLayout?: "classic" | "fps";
+  activeGameId?: string | null;
   activeChannelId: string | null;
   activeAppName: string;
   volume: number;
@@ -250,4 +292,40 @@ export interface ServerStateSnapshot {
   player: PlayerTelemetry;
   channels: StreamingChannel[];
   webdavServers: Array<{ id: string; name: string; baseURL: string; username: string }>;
+}
+
+export interface DrmMediaRequest {
+  provider: string;
+  mediaId: string;
+  collectionId?: string;
+  quality?: string;
+  startSeconds?: number;
+  extra?: Record<string, unknown>;
+}
+
+export interface DrmKernelTickPayload {
+  isActive: boolean;
+  provider: string | null;
+  mediaId: string | null;
+  isPlaying: boolean;
+  isBuffering: boolean;
+  currentTime: number;
+  duration: number;
+  playbackRate: number;
+  activeQuality: string;
+  qualities: Array<{ id: string; label: string; vipOnly?: boolean }>;
+  isPreview: boolean;
+  previewDurationSec: number;
+  ended: boolean;
+  error?: string | null;
+}
+
+export interface DrmAuthStatus {
+  provider: string;
+  loggedIn: boolean;
+  userId?: string;
+  nick?: string;
+  avatar?: string;
+  loginType?: string;
+  vipLabel?: string;
 }

@@ -9,6 +9,9 @@ import React, {
   useSyncExternalStore
 } from "react";
 import { FocusEngine, type Direction, type FocusHandlers } from "./FocusEngine";
+import { scrollElementIntoView, type TVScrollMode } from "./scroll";
+
+export type { TVScrollMode } from "./scroll";
 
 const ScopeCtx = createContext<string[]>([]);
 const GroupCtx = createContext<string | undefined>(undefined);
@@ -42,13 +45,16 @@ interface GroupProps extends React.HTMLAttributes<HTMLDivElement> {
 }
 
 export const FocusGroup: React.FC<GroupProps> = ({ id, rememberLast = true, as = "div", children, ...rest }) => {
+  const scopes = useContext(ScopeCtx);
+  const scopedId = useMemo(() => (scopes.length > 0 ? `${scopes.join("/")}::${id}` : id), [scopes, id]);
+
   useLayoutEffect(() => {
-    FocusEngine.registerGroup(id, rememberLast);
-    return () => FocusEngine.unregisterGroup(id);
-  }, [id, rememberLast]);
+    FocusEngine.registerGroup(scopedId, rememberLast);
+    return () => FocusEngine.unregisterGroup(scopedId);
+  }, [scopedId, rememberLast]);
   const Tag = as as React.ElementType;
   return (
-    <GroupCtx.Provider value={id}>
+    <GroupCtx.Provider value={scopedId}>
       <Tag data-focus-group={id} {...rest}>
         {children}
       </Tag>
@@ -63,8 +69,8 @@ export interface FocusableOptions extends FocusHandlers {
   disabled?: boolean;
   aiLabel?: string;
   aiRole?: string;
-  /** 获得焦点时滚动到可见区域（默认 false；仅在原生滚动容器内开启，避免滚动 overflow:hidden 的祖先） */
-  scrollIntoView?: boolean | ScrollIntoViewOptions;
+  /** 获得焦点时的视口滚动策略（默认 "auto"：智能居中与顶部吸顶，仅滚动可滚动容器） */
+  scroll?: TVScrollMode;
 }
 
 export function useIsFocused(id: string) {
@@ -91,12 +97,7 @@ export function useFocusable<T extends HTMLElement = HTMLDivElement>(opts: Focus
       onNav: (dir: Direction) => handlersRef.current.onNav?.(dir) ?? false,
       onFocus: () => {
         handlersRef.current.onFocus?.();
-        const s = handlersRef.current.scrollIntoView ?? false;
-        if (s && elRef.current) {
-          elRef.current.scrollIntoView(
-            typeof s === "object" ? s : { behavior: "smooth", block: "nearest", inline: "nearest" }
-          );
-        }
+        scrollElementIntoView(elRef.current, handlersRef.current.scroll ?? "auto");
       },
       onBlur: () => handlersRef.current.onBlur?.()
     }),

@@ -1,0 +1,381 @@
+name: Build Cross-Platform Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      windows_only:
+        description: 'Only build Windows (x64 NSIS + Portable) packages'
+        type: boolean
+        default: false
+      linux_only:
+        description: 'Only build Linux (amd64 + arm64) packages'
+        type: boolean
+        default: false
+      macos_only:
+        description: 'Only build macOS Universal (.dmg + .zip) packages'
+        type: boolean
+        default: false
+      release_tag:
+        description: 'Optional tag label for artifact naming (e.g. v3.0.0)'
+        type: string
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    if: ${{ !(github.event_name == 'workflow_dispatch' && (inputs.linux_only || inputs.macos_only)) }}
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            TVWebUI/package-lock.json
+            CrossHost/package-lock.json
+
+      - name: Install dependencies
+        run: |
+          npm --prefix TVWebUI ci
+          npm --prefix CrossHost ci
+
+      - name: Run unit tests and build
+        run: |
+          npm test
+          npm run build
+
+      - name: Package CoraOS (Windows x64 - NSIS + Portable)
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: |
+          cd CrossHost
+          npx electron-builder --win nsis portable --x64 --publish never
+
+      - name: Rename Windows installer assets
+        shell: pwsh
+        run: |
+          $tag = '${{ inputs.release_tag }}'
+          if ([string]::IsNullOrWhiteSpace($tag)) {
+            if ($env:GITHUB_REF_NAME -match '^v') {
+              $tag = $env:GITHUB_REF_NAME
+            } else {
+              $version = node -p "require('./package.json').version"
+              $tag = "v$version"
+            }
+          }
+          $setup = Get-ChildItem "release/*-setup.exe" | Select-Object -First 1
+          if ($null -eq $setup) {
+            throw 'Windows NSIS setup installer was not generated'
+          }
+          Copy-Item $setup.FullName "CoraOS-$tag-windows-x64-setup.exe"
+          Copy-Item $setup.FullName "CoraOS-windows-x64-setup.exe"
+
+          $portable = Get-ChildItem "release/*-portable.exe" | Select-Object -First 1
+          if ($null -eq $portable) {
+            throw 'Windows portable executable was not generated'
+          }
+          Copy-Item $portable.FullName "CoraOS-$tag-windows-x64-portable.exe"
+          Copy-Item $portable.FullName "CoraOS-windows-x64-portable.exe"
+
+          Get-Item CoraOS-*.exe | Select-Object Name, Length
+
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: coraos-windows-x64
+          if-no-files-found: error
+          path: |
+            CoraOS-*-windows-x64-setup.exe
+            CoraOS-windows-x64-setup.exe
+            CoraOS-*-windows-x64-portable.exe
+            CoraOS-windows-x64-portable.exe
+
+      - name: Publish Windows assets to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.release_tag != '')
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.release_tag || github.ref_name }}
+          draft: false
+          files: |
+            CoraOS-*-windows-x64-setup.exe
+            CoraOS-windows-x64-setup.exe
+            CoraOS-*-windows-x64-portable.exe
+            CoraOS-windows-x64-portable.exe
+
+  build-macos:
+    if: ${{ !(github.event_name == 'workflow_dispatch' && (inputs.linux_only || inputs.windows_only)) }}
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            TVWebUI/package-lock.json
+            CrossHost/package-lock.json
+
+      - name: Install dependencies
+        run: |
+          npm --prefix TVWebUI ci
+          npm --prefix CrossHost ci
+
+      - name: Run unit tests and build
+        run: |
+          npm test
+          npm run build
+
+      - name: Import Developer ID Application certificate
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${APPLE_CERTIFICATE:-}" ]]; then
+            echo "::warning::APPLE_CERTIFICATE is not set, skipping certificate import"
+            exit 0
+          fi
+
+          KEYCHAIN_PATH="$RUNNER_TEMP/app-signing.keychain-db"
+          KEYCHAIN_PASSWORD="$(openssl rand -hex 24)"
+          CERT_PATH="$RUNNER_TEMP/developer-id-application.p12"
+
+          echo "$APPLE_CERTIFICATE" | base64 --decode > "$CERT_PATH"
+
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security import "$CERT_PATH" \
+            -k "$KEYCHAIN_PATH" \
+            -P "$APPLE_CERTIFICATE_PASSWORD" \
+            -T /usr/bin/codesign \
+            -T /usr/bin/security
+          security set-key-partition-list \
+            -S apple-tool:,apple:,codesign: \
+            -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH" >/dev/null
+          security list-keychain -d user -s "$KEYCHAIN_PATH" $(security list-keychains -d user | tr -d '"')
+          rm -f "$CERT_PATH"
+
+          echo "=== Code signing identities in temporary keychain ==="
+          security find-identity -v -p codesigning "$KEYCHAIN_PATH"
+
+          if [[ -n "${APPLE_SIGNING_IDENTITY:-}" ]]; then
+            if ! security find-identity -v -p codesigning "$KEYCHAIN_PATH" | grep -F "$APPLE_SIGNING_IDENTITY"; then
+              echo "::error::APPLE_SIGNING_IDENTITY '$APPLE_SIGNING_IDENTITY' was not found in the imported certificate"
+              exit 1
+            fi
+            echo "Developer ID Application identity '$APPLE_SIGNING_IDENTITY' is ready"
+          fi
+
+      - name: Package CoraOS Universal macOS (.dmg + .zip)
+        env:
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${APPLE_SIGNING_IDENTITY:-}" ]]; then
+            echo "::warning::APPLE_SIGNING_IDENTITY is not set, disabling automatic code signing discovery"
+            export CSC_IDENTITY_AUTO_DISCOVERY=false
+          else
+            export CSC_NAME="$APPLE_SIGNING_IDENTITY"
+          fi
+          cd CrossHost
+          npx electron-builder --mac dmg zip --universal --publish never
+
+      - name: Verify Universal slices and create stable macOS asset aliases
+        env:
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+        run: |
+          set -euo pipefail
+          TAG="${{ inputs.release_tag }}"
+          if [[ -z "$TAG" ]]; then
+            if [[ "${GITHUB_REF_NAME}" =~ ^v ]]; then
+              TAG="${GITHUB_REF_NAME}"
+            else
+              TAG="v$(node -p "require('./package.json').version")"
+            fi
+          fi
+
+          APP_PATH="release/mac-universal/CoraOS.app"
+          test -d "$APP_PATH"
+          lipo -info "$APP_PATH/Contents/MacOS/CoraOS"
+          lipo -info "$APP_PATH/Contents/MacOS/CoraOS" | grep -q 'x86_64'
+          lipo -info "$APP_PATH/Contents/MacOS/CoraOS" | grep -q 'arm64'
+          test -f "$APP_PATH/Contents/Resources/TVWebUI/dist/index.html"
+          test -f "$APP_PATH/Contents/Resources/RemoteWeb/index.html"
+          test ! -f "$APP_PATH/Contents/Resources/.env"
+
+          DMG_SRC="$(ls release/*.dmg | head -n 1)"
+          ZIP_SRC="$(ls release/*.zip | head -n 1)"
+          test -f "$DMG_SRC"
+          test -f "$ZIP_SRC"
+
+          cp "$DMG_SRC" "CoraOS-${TAG}-macos-universal.dmg"
+          cp "$ZIP_SRC" "CoraOS-${TAG}-macos-universal.zip"
+
+          if [[ -n "${APPLE_SIGNING_IDENTITY:-}" ]]; then
+            codesign --force --sign "$APPLE_SIGNING_IDENTITY" --timestamp "CoraOS-${TAG}-macos-universal.dmg"
+            codesign --verify --verbose=2 "CoraOS-${TAG}-macos-universal.dmg"
+          fi
+
+          cp "CoraOS-${TAG}-macos-universal.dmg" "CoraOS-macos-universal.dmg"
+          cp "CoraOS-${TAG}-macos-universal.zip" "CoraOS-macos-universal.zip"
+          ls -lh CoraOS-*-macos-universal.* CoraOS-macos-universal.*
+
+      - name: Upload macOS artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: coraos-macos-universal
+          if-no-files-found: error
+          path: |
+            CoraOS-*-macos-universal.dmg
+            CoraOS-*-macos-universal.zip
+            CoraOS-macos-universal.dmg
+            CoraOS-macos-universal.zip
+
+      - name: Publish macOS assets to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.release_tag != '')
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.release_tag || github.ref_name }}
+          draft: false
+          files: |
+            CoraOS-*-macos-universal.dmg
+            CoraOS-*-macos-universal.zip
+            CoraOS-macos-universal.dmg
+            CoraOS-macos-universal.zip
+
+  build-linux:
+    if: ${{ !(github.event_name == 'workflow_dispatch' && (inputs.macos_only || inputs.windows_only)) }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-22.04
+            arch: amd64
+            eb_flag: --x64
+          - runner: ubuntu-22.04-arm
+            arch: arm64
+            eb_flag: --arm64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Linux packaging dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y file dpkg-dev rpm
+          sudo apt-get install -y libfuse2 || sudo apt-get install -y libfuse2t64 || true
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            TVWebUI/package-lock.json
+            CrossHost/package-lock.json
+
+      - name: Install dependencies
+        run: |
+          npm --prefix TVWebUI ci
+          npm --prefix CrossHost ci
+
+      - name: Run unit tests and build
+        run: |
+          npm test
+          npm run build
+
+      - name: Package CoraOS Linux (.deb + .tar.gz)
+        run: |
+          cd CrossHost
+          npx electron-builder --linux deb tar.gz ${{ matrix.eb_flag }} --publish never
+
+      - name: Package CoraOS Linux (.AppImage best-effort)
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: '1'
+        run: |
+          cd CrossHost
+          npx electron-builder --linux AppImage ${{ matrix.eb_flag }} --publish never || echo "AppImage bundle skipped on ${{ matrix.arch }}"
+
+      - name: Smoke-test Linux unpacked resources and .deb metadata
+        run: |
+          set -euo pipefail
+          UNPACKED_DIR="$(find release -maxdepth 1 -type d -name 'linux*unpacked' | head -n 1)"
+          test -n "$UNPACKED_DIR"
+          test -x "$UNPACKED_DIR/coraos"
+          test -f "$UNPACKED_DIR/resources/TVWebUI/dist/index.html"
+          test -f "$UNPACKED_DIR/resources/RemoteWeb/index.html"
+          test -d "$UNPACKED_DIR/resources/Adapters"
+          test -d "$UNPACKED_DIR/resources/Games"
+          test ! -f "$UNPACKED_DIR/resources/.env"
+          DEB="$(ls release/*.deb | head -n 1)"
+          test -f "$DEB"
+          dpkg-deb -I "$DEB"
+
+      - name: Rename Linux packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="${{ inputs.release_tag }}"
+          if [[ -z "$TAG" ]]; then
+            if [[ "${GITHUB_REF_NAME}" =~ ^v ]]; then
+              TAG="${GITHUB_REF_NAME}"
+            else
+              TAG="v$(node -p "require('./package.json').version")"
+            fi
+          fi
+          ARCH="${{ matrix.arch }}"
+          DEB="$(ls release/*.deb | head -n 1)"
+          TAR="$(ls release/*.tar.gz | head -n 1)"
+          cp "$DEB" "CoraOS-${TAG}-linux-${ARCH}.deb"
+          cp "$DEB" "CoraOS-linux-${ARCH}.deb"
+          cp "$TAR" "CoraOS-${TAG}-linux-${ARCH}.tar.gz"
+          cp "$TAR" "CoraOS-linux-${ARCH}.tar.gz"
+
+          APPIMG="$(ls release/*.AppImage 2>/dev/null | head -n 1 || true)"
+          if [[ -n "$APPIMG" && -f "$APPIMG" ]]; then
+            cp "$APPIMG" "CoraOS-${TAG}-linux-${ARCH}.AppImage"
+            cp "$APPIMG" "CoraOS-linux-${ARCH}.AppImage"
+          fi
+          ls -lh CoraOS-${TAG}-linux-${ARCH}.* CoraOS-linux-${ARCH}.*
+
+      - name: Upload Linux artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: coraos-linux-${{ matrix.arch }}
+          if-no-files-found: error
+          path: |
+            CoraOS-*-linux-${{ matrix.arch }}.deb
+            CoraOS-*-linux-${{ matrix.arch }}.tar.gz
+            CoraOS-*-linux-${{ matrix.arch }}.AppImage
+            CoraOS-linux-${{ matrix.arch }}.deb
+            CoraOS-linux-${{ matrix.arch }}.tar.gz
+            CoraOS-linux-${{ matrix.arch }}.AppImage
+
+      - name: Publish Linux assets to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.release_tag != '')
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.release_tag || github.ref_name }}
+          draft: false
+          files: |
+            CoraOS-*-linux-${{ matrix.arch }}.deb
+            CoraOS-*-linux-${{ matrix.arch }}.tar.gz
+            CoraOS-*-linux-${{ matrix.arch }}.AppImage
+            CoraOS-linux-${{ matrix.arch }}.deb
+            CoraOS-linux-${{ matrix.arch }}.tar.gz
+            CoraOS-linux-${{ matrix.arch }}.AppImage

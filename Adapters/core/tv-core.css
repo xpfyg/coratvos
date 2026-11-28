@@ -1,16 +1,29 @@
 /* ==========================================================================
-   MacTV Core 10-Foot Foundation & Apple TV+ OSD Toast
+   CoraOS 10-Foot Cinema Noir Glass Foundation & OSD Toast
    ========================================================================== */
 :root {
-  --atv-bg: #000000;
-  --atv-surface: rgba(28, 30, 36, 0.72);
-  --atv-glass: rgba(34, 36, 44, 0.62);
-  --atv-glass-heavy: rgba(18, 20, 26, 0.86);
-  --atv-border: rgba(255, 255, 255, 0.14);
-  --atv-text: #f5f5f7;
-  --atv-text-secondary: rgba(245, 245, 247, 0.66);
-  --atv-text-tertiary: rgba(245, 245, 247, 0.44);
-  --atv-spring: cubic-bezier(0.2, 0.9, 0.25, 1);
+  --u: calc(100vw / 1920);
+  --safe-x: calc(90 * var(--u));
+  --safe-y: calc(60 * var(--u));
+  --c-canvas: #050507;
+  --c-label-1: rgba(255, 255, 255, 0.96);
+  --c-label-2: rgba(255, 255, 255, 0.62);
+  --c-label-3: rgba(255, 255, 255, 0.38);
+  --c-focus: #ffffff;
+  --c-on-focus: #050507;
+  --glass-edge: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 0 0 1px rgba(255, 255, 255, 0.06);
+  --ease-spring: cubic-bezier(0.2, 0.9, 0.25, 1.06);
+  --ease-out: cubic-bezier(0.32, 0.72, 0, 1);
+
+  --atv-bg: var(--c-canvas);
+  --atv-surface: rgba(20, 22, 28, 0.78);
+  --atv-glass: rgba(24, 26, 34, 0.62);
+  --atv-glass-heavy: rgba(12, 13, 18, 0.84);
+  --atv-border: rgba(255, 255, 255, 0.08);
+  --atv-text: var(--c-label-1);
+  --atv-text-secondary: var(--c-label-2);
+  --atv-text-tertiary: var(--c-label-3);
+  --atv-spring: var(--ease-spring);
 }
 
 html.mactv-cursor-hidden,
@@ -22,39 +35,37 @@ html.mactv-cursor-hidden * {
   outline: none !important;
 }
 
-/* Generic site fallback focus ring (when outside Apple TV+ shell) */
+/* Generic site fallback focus ring (outside CoraAdapterKit shell) */
 [data-tv-focusable].mactv-focused:not(.atv-focus-custom) {
-  transform: scale(1.06) translateY(-4px) translateZ(0) !important;
-  box-shadow: 0 24px 48px rgba(0, 0, 0, 0.78),
-              0 0 0 3px rgba(255, 255, 255, 0.96) !important;
+  transform: scale(1.06) translateY(calc(-4 * var(--u))) translateZ(0) !important;
+  box-shadow: 0 calc(24 * var(--u)) calc(48 * var(--u)) rgba(0, 0, 0, 0.78),
+              0 0 0 calc(3 * var(--u)) rgba(255, 255, 255, 0.96) !important;
   z-index: 30 !important;
 }
 
-/* Apple TV+ Minimalist Frosted Pill Toast (Top-Right) */
+/* Minimalist Frosted Pill Toast (Top-Right) */
 #mactv-osd-toast {
   position: fixed;
-  top: 34px;
-  right: 48px;
+  top: var(--safe-y);
+  right: var(--safe-x);
   z-index: 2147483647;
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 12px 22px;
+  gap: calc(12 * var(--u));
+  padding: calc(14 * var(--u)) calc(26 * var(--u));
   border-radius: 999px;
-  background: rgba(28, 30, 36, 0.78);
-  backdrop-filter: blur(36px) saturate(190%);
-  -webkit-backdrop-filter: blur(36px) saturate(190%);
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.6);
-  color: #f5f5f7;
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang SC", sans-serif;
-  font-size: 16px;
-  font-weight: 600;
-  letter-spacing: -0.1px;
+  background: rgba(28, 30, 38, 0.74);
+  backdrop-filter: blur(44px) saturate(180%);
+  -webkit-backdrop-filter: blur(44px) saturate(180%);
+  box-shadow: var(--glass-edge), 0 calc(18 * var(--u)) calc(44 * var(--u)) rgba(0, 0, 0, 0.58);
+  color: var(--c-label-1);
+  font-family: "SF Pro Display", "PingFang SC", -apple-system, BlinkMacSystemFont, sans-serif;
+  font-size: calc(25 * var(--u));
+  font-weight: 500;
   opacity: 0;
-  transform: translateY(-12px) scale(0.96);
+  transform: translateY(calc(-14 * var(--u))) scale(0.95);
   pointer-events: none;
-  transition: opacity 0.22s ease, transform 0.28s var(--atv-spring);
+  transition: opacity 0.24s var(--ease-out), transform 0.32s var(--ease-spring);
 }
 
 #mactv-osd-toast.visible {
@@ -63,41 +74,52 @@ html.mactv-cursor-hidden * {
 }
 
 #mactv-osd-toast .osd-icon {
-  font-size: 19px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: calc(28 * var(--u));
+  height: calc(28 * var(--u));
+  font-size: calc(24 * var(--u));
   line-height: 1;
+  color: var(--c-label-1);
 }
 
 #mactv-osd-toast .osd-sub {
-  font-size: 13px;
+  font-size: calc(23 * var(--u));
   font-weight: 500;
-  color: rgba(245, 245, 247, 0.6);
-  margin-left: 4px;
+  color: var(--c-label-2);
+  margin-left: calc(6 * var(--u));
 }
 
-/* Hold 2.0x Speed Capsule (Top Center, Apple TV+ Frosted Style) */
+/* Hold 2.0x Speed Capsule (Top Center) */
 #mactv-speed-pill {
   position: fixed;
-  top: 34px;
+  top: var(--safe-y);
   left: 50%;
   transform: translateX(-50%) scale(0.92);
   z-index: 2147483647;
-  padding: 10px 24px;
+  padding: calc(12 * var(--u)) calc(28 * var(--u));
   border-radius: 999px;
-  background: rgba(245, 245, 247, 0.92);
-  backdrop-filter: blur(24px);
-  -webkit-backdrop-filter: blur(24px);
-  color: #000000;
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang SC", sans-serif;
-  font-size: 16px;
-  font-weight: 700;
-  letter-spacing: -0.2px;
-  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55);
+  background: var(--c-focus);
+  color: var(--c-on-focus);
+  font-family: "SF Pro Display", "PingFang SC", -apple-system, BlinkMacSystemFont, sans-serif;
+  font-size: calc(25 * var(--u));
+  font-weight: 600;
+  box-shadow: 0 calc(16 * var(--u)) calc(40 * var(--u)) rgba(0, 0, 0, 0.55);
   opacity: 0;
   pointer-events: none;
-  transition: all 0.2s var(--atv-spring);
+  transition: opacity 0.22s var(--ease-out), transform 0.26s var(--ease-spring);
 }
 
 #mactv-speed-pill.visible {
   opacity: 1;
   transform: translateX(-50%) scale(1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #mactv-osd-toast,
+  #mactv-speed-pill,
+  [data-tv-focusable] {
+    transition-duration: 120ms !important;
+  }
 }

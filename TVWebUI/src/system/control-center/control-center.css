@@ -1,0 +1,451 @@
+/* ==========================================================================
+   Apple tvOS Control Center & Compact Top-Right Status Capsule
+   Zero hardcoded px — strictly scaled via --u and design tokens.
+   ========================================================================== */
+
+.cc-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(14 * var(--u));
+  padding: calc(8 * var(--u)) calc(18 * var(--u)) calc(8 * var(--u)) calc(10 * var(--u));
+  border-radius: var(--r-pill);
+  color: var(--c-label-1);
+  box-shadow: var(--glass-edge), var(--elev-rest);
+  transition: scale var(--dur-focus) var(--ease-spring), background-color 180ms var(--ease-out);
+}
+
+.cc-status-pill.is-focused {
+  background: var(--c-focus);
+  color: var(--c-on-focus);
+  scale: var(--focus-scale-small);
+  box-shadow: var(--elev-focus);
+  text-shadow: none;
+}
+
+.cc-status-avatar {
+  width: calc(34 * var(--u));
+  height: calc(34 * var(--u));
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  color: #ffffff;
+  font-size: calc(16 * var(--u));
+  font-weight: var(--fw-bold);
+  flex-shrink: 0;
+}
+
+.cc-status-music {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(8 * var(--u));
+  padding: calc(3 * var(--u)) calc(10 * var(--u));
+  border-radius: var(--r-pill);
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.cc-status-pill.is-focused .cc-status-music {
+  background: rgba(11, 11, 15, 0.08);
+}
+
+.cc-status-track {
+  max-width: calc(180 * var(--u));
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: var(--fw-medium);
+}
+
+.cc-status-glyph {
+  width: calc(20 * var(--u));
+  height: calc(20 * var(--u));
+  opacity: 0.78;
+}
+
+/* 3-bar mini waveform */
+.cc-eq {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: calc(2.5 * var(--u));
+  height: calc(14 * var(--u));
+}
+
+.cc-eq i {
+  display: block;
+  width: calc(3 * var(--u));
+  height: calc(5 * var(--u));
+  border-radius: var(--r-pill);
+  background: currentColor;
+  opacity: 0.85;
+}
+
+.cc-eq.is-playing i:nth-child(1) {
+  animation: cc-eq-bar 0.72s ease-in-out infinite alternate;
+}
+
+.cc-eq.is-playing i:nth-child(2) {
+  animation: cc-eq-bar 0.56s ease-in-out 0.18s infinite alternate;
+}
+
+.cc-eq.is-playing i:nth-child(3) {
+  animation: cc-eq-bar 0.84s ease-in-out 0.34s infinite alternate;
+}
+
+@keyframes cc-eq-bar {
+  from {
+    height: calc(4 * var(--u));
+  }
+  to {
+    height: calc(14 * var(--u));
+  }
+}
+
+/* ==================== Floating Control Center Panel ==================== */
+.cc-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  background: rgba(4, 6, 12, 0.48);
+  backdrop-filter: blur(calc(18 * var(--u)));
+  -webkit-backdrop-filter: blur(calc(18 * var(--u)));
+}
+
+.cc-panel {
+  position: fixed;
+  z-index: 71;
+  top: calc(44 * var(--u));
+  right: calc(48 * var(--u));
+  width: calc(560 * var(--u));
+  max-height: calc(992 * var(--u));
+  border-radius: calc(38 * var(--u));
+  padding: calc(26 * var(--u));
+  display: flex;
+  flex-direction: column;
+  gap: calc(18 * var(--u));
+  box-shadow: var(--glass-edge), 0 calc(32 * var(--u)) calc(84 * var(--u)) rgba(0, 0, 0, 0.72);
+  overflow-y: auto;
+}
+
+.cc-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: calc(16 * var(--u));
+}
+
+.cc-profile-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(12 * var(--u));
+  padding: calc(10 * var(--u)) calc(18 * var(--u)) calc(10 * var(--u)) calc(12 * var(--u));
+  border-radius: var(--r-pill);
+  background: rgba(255, 255, 255, 0.09);
+  color: var(--c-label-1);
+  box-shadow: var(--glass-edge);
+  transition: scale var(--dur-focus) var(--ease-spring), background-color 160ms var(--ease-out);
+}
+
+.cc-profile-chip.is-focused {
+  background: var(--c-focus);
+  color: var(--c-on-focus);
+  scale: 1.03;
+  box-shadow: var(--elev-focus);
+}
+
+.cc-profile-dot {
+  width: calc(36 * var(--u));
+  height: calc(36 * var(--u));
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  color: #ffffff;
+  font-size: calc(17 * var(--u));
+  font-weight: var(--fw-bold);
+}
+
+.cc-profile-meta {
+  display: flex;
+  flex-direction: column;
+  text-align: left;
+  gap: calc(1 * var(--u));
+}
+
+.cc-profile-name {
+  font-size: calc(22 * var(--u));
+  font-weight: var(--fw-semibold);
+  line-height: 1.15;
+}
+
+.cc-profile-sub {
+  font-size: calc(16 * var(--u));
+  opacity: 0.66;
+}
+
+.cc-clock-block {
+  text-align: right;
+  display: flex;
+  flex-direction: column;
+  gap: calc(2 * var(--u));
+}
+
+.cc-clock-big {
+  font-size: calc(40 * var(--u));
+  font-weight: var(--fw-semibold);
+  line-height: 1.05;
+  letter-spacing: -0.02em;
+}
+
+.cc-date-sub {
+  font-size: calc(18 * var(--u));
+  color: var(--c-label-2);
+}
+
+/* ==================== Now Playing Platter ==================== */
+.cc-now-playing {
+  border-radius: calc(26 * var(--u));
+  padding: calc(18 * var(--u));
+  background: rgba(255, 255, 255, 0.075);
+  box-shadow: inset 0 0 0 calc(1 * var(--u)) rgba(255, 255, 255, 0.11);
+  display: flex;
+  flex-direction: column;
+  gap: calc(14 * var(--u));
+}
+
+.cc-np-card {
+  display: flex;
+  align-items: center;
+  gap: calc(16 * var(--u));
+  padding: calc(10 * var(--u));
+  border-radius: calc(18 * var(--u));
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--c-label-1);
+  text-align: left;
+  transition: scale var(--dur-focus) var(--ease-spring), background-color 160ms var(--ease-out);
+}
+
+.cc-np-card.is-focused {
+  background: var(--c-focus);
+  color: var(--c-on-focus);
+  scale: 1.02;
+  box-shadow: var(--elev-focus);
+}
+
+.cc-np-art {
+  width: calc(82 * var(--u));
+  height: calc(82 * var(--u));
+  border-radius: calc(14 * var(--u));
+  overflow: hidden;
+  background: linear-gradient(135deg, #fa243c, #5e5ce6);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  color: rgba(255, 255, 255, 0.9);
+}
+
+.cc-np-art img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.cc-np-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: calc(4 * var(--u));
+}
+
+.cc-np-title {
+  font-size: calc(25 * var(--u));
+  font-weight: var(--fw-semibold);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cc-np-artist {
+  font-size: calc(19 * var(--u));
+  opacity: 0.7;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cc-np-progress {
+  display: flex;
+  flex-direction: column;
+  gap: calc(6 * var(--u));
+}
+
+.cc-np-times {
+  display: flex;
+  justify-content: space-between;
+  font-size: calc(17 * var(--u));
+  color: var(--c-label-3);
+}
+
+.cc-np-controls {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: calc(10 * var(--u));
+}
+
+.cc-np-btn {
+  height: calc(56 * var(--u));
+  border-radius: calc(16 * var(--u));
+  background: rgba(255, 255, 255, 0.09);
+  color: var(--c-label-1);
+  display: grid;
+  place-items: center;
+  transition: scale var(--dur-focus) var(--ease-spring), background-color 150ms var(--ease-out);
+}
+
+.cc-np-btn.is-focused {
+  background: var(--c-focus);
+  color: var(--c-on-focus);
+  scale: 1.06;
+  box-shadow: var(--elev-focus);
+}
+
+.cc-np-idle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: calc(14 * var(--u));
+}
+
+.cc-np-idle-text {
+  display: flex;
+  flex-direction: column;
+  gap: calc(4 * var(--u));
+}
+
+/* ==================== Bento Grid ==================== */
+.cc-bento {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: calc(12 * var(--u));
+}
+
+.cc-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: space-between;
+  min-height: calc(126 * var(--u));
+  padding: calc(18 * var(--u)) calc(20 * var(--u));
+  border-radius: calc(24 * var(--u));
+  background: rgba(255, 255, 255, 0.085);
+  box-shadow: inset 0 0 0 calc(1 * var(--u)) rgba(255, 255, 255, 0.1);
+  color: var(--c-label-1);
+  text-align: left;
+  transition: scale var(--dur-focus) var(--ease-spring), background-color 160ms var(--ease-out);
+}
+
+.cc-tile.is-focused {
+  background: var(--c-focus);
+  color: var(--c-on-focus);
+  scale: 1.035;
+  box-shadow: var(--elev-focus);
+}
+
+.cc-tile-icon {
+  width: calc(44 * var(--u));
+  height: calc(44 * var(--u));
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.12);
+  display: grid;
+  place-items: center;
+  font-size: calc(21 * var(--u));
+}
+
+.cc-tile.is-accent .cc-tile-icon {
+  background: rgba(10, 132, 255, 0.28);
+  color: #7cc4ff;
+}
+
+.cc-tile.is-focused .cc-tile-icon {
+  background: rgba(11, 11, 15, 0.1);
+  color: var(--c-on-focus);
+}
+
+.cc-tile-meta {
+  display: flex;
+  flex-direction: column;
+  gap: calc(3 * var(--u));
+  width: 100%;
+}
+
+.cc-tile-title {
+  font-size: calc(23 * var(--u));
+  font-weight: var(--fw-semibold);
+}
+
+.cc-tile-sub {
+  font-size: calc(18 * var(--u));
+  opacity: 0.66;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cc-footer {
+  display: flex;
+  justify-content: flex-end;
+}
+
+/* ==================== Screensaver Now Playing Plaque ==================== */
+.tv-ss-now-playing {
+  position: absolute;
+  left: var(--safe-x);
+  bottom: var(--safe-y);
+  display: flex;
+  align-items: center;
+  gap: calc(18 * var(--u));
+  padding: calc(14 * var(--u)) calc(24 * var(--u)) calc(14 * var(--u)) calc(14 * var(--u));
+  border-radius: calc(24 * var(--u));
+  max-width: calc(640 * var(--u));
+  box-shadow: var(--glass-edge), var(--elev-rest);
+}
+
+.tv-ss-np-cover {
+  width: calc(84 * var(--u));
+  height: calc(84 * var(--u));
+  border-radius: calc(14 * var(--u));
+  overflow: hidden;
+  flex-shrink: 0;
+  background: rgba(255, 255, 255, 0.1);
+  display: grid;
+  place-items: center;
+}
+
+.tv-ss-np-cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.tv-ss-np-meta {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: calc(4 * var(--u));
+}
+
+.tv-ss-np-title {
+  font-size: calc(26 * var(--u));
+  font-weight: var(--fw-semibold);
+  color: var(--c-label-1);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tv-ss-np-artist {
+  font-size: calc(20 * var(--u));
+  color: var(--c-label-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

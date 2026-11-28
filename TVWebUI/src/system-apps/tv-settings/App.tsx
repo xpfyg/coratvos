@@ -1,0 +1,2639 @@
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import {
+  Activity,
+  ArrowUpCircle,
+  Baby,
+  Bluetooth,
+  Check,
+  ChevronRight,
+  Clock,
+  Cpu,
+  Crown,
+  Eye,
+  FileText,
+  FolderPlus,
+  Gamepad2,
+  Gauge,
+  Globe,
+  HardDrive,
+  KeyRound,
+  Languages,
+  Lock,
+  Monitor,
+  Power,
+  RefreshCw,
+  RotateCcw,
+  ShieldCheck,
+  Sliders,
+  Smartphone,
+  Sparkles,
+  Subtitles,
+  Trash2,
+  Tv,
+  User,
+  UserPlus,
+  Volume2,
+  VolumeX,
+  Wifi
+} from "lucide-react";
+import {
+  FocusGroup,
+  LANGUAGE_CYCLE_ORDER,
+  LOCALE_DESCRIPTORS,
+  NativeBridge,
+  PinPadSheet,
+  Sheet,
+  TVButton,
+  TVCycleRow,
+  TVListRow,
+  TVScrollView,
+  TVSection,
+  TVTextField,
+  TVToggleRow,
+  getActiveProfile,
+  triggerScreensaverNow,
+  useAIAction,
+  useAIContext,
+  useCommercialEntitlement,
+  useFocusable,
+  useI18n,
+  useRemoteProfile,
+  useSystem,
+  useSystemPrefs,
+  type AIConfigSnapshot,
+  type AIProviderType,
+  type AIVisionMode,
+  type AppProps,
+  type CompanionConfigSnapshot,
+  type CompanionConfigUpdate,
+  type TTSProvider,
+  CoraSpeech,
+  type DisplayModeInfo,
+  type ExternalDriveInfo,
+  type RuntimeDepInfo,
+  type SpeedTestResult,
+  type SystemLocaleSetting,
+  type SystemLogEntry,
+  type SystemStatusSnapshot,
+  type ScreensaverStyle,
+  type TVSystemPrefs,
+  type TVUserProfile,
+  type TranslationKey,
+  type UpdateCheckResult
+} from "@cora/sdk";
+import { QRCodeSVG } from "./qrCode";
+import "./settings.css";
+
+type TabId = "ai" | "display" | "media" | "controllers" | "network" | "storage" | "system";
+
+const AI_PRESETS: Array<{
+  id: string;
+  label: string;
+  provider: AIProviderType;
+  baseURL: string;
+  model: string;
+}> = [
+  { id: "deepseek", label: "DeepSeek", provider: "openai", baseURL: "https://api.deepseek.com/v1", model: "deepseek-chat" },
+  {
+    id: "qwen-vl",
+    label: "通义 Qwen-VL (视觉)",
+    provider: "openai",
+    baseURL: "https://dashscope.aliyuncs.com/compatible-mode/v1",
+    model: "qwen-vl-max"
+  },
+  {
+    id: "qwen",
+    label: "通义千问 Qwen",
+    provider: "openai",
+    baseURL: "https://dashscope.aliyuncs.com/compatible-mode/v1",
+    model: "qwen-plus"
+  },
+  {
+    id: "siliconflow",
+    label: "硅基流动",
+    provider: "openai",
+    baseURL: "https://api.siliconflow.cn/v1",
+    model: "Qwen/Qwen2.5-72B-Instruct"
+  },
+  { id: "openai", label: "OpenAI 兼容", provider: "openai", baseURL: "https://api.openai.com/v1", model: "gpt-4o-mini" },
+  {
+    id: "anthropic",
+    label: "Anthropic Claude",
+    provider: "anthropic",
+    baseURL: "https://api.anthropic.com",
+    model: "claude-3-5-sonnet-latest"
+  },
+  {
+    id: "gemini",
+    label: "Google Gemini",
+    provider: "gemini",
+    baseURL: "https://generativelanguage.googleapis.com",
+    model: "gemini-2.5-flash"
+  },
+  { id: "ollama", label: "本地 Ollama", provider: "openai", baseURL: "http://127.0.0.1:11434/v1", model: "qwen2.5:14b" }
+];
+
+const VISION_MODE_OPTIONS: Array<{ value: AIVisionMode; label: string }> = [
+  { value: "auto", label: "智能按需看屏（推荐）" },
+  { value: "always", label: "每次提问附带画面" },
+  { value: "off", label: "仅结构化语义" }
+];
+
+const OVERSCAN_OPTIONS = [
+  { value: 1, label: "100% 原始" },
+  { value: 0.97, label: "97% 轻缩" },
+  { value: 0.95, label: "95% 电视" },
+  { value: 0.92, label: "92% 宽边" }
+];
+
+const SCREENSAVER_OPTIONS = [
+  { value: 0, label: "关闭" },
+  { value: 2, label: "2 分钟" },
+  { value: 5, label: "5 分钟" },
+  { value: 10, label: "10 分钟" },
+  { value: 15, label: "15 分钟" }
+];
+
+const SCREENSAVER_STYLE_OPTIONS: Array<{ value: ScreensaverStyle; label: string }> = [
+  { value: "aerial", label: "航拍风光（Apple TV 风）" },
+  { value: "gallery", label: "影院海报画廊" },
+  { value: "aurora", label: "流光极光" },
+  { value: "minimal", label: "OLED 极简时钟" }
+];
+
+const AUTO_SLEEP_OPTIONS = [
+  { value: 0, label: "从不" },
+  { value: 30, label: "30 分钟" },
+  { value: 60, label: "1 小时" },
+  { value: 120, label: "2 小时" }
+];
+
+const STARTUP_APP_OPTIONS = [
+  { value: "home", label: "桌面首页" },
+  { value: "nas-cinema", label: "NAS 影院" },
+  { value: "ai-arcade", label: "游戏工坊" },
+  { value: "cora-board", label: "Cora 看板" },
+  { value: "bilibili", label: "哔哩哔哩 TV" },
+  { value: "youtube-tv", label: "YouTube TV" }
+];
+
+const AUDIO_LANG_OPTIONS: Array<{ value: TVSystemPrefs["preferredAudioLang"]; label: string }> = [
+  { value: "zh", label: "中文优先" },
+  { value: "orig", label: "原声优先" },
+  { value: "en", label: "英语优先" }
+];
+
+const SUB_LANG_OPTIONS: Array<{ value: TVSystemPrefs["preferredSubLang"]; label: string }> = [
+  { value: "zh", label: "中文" },
+  { value: "en", label: "英语" },
+  { value: "off", label: "默认关闭" }
+];
+
+const SUB_SCALE_OPTIONS = [
+  { value: 0.85, label: "小号 85%" },
+  { value: 1, label: "标准 100%" },
+  { value: 1.25, label: "大号 125%" }
+];
+
+const PROFILE_COLORS = ["#0A84FF", "#30D158", "#FF9F0A", "#BF5AF2", "#FF453A", "#5AC8FA"];
+
+const FALLBACK_STATUS: SystemStatusSnapshot = {
+  platform: navigator.platform || "web",
+  arch: "arm64",
+  hostname: "CoraOS",
+  serverURL: window.location.origin,
+  tvosMode: false,
+  connectedClients: 0,
+  players: [],
+  mpvAvailable: false,
+  mpvVersion: null,
+  ffmpegAvailable: false,
+  hdrEnabled: false,
+  audioPassthrough: true,
+  volume: 50,
+  isMuted: false,
+  audioDevices: [],
+  wifi: { supported: false, connectedSsid: null, networks: [] },
+  bluetooth: { supported: false, devices: [] },
+  cecSupported: false
+};
+
+function formatBytes(bytes?: number | null): string {
+  if (bytes === null || bytes === undefined || !Number.isFinite(bytes) || bytes < 0) return "未知";
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
+export const TVSettingsApp: React.FC<AppProps> = ({ launch }) => {
+  const { toast } = useSystem();
+  const [prefs, setPrefs] = useSystemPrefs();
+  const { locale, languageSetting, localeInfo, setLanguage, t, localizeProfile } = useI18n();
+  const ent = useCommercialEntitlement();
+  const initialTab: TabId =
+    typeof launch.params?.tab === "string" &&
+    ["ai", "display", "media", "controllers", "network", "storage", "system"].includes(launch.params.tab)
+      ? (launch.params.tab as TabId)
+      : "ai";
+  const [tab, setTab] = useState<TabId>(initialTab);
+  const [status, setStatus] = useState<SystemStatusSnapshot>(FALLBACK_STATUS);
+  const [aiConfig, setAiConfig] = useState<AIConfigSnapshot | null>(null);
+  const [aiProvider, setAiProvider] = useState<AIProviderType>("openai");
+  const [aiBaseURL, setAiBaseURL] = useState("https://api.deepseek.com/v1");
+  const [aiModel, setAiModel] = useState("deepseek-chat");
+  const [aiKeyDraft, setAiKeyDraft] = useState("");
+  const [aiEnableCli, setAiEnableCli] = useState(true);
+  const [aiVisionMode, setAiVisionMode] = useState<AIVisionMode>("auto");
+  const [aiTestMsg, setAiTestMsg] = useState<string | null>(null);
+  const [displayModes, setDisplayModes] = useState<DisplayModeInfo[]>([]);
+  const [drives, setDrives] = useState<ExternalDriveInfo[]>([]);
+  const [deps, setDeps] = useState<RuntimeDepInfo[]>([]);
+  const [installingDepId, setInstallingDepId] = useState<string | null>(null);
+  const [speedResult, setSpeedResult] = useState<SpeedTestResult | null>(null);
+  const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
+  const [logs, setLogs] = useState<SystemLogEntry[]>([]);
+  const [busy, setBusy] = useState(false);
+
+  // Picker & Action Sheets
+  const [aiPresetOpen, setAiPresetOpen] = useState(false);
+  const [displayModeOpen, setDisplayModeOpen] = useState(false);
+  const [btActionTarget, setBtActionTarget] = useState<
+    SystemStatusSnapshot["bluetooth"]["devices"][number] | null
+  >(null);
+  const [wifiTarget, setWifiTarget] = useState<string | null>(null);
+  const [wifiPwd, setWifiPwd] = useState("");
+  const [proxyDraft, setProxyDraft] = useState(prefs.proxyURL);
+  const [confirmPower, setConfirmPower] = useState<"reboot" | "poweroff" | null>(null);
+  const [smbOpen, setSmbOpen] = useState(false);
+  const [smbUrl, setSmbUrl] = useState("smb://192.168.1.10/Media");
+  const [smbUser, setSmbUser] = useState("");
+  const [smbPass, setSmbPass] = useState("");
+  const [logsOpen, setLogsOpen] = useState(false);
+  const [languageOpen, setLanguageOpen] = useState(false);
+  const [proModalOpen, setProModalOpen] = useState(false);
+  const [proKeyDraft, setProKeyDraft] = useState("");
+  const [proKeyErr, setProKeyErr] = useState<string | null>(null);
+
+  // Profiles & PIN modal
+  const [addProfileOpen, setAddProfileOpen] = useState(false);
+  const [newProfileName, setNewProfileName] = useState("");
+  const [newProfileKids, setNewProfileKids] = useState(false);
+  const [pinModal, setPinModal] = useState<
+    | { mode: "set"; target: "set_new" }
+    | { mode: "verify"; target: "clear_pin" | { switchTo: TVUserProfile } }
+    | null
+  >(null);
+
+  useRemoteProfile({ scene: "settings", activeAppName: "系统设置" });
+
+  useEffect(() => {
+    setProxyDraft(prefs.proxyURL);
+  }, [prefs.proxyURL]);
+
+  const refreshStatus = useCallback(async () => {
+    try {
+      const [nextStatus, modes, driveList, depList] = await Promise.all([
+        NativeBridge.system.getStatus(),
+        NativeBridge.system.listDisplayModes().catch(() => []),
+        NativeBridge.system.listDrives().catch(() => []),
+        NativeBridge.system.listDeps().catch(() => [])
+      ]);
+      setStatus(nextStatus);
+      setDisplayModes(modes);
+      setDrives(driveList);
+      setDeps(depList);
+    } catch {
+      /* 浏览器纯调试模式无宿主接口 */
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshStatus();
+  }, [refreshStatus]);
+
+  useEffect(() => {
+    void NativeBridge.ai
+      .getConfig()
+      .then((cfg) => {
+        setAiConfig(cfg);
+        setAiProvider(cfg.provider);
+        setAiBaseURL(cfg.baseURL);
+        setAiModel(cfg.model);
+        setAiEnableCli(cfg.enableHostCli);
+        setAiVisionMode(cfg.visionMode || "auto");
+      })
+      .catch(() => {});
+  }, []);
+
+  useAIContext({
+    activeTab: tab,
+    aiConfigured: !!aiConfig?.hasApiKey,
+    aiProvider,
+    aiModel,
+    aiEnableCli,
+    hostname: status.hostname,
+    audioPassthrough: status.audioPassthrough,
+    volume: status.volume,
+    wifiSsid: status.wifi.connectedSsid
+  });
+
+  useAIAction("open_tab", (args) => {
+    const next = String(args.tab || "ai") as TabId;
+    if (["ai", "display", "media", "controllers", "network", "storage", "system"].includes(next)) {
+      setTab(next);
+      return { ok: true, tab: next };
+    }
+    return { ok: false, error: `未知设置标签：${next}` };
+  });
+
+  const handleSaveAIConfig = async () => {
+    setBusy(true);
+    setAiTestMsg(null);
+    try {
+      const res = await NativeBridge.ai.saveConfig({
+        provider: aiProvider,
+        baseURL: aiBaseURL.trim(),
+        model: aiModel.trim(),
+        apiKey: aiKeyDraft.trim() ? aiKeyDraft.trim() : undefined,
+        enableHostCli: aiEnableCli,
+        visionMode: aiVisionMode
+      });
+      if (res.ok) {
+        setAiConfig(res.config);
+        setAiKeyDraft("");
+        toast("Cora AI 配置已保存");
+      } else {
+        toast("保存失败");
+      }
+    } catch {
+      toast("无法连接宿主的 AI 配置接口");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleTestAI = async () => {
+    setBusy(true);
+    setAiTestMsg("正在测试大模型连通性…");
+    try {
+      const res = await NativeBridge.ai.testConnection({
+        provider: aiProvider,
+        baseURL: aiBaseURL.trim(),
+        model: aiModel.trim(),
+        apiKey: aiKeyDraft.trim() ? aiKeyDraft.trim() : undefined
+      });
+      if (res.ok) {
+        setAiTestMsg(`连通成功：${res.reply || "OK"}`);
+        toast("AI 接口测试通过");
+      } else {
+        setAiTestMsg(`连接失败：${res.error || "未知错误"}`);
+        toast("测试失败，请检查 Key 或地址");
+      }
+    } catch {
+      setAiTestMsg("测试请求发送失败");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const activeProfile = getActiveProfile(prefs);
+
+  const togglePassthrough = async () => {
+    const next = !status.audioPassthrough;
+    try {
+      const res = await NativeBridge.system.setAudioPassthrough(next);
+      setStatus((s) => ({ ...s, audioPassthrough: res.audioPassthrough }));
+      toast(
+        res.audioPassthrough
+          ? "已开启硬件独占与 HDMI 源码直通（直通期间请通过功放或电视调节音量）"
+          : "已切换为系统混音与通用多声道软解"
+      );
+    } catch {
+      toast("切换失败");
+    }
+  };
+
+  const adjustVolume = async (spec: { delta?: number; toggleMute?: boolean }) => {
+    try {
+      const res = await NativeBridge.system.setVolume(spec);
+      if (res.ok) {
+        setStatus((s) => ({ ...s, volume: res.volume, isMuted: res.isMuted }));
+      }
+    } catch {
+      toast("音量控制未连接到宿主");
+    }
+  };
+
+  const handleSetDisplayMode = async (m: DisplayModeInfo) => {
+    setBusy(true);
+    try {
+      const res = await NativeBridge.system.setDisplayMode({
+        width: m.width,
+        height: m.height,
+        refreshHz: m.refreshHz
+      });
+      if (res.ok) {
+        toast(`已切换显示模式：${m.label}`);
+        await refreshStatus();
+      } else {
+        toast("当前显示输出不支持切换该模式");
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleScanWifi = async () => {
+    setBusy(true);
+    try {
+      const wifi = await NativeBridge.system.scanWifi();
+      setStatus((s) => ({ ...s, wifi }));
+      toast("无线网络列表已更新");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleConnectWifi = async () => {
+    if (!wifiTarget) return;
+    setBusy(true);
+    try {
+      const res = await NativeBridge.system.connectWifi(wifiTarget, wifiPwd);
+      if (res.ok) {
+        toast(`已连接 ${wifiTarget}`);
+        setWifiTarget(null);
+        setWifiPwd("");
+        await refreshStatus();
+      } else {
+        toast(res.error || "连接失败");
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleScanBluetooth = async () => {
+    setBusy(true);
+    try {
+      const bluetooth = await NativeBridge.system.scanBluetooth();
+      setStatus((s) => ({ ...s, bluetooth }));
+      toast(`已更新蓝牙列表（共发现 ${bluetooth.devices.length} 台设备）`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleToggleBluetoothPower = async (enabled: boolean) => {
+    setBusy(true);
+    try {
+      const res = await NativeBridge.system.setBluetoothPower(enabled);
+      if (res.ok) {
+        toast(enabled ? "蓝牙已开启" : "蓝牙已关闭");
+        await refreshStatus();
+      } else {
+        toast(res.error || "切换蓝牙电源失败");
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handlePairBluetooth = async (mac: string, action: "connect" | "disconnect" | "unpair") => {
+    setBusy(true);
+    try {
+      const res = await NativeBridge.system.pairBluetooth(mac, action);
+      if (res.ok) {
+        toast(
+          action === "unpair"
+            ? "已忽略此蓝牙设备"
+            : action === "disconnect"
+              ? "已断开设备连接"
+              : "已配对并连接设备"
+        );
+        await refreshStatus();
+      } else {
+        toast(res.error || "蓝牙操作失败");
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRunSpeedTest = async () => {
+    setBusy(true);
+    try {
+      const res = await NativeBridge.system.runSpeedTest();
+      setSpeedResult(res);
+      toast("链路测速完成");
+    } catch {
+      toast("测速失败");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleAddDrive = async (d: ExternalDriveInfo) => {
+    setBusy(true);
+    try {
+      const res = await NativeBridge.system.addDriveToNas({ name: d.name, path: d.path });
+      if (res.ok) {
+        toast(res.alreadyExists ? `「${d.name}」已在 NAS 影院中` : `已将「${d.name}」加入 NAS 影院`);
+      } else {
+        toast("添加存储失败");
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleMountSmb = async () => {
+    if (!smbUrl.trim()) return;
+    setBusy(true);
+    try {
+      const res = await NativeBridge.system.mountSmb({
+        url: smbUrl.trim(),
+        username: smbUser.trim() || undefined,
+        password: smbPass || undefined,
+        addToNas: true
+      });
+      if (res.ok) {
+        toast(`已挂载 SMB 并加入影院：${res.name || res.localPath}`);
+        setSmbOpen(false);
+        await refreshStatus();
+      } else {
+        toast(res.error || "SMB 挂载失败");
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleClearCache = async (target: "artwork" | "negative_scrape") => {
+    setBusy(true);
+    try {
+      const res = await NativeBridge.system.clearCache(target);
+      if (res.ok) {
+        if (target === "artwork") {
+          toast(`已清理海报缓存，释放 ${formatBytes(res.freedBytes || 0)}`);
+        } else {
+          toast(`已重置 ${res.removedEntries || 0} 条未匹配刮削记录`);
+        }
+        await refreshStatus();
+      } else {
+        toast("清理失败");
+      }
+    } catch {
+      toast("清理失败");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handlePower = async (action: "sleep" | "reboot" | "poweroff" | "fullscreen") => {
+    try {
+      const res = await NativeBridge.system.powerAction(action);
+      if (action === "fullscreen") toast("已切换全屏状态");
+      else if (!res.ok) toast("当前宿主权限不允许执行此电源指令");
+    } catch {
+      toast("系统指令未能执行");
+    }
+  };
+
+  const handleSwitchProfile = (target: TVUserProfile) => {
+    if (target.id === activeProfile.id) return;
+    if (activeProfile.isKids && !target.isKids && prefs.pinCode) {
+      setPinModal({ mode: "verify", target: { switchTo: target } });
+      return;
+    }
+    setPrefs({ activeProfileId: target.id });
+    toast(`已切换至「${target.name}」`);
+  };
+
+  const handleCreateProfile = () => {
+    const clean = newProfileName.trim();
+    if (!clean) return;
+    const id = `profile-${Date.now().toString(36)}`;
+    const color = PROFILE_COLORS[prefs.profiles.length % PROFILE_COLORS.length];
+    const next: TVUserProfile = { id, name: clean.slice(0, 14), color, isKids: newProfileKids };
+    setPrefs({ profiles: [...prefs.profiles, next], activeProfileId: id });
+    setNewProfileName("");
+    setNewProfileKids(false);
+    setAddProfileOpen(false);
+    toast(`已创建成员「${next.name}」`);
+  };
+
+  const handleOpenLogs = async () => {
+    setLogsOpen(true);
+    try {
+      setLogs(await NativeBridge.system.getLogs());
+    } catch {
+      setLogs([]);
+    }
+  };
+
+  const handleCheckUpdate = async () => {
+    setBusy(true);
+    try {
+      const info = await NativeBridge.system.checkUpdate();
+      setUpdateInfo(info);
+      toast(info.message);
+    } catch {
+      toast("检查更新失败");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleInstallDep = async (id: string) => {
+    if (installingDepId) return;
+    setInstallingDepId(id);
+    toast(id === "all_missing" ? "正在自动安装缺失的系统依赖，请稍候…" : `正在安装组件 ${id}…`);
+    try {
+      const res = await NativeBridge.system.installDep(id);
+      if (Array.isArray(res.deps)) setDeps(res.deps);
+      toast(res.message);
+      await refreshStatus();
+    } catch {
+      toast("安装请求发送失败");
+    } finally {
+      setInstallingDepId(null);
+    }
+  };
+
+  const handleApplyUpdate = async () => {
+    setBusy(true);
+    try {
+      const res = await NativeBridge.system.applyUpdate();
+      toast(res.message);
+      if (res.ok) await handleCheckUpdate();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const visionModeOptions: Array<{ value: AIVisionMode; label: string }> = [
+    { value: "auto", label: t("settings.visionAuto") },
+    { value: "always", label: t("settings.visionAlways") },
+    { value: "off", label: t("settings.visionOff") }
+  ];
+  const overscanOptions = [
+    { value: 1, label: t("settings.overscan100") },
+    { value: 0.97, label: t("settings.overscan97") },
+    { value: 0.95, label: t("settings.overscan95") },
+    { value: 0.92, label: t("settings.overscan92") }
+  ];
+  const screensaverOptions = [
+    { value: 0, label: t("common.off") },
+    { value: 2, label: t("settings.minutesVal", { n: 2 }) },
+    { value: 5, label: t("settings.minutesVal", { n: 5 }) },
+    { value: 10, label: t("settings.minutesVal", { n: 10 }) },
+    { value: 15, label: t("settings.minutesVal", { n: 15 }) }
+  ];
+  const screensaverStyleOptions: Array<{ value: ScreensaverStyle; label: string }> = [
+    { value: "aerial", label: t("screensaver.style.aerial") },
+    { value: "gallery", label: t("screensaver.style.gallery") },
+    { value: "aurora", label: t("screensaver.style.aurora") },
+    { value: "minimal", label: t("screensaver.style.minimal") },
+    { value: "cosmos", label: t("screensaver.style.cosmos") }
+  ];
+  const autoSleepOptions = [
+    { value: 0, label: t("settings.never") },
+    { value: 30, label: t("settings.minutesVal", { n: 30 }) },
+    { value: 60, label: t("settings.hoursVal", { n: 1 }) },
+    { value: 120, label: t("settings.hoursVal", { n: 2 }) }
+  ];
+  const startupAppOptions = [
+    { value: "home", label: t("settings.startupHome") },
+    { value: "nas-cinema", label: t("apps.nas-cinema.name") },
+    { value: "ai-arcade", label: t("apps.ai-arcade.name") },
+    { value: "cora-board", label: t("apps.cora-board.name") },
+    { value: "bilibili", label: t("apps.bilibili.name") },
+    { value: "youtube-tv", label: t("apps.youtube-tv.name") }
+  ];
+
+  const activeMode = displayModes.find((m) => m.active) || displayModes[0];
+  const matchedPreset =
+    AI_PRESETS.find((p) => p.baseURL === aiBaseURL.trim() && p.model === aiModel.trim()) ||
+    AI_PRESETS.find((p) => p.baseURL === aiBaseURL.trim());
+
+  const tabs: Array<{
+    id: TabId;
+    label: string;
+    sub: string;
+    badgeClass: string;
+    icon: React.ReactNode;
+  }> = [
+    {
+      id: "ai",
+      label: t("settings.tab.ai"),
+      sub: aiConfig?.hasApiKey ? aiModel : t("settings.tab.aiSubFallback"),
+      badgeClass: "tvos-badge-ai",
+      icon: <Sparkles />
+    },
+    {
+      id: "display",
+      label: t("settings.tab.display"),
+      sub: activeMode ? activeMode.label : t("settings.tab.displaySubFallback"),
+      badgeClass: "tvos-badge-display",
+      icon: <Monitor />
+    },
+    {
+      id: "media",
+      label: t("settings.tab.media"),
+      sub: status.audioPassthrough ? t("settings.tab.mediaSubPass") : t("settings.tab.mediaSubPcm"),
+      badgeClass: "tvos-badge-media",
+      icon: <Volume2 />
+    },
+    {
+      id: "controllers",
+      label: t("settings.tab.controllers"),
+      sub: `${status.connectedClients} · BT ${status.bluetooth.devices.filter((d) => d.connected).length}`,
+      badgeClass: "tvos-badge-controllers",
+      icon: <Gamepad2 />
+    },
+    {
+      id: "network",
+      label: t("settings.tab.network"),
+      sub: status.wifi.connectedSsid || status.networkInfo?.interfaces?.[0]?.address || t("settings.tab.networkSubFallback"),
+      badgeClass: "tvos-badge-network",
+      icon: <Wifi />
+    },
+    {
+      id: "storage",
+      label: t("settings.tab.storage"),
+      sub:
+        status.storage?.diskFreeBytes != null
+          ? `${formatBytes(status.storage.diskFreeBytes)}`
+          : `${drives.length}`,
+      badgeClass: "tvos-badge-storage",
+      icon: <HardDrive />
+    },
+    {
+      id: "system",
+      label: t("settings.tab.system"),
+      sub: `${localeInfo.nativeName} · ${ent.isPro ? "PRO" : "GPLv3"}`,
+      badgeClass: "tvos-badge-system",
+      icon: <Sliders />
+    }
+  ];
+
+  const activeTabMeta = tabs.find((tMeta) => tMeta.id === tab) || tabs[0];
+  const activeProfileDisplayName = localizeProfile(activeProfile);
+  const currentLanguageDisplay =
+    languageSetting === "auto"
+      ? t("settings.langAutoLabel", { resolved: localeInfo.nativeName })
+      : LOCALE_DESCRIPTORS[languageSetting]?.nativeName || localeInfo.nativeName;
+  const planName =
+    ent.plan === "lifetime"
+      ? t("settings.proPlanLifetime")
+      : ent.plan === "annual"
+        ? t("settings.proPlanAnnual")
+        : ent.plan === "oem"
+          ? t("settings.proPlanOem")
+          : ent.plan === "trial"
+            ? t("settings.proPlanTrial")
+            : t("settings.proPlanDev");
+
+  return (
+    <div className="settings-app">
+      {/* ==================== 左侧 Apple tvOS 设置主栏 ==================== */}
+      <FocusGroup id="settings-sidebar" rememberLast className="settings-sidebar">
+        <div className="settings-sidebar-header">
+          <div className="settings-sidebar-title">{t("settings.title")}</div>
+          <div className="settings-sidebar-sub">
+            {status.hostname} · {status.tvosMode ? t("settings.tvosMode") : t("settings.desktopMode")}
+          </div>
+        </div>
+
+        <div className="settings-nav-list">
+          {tabs.map((tabItem, idx) => (
+            <SidebarNavRow
+              key={tabItem.id}
+              active={tab === tabItem.id}
+              autoFocus={tab === tabItem.id || (idx === 0 && initialTab === "ai")}
+              label={tabItem.label}
+              sub={tabItem.sub}
+              badgeClass={tabItem.badgeClass}
+              icon={tabItem.icon}
+              onFocus={() => setTab(tabItem.id)}
+              onSelect={() => setTab(tabItem.id)}
+            />
+          ))}
+        </div>
+
+        <div className="settings-sidebar-footer">
+          <div className="settings-profile-dot" style={{ background: activeProfile.color }}>
+            {activeProfile.isKids ? <Baby size="1em" /> : activeProfileDisplayName.slice(0, 1)}
+          </div>
+          <div className="tvos-nav-text">
+            <div className="t-caption" style={{ fontWeight: 600 }}>
+              {activeProfileDisplayName}
+            </div>
+            <div className="tvos-nav-sub">
+              {activeProfile.isKids ? t("settings.kidsActive") : status.serverURL.replace(/^https?:\/\//, "")}
+            </div>
+          </div>
+        </div>
+      </FocusGroup>
+
+      {/* ==================== 右侧 Apple tvOS 分组列表详情区 ==================== */}
+      <TVScrollView className="settings-main">
+        <FocusGroup id="settings-content" rememberLast className="settings-main-inner">
+          <div className="tvos-pane-header">
+            <div>
+              <div className="tvos-pane-title">{activeTabMeta.label}</div>
+              <div className="tvos-pane-desc">
+                {t(`settings.tab.${tab}Desc` as TranslationKey)}
+              </div>
+            </div>
+            <div className="tvos-status-chip">
+              <Cpu />
+              <span>
+                {status.platform === "darwin"
+                  ? "macOS 电视宿主"
+                  : status.platform === "win32"
+                    ? "Windows 电视宿主"
+                    : status.platform === "linux"
+                      ? "Linux TVOS 宿主"
+                      : status.platform}
+              </span>
+            </div>
+          </div>
+
+          {/* ==================== 0. Cora 智能体 ==================== */}
+          {tab === "ai" && (
+            <>
+              <div className="tvos-hero">
+                <div className="tvos-hero-metrics">
+                  <div className="tvos-metric">
+                    <span className="tvos-metric-label">模型服务商</span>
+                    <span className="tvos-metric-value">{matchedPreset?.label || aiProvider.toUpperCase()}</span>
+                    <span className="tvos-metric-sub">{aiModel}</span>
+                  </div>
+                  <div className="tvos-metric">
+                    <span className="tvos-metric-label">API 密钥状态</span>
+                    <span className="tvos-metric-value">
+                      {aiConfig?.hasApiKey ? aiConfig.maskedApiKey || "已配置" : "未配置"}
+                    </span>
+                    <span className="tvos-metric-sub">支持 DeepSeek / 千问 / Claude / Gemini</span>
+                  </div>
+                  <div className="tvos-metric">
+                    <span className="tvos-metric-label">视觉看屏模式</span>
+                    <span className="tvos-metric-value">
+                      {VISION_MODE_OPTIONS.find((v) => v.value === aiVisionMode)?.label.replace(/（.*）/, "") || "智能"}
+                    </span>
+                    <span className="tvos-metric-sub">{aiEnableCli ? "终端工具联动已开启" : "仅纯对话"}</span>
+                  </div>
+                </div>
+              </div>
+
+              <TVSection
+                title="大模型接入"
+                footer="按住遥控器 AI 键即可语音/文字控片与切台；终端也可运行 ./cora ask。"
+              >
+                <TVListRow
+                  autoFocus
+                  icon={<Sparkles />}
+                  title="模型预设"
+                  value={matchedPreset ? matchedPreset.label : `自定义 (${aiProvider})`}
+                  chevron
+                  onSelect={() => setAiPresetOpen(true)}
+                />
+                <TVTextField
+                  layout="inline"
+                  icon={<Globe />}
+                  label="API Base URL"
+                  value={aiBaseURL}
+                  onChange={setAiBaseURL}
+                  placeholder="https://api.deepseek.com/v1"
+                />
+                <TVTextField
+                  layout="inline"
+                  icon={<Cpu />}
+                  label="模型名称 (Model)"
+                  value={aiModel}
+                  onChange={setAiModel}
+                  placeholder="deepseek-chat / qwen-vl-max"
+                />
+                <TVTextField
+                  layout="inline"
+                  icon={<Lock />}
+                  label="API Key"
+                  type="password"
+                  value={aiKeyDraft}
+                  onChange={setAiKeyDraft}
+                  placeholder={
+                    aiConfig?.hasApiKey
+                      ? `已安全配置 (${aiConfig.maskedApiKey})，留空保留`
+                      : "粘贴大模型 API Key"
+                  }
+                />
+              </TVSection>
+
+              <TVSection title="能力与视觉感知">
+                <TVCycleRow
+                  icon={<Eye />}
+                  title="屏幕视觉感知"
+                  subtitle="抓取播放画面或桌面语义树交由多模态模型决策"
+                  options={visionModeOptions}
+                  value={aiVisionMode}
+                  onChange={(val) => setAiVisionMode(val)}
+                />
+                <TVToggleRow
+                  icon={<Activity />}
+                  title="宿主命令行控制权"
+                  subtitle="允许 Cora 在电视本地调用终端命令查询与操作"
+                  checked={aiEnableCli}
+                  onToggle={() => setAiEnableCli((v) => !v)}
+                />
+              </TVSection>
+
+              {aiTestMsg && <div className="tvos-inline-note">{aiTestMsg}</div>}
+
+              <TVSection>
+                <TVListRow
+                  tone="primary"
+                  icon={<Check />}
+                  title={busy ? "保存中…" : "保存大模型配置"}
+                  value="应用设置"
+                  disabled={busy}
+                  onSelect={() => void handleSaveAIConfig()}
+                />
+                <TVListRow
+                  icon={<Gauge />}
+                  title="测试大模型连通性"
+                  value="发送诊断请求"
+                  disabled={busy}
+                  onSelect={() => void handleTestAI()}
+                />
+                <TVListRow
+                  tone="destructive"
+                  icon={<Trash2 />}
+                  title="清空 Cora 对话记忆"
+                  value="重置上下文"
+                  onSelect={() => void NativeBridge.ai.clearHistory().then(() => toast("已清空 Cora 对话记忆"))}
+                />
+              </TVSection>
+
+              <CompanionSettingsCard toast={toast} />
+            </>
+          )}
+
+          {/* ==================== 1. 显示与画面 ==================== */}
+          {tab === "display" && (
+            <>
+              <TVSection
+                title="动态内容匹配"
+                footer="播放 23.976/24fps 电影时自动匹配电视刷新率，退播恢复桌面刷新率。"
+              >
+                <TVToggleRow
+                  autoFocus
+                  icon={<Monitor />}
+                  title="匹配帧率 (24p 电影模式)"
+                  checked={prefs.matchFrameRate}
+                  onToggle={() => setPrefs({ matchFrameRate: !prefs.matchFrameRate })}
+                />
+                {status.platform === "win32" && (
+                  <TVToggleRow
+                    icon={<Sparkles />}
+                    title="匹配动态范围 (Windows 自动 HDR)"
+                    checked={prefs.matchDynamicRange}
+                    onToggle={() => setPrefs({ matchDynamicRange: !prefs.matchDynamicRange })}
+                  />
+                )}
+                {displayModes.length > 0 && (
+                  <TVListRow
+                    icon={<Sliders />}
+                    title="分辨率与刷新率"
+                    subtitle={`当前主屏支持 ${displayModes.length} 个显示模式`}
+                    value={activeMode?.label || "默认"}
+                    chevron
+                    onSelect={() => setDisplayModeOpen(true)}
+                  />
+                )}
+              </TVSection>
+
+              <TVSection title="电视画面与屏幕保护">
+                <TVCycleRow
+                  icon={<Monitor />}
+                  title="过扫描画面边界 (Overscan)"
+                  subtitle="老式电视裁切四周边缘时适当缩小"
+                  options={overscanOptions}
+                  value={prefs.overscanScale}
+                  match={(a, b) => Math.abs(a - b) < 0.005}
+                  onChange={(v) => setPrefs({ overscanScale: v })}
+                />
+                <TVCycleRow
+                  icon={<Sparkles />}
+                  title="待机屏保主题"
+                  subtitle="进入屏保后可按左右键切换画面、上键切换主题"
+                  options={screensaverStyleOptions}
+                  value={prefs.screensaverStyle}
+                  onChange={(v) => {
+                    if (v === "cosmos" && !ent.isPro) {
+                      toast(t("store.toastNeedPro"));
+                      setProModalOpen(true);
+                      return;
+                    }
+                    setPrefs({ screensaverStyle: v });
+                  }}
+                />
+                <TVCycleRow
+                  icon={<Eye />}
+                  title="闲置启动屏保"
+                  options={screensaverOptions}
+                  value={prefs.screensaverMinutes}
+                  onChange={(v) => setPrefs({ screensaverMinutes: v })}
+                />
+                <TVListRow
+                  icon={<Sparkles />}
+                  title="立即预览待机屏保"
+                  value="进入屏保"
+                  chevron
+                  onSelect={() => triggerScreensaverNow()}
+                />
+              </TVSection>
+
+              <TVSection
+                title="交互与系统音效"
+                footer="采用 Apple tvOS 物理建模声效，轻触方向键与切换开关均有独立声场反馈。"
+              >
+                <TVToggleRow
+                  icon={<Volume2 />}
+                  title="导航与触感音效"
+                  checked={prefs.uiSoundEnabled}
+                  onToggle={() => setPrefs({ uiSoundEnabled: !prefs.uiSoundEnabled })}
+                />
+                <TVListRow
+                  icon={<Sparkles />}
+                  title="试听 Apple tvOS 物理音效"
+                  subtitle="预览焦点点击、开关切换与打开应用和弦"
+                  value="试听"
+                  onSelect={() => {
+                    NativeBridge.sound("launch", { force: true });
+                    toast("正在播放 Apple tvOS 触感音效预览");
+                  }}
+                />
+                <TVToggleRow
+                  icon={<Activity />}
+                  title="减弱动态效果"
+                  subtitle="降低焦点弹性放大与缩放视差"
+                  checked={prefs.reduceMotion}
+                  onToggle={() => setPrefs({ reduceMotion: !prefs.reduceMotion })}
+                />
+                <TVToggleRow
+                  icon={<Clock />}
+                  title="24 小时制时钟"
+                  checked={prefs.clock24h}
+                  onToggle={() => setPrefs({ clock24h: !prefs.clock24h })}
+                />
+              </TVSection>
+            </>
+          )}
+
+          {/* ==================== 2. 影音与杜比 ==================== */}
+          {tab === "media" && (
+            <>
+              <TVSection
+                title="音频格式与功放直通"
+                footer={
+                  status.passthroughDetail ||
+                  "源码直通期间系统音量会被功放接管；如用电脑/笔记本扬声器，请关闭直通使用系统混音。"
+                }
+              >
+                <TVToggleRow
+                  autoFocus
+                  icon={<Volume2 />}
+                  title="硬件独占与 HDMI 源码直通"
+                  subtitle="TrueHD / Atmos / DTS:X 无损直出 AVR"
+                  checked={status.audioPassthrough}
+                  onToggle={() => void togglePassthrough()}
+                />
+                {!status.audioPassthrough && (
+                  <>
+                    <TVListRow
+                      icon={status.isMuted ? <VolumeX /> : <Volume2 />}
+                      title="系统输出音量"
+                      value={status.isMuted ? "已静音" : `${status.volume ?? 50}%`}
+                      chevron
+                      onSelect={() => void adjustVolume({ delta: 10 })}
+                    />
+                    <TVListRow
+                      icon={<Volume2 />}
+                      title="调高音量 (+10%)"
+                      value={`${status.volume ?? 50}%`}
+                      onSelect={() => void adjustVolume({ delta: 10 })}
+                    />
+                    <TVListRow
+                      icon={<VolumeX />}
+                      title="降低音量 (-10%) / 静音切换"
+                      value={status.isMuted ? "取消静音" : "点击降低"}
+                      onSelect={() => void adjustVolume({ delta: -10 })}
+                    />
+                  </>
+                )}
+              </TVSection>
+
+              <TVSection title="口型同步与音轨字幕">
+                <SettingsStepperRow
+                  icon={<Clock />}
+                  title="音频延迟微调"
+                  subtitle="修复电视或蓝牙音箱口型声画不同步（按确认键归零）"
+                  valueText={`${prefs.audioDelayMs >= 0 ? "+" : ""}${prefs.audioDelayMs} ms`}
+                  onStep={(dir) => {
+                    const next = Math.max(-500, Math.min(500, prefs.audioDelayMs + dir * 25));
+                    setPrefs({ audioDelayMs: next });
+                  }}
+                  onReset={() => setPrefs({ audioDelayMs: 0 })}
+                />
+                <TVCycleRow
+                  icon={<Volume2 />}
+                  title="偏好音轨语言"
+                  options={AUDIO_LANG_OPTIONS}
+                  value={prefs.preferredAudioLang}
+                  onChange={(v) => setPrefs({ preferredAudioLang: v })}
+                />
+                <TVCycleRow
+                  icon={<Subtitles />}
+                  title="偏好字幕语言"
+                  options={SUB_LANG_OPTIONS}
+                  value={prefs.preferredSubLang}
+                  onChange={(v) => setPrefs({ preferredSubLang: v })}
+                />
+                <TVCycleRow
+                  icon={<Subtitles />}
+                  title="字幕字号缩放"
+                  options={SUB_SCALE_OPTIONS}
+                  value={prefs.subtitleScale}
+                  match={(a, b) => Math.abs(a - b) < 0.02}
+                  onChange={(v) => setPrefs({ subtitleScale: v })}
+                />
+              </TVSection>
+
+              <TVSection title="视频硬件管线">
+                <TVListRow
+                  icon={<Sparkles />}
+                  title="杜比视界与 HDR 色调映射"
+                  subtitle={
+                    status.mpvAvailable
+                      ? `已就绪 (${status.mpvVersion || "mpv"}) · 支持杜比视界 Profile 5/7/8 ICtCp`
+                      : status.hdrEnabled
+                        ? "原生硬件硬解与 HDR 色彩管线已就绪"
+                        : "兼容转封装引擎；安装 mpv 可解锁原盘直通"
+                  }
+                  value={status.mpvAvailable || status.hdrEnabled ? "HDR10 / DV 就绪" : "兼容模式"}
+                  onSelect={() =>
+                    status.mpvAvailable
+                      ? toast("mpv 杜比视界硬件管线运行正常")
+                      : void handleInstallDep("mpv")
+                  }
+                />
+                {!status.mpvAvailable && (
+                  <TVListRow
+                    tone="primary"
+                    icon={<ArrowUpCircle />}
+                    title={installingDepId === "mpv" ? "正在自动下载安装 mpv…" : "一键自动安装 mpv 硬解引擎"}
+                    subtitle="安装后即刻解锁 TrueHD Atmos 源码直通与蓝光原盘秒开"
+                    value={installingDepId === "mpv" ? "安装中" : "立即安装"}
+                    disabled={!!installingDepId}
+                    onSelect={() => void handleInstallDep("mpv")}
+                  />
+                )}
+              </TVSection>
+
+              <TVSection
+                title="物理音频输出设备"
+                footer="源码直通建议直接指定连接功放或电视的 HDMI / eARC 物理端点。"
+              >
+                {status.audioDevices.length === 0 ? (
+                  <TVListRow
+                    icon={<Volume2 />}
+                    title="默认音频输出"
+                    value="跟随系统"
+                    onSelect={() => toast("当前跟随操作系统默认音频端点")}
+                  />
+                ) : (
+                  status.audioDevices.map((dev) => (
+                    <TVListRow
+                      key={dev.id}
+                      icon={<Volume2 />}
+                      title={dev.name}
+                      subtitle={dev.isHdmi ? "HDMI / 外接设备" : "本机或系统设备"}
+                      checked={dev.active}
+                      onSelect={() => {
+                        void NativeBridge.system.selectAudioDevice(dev.id).then(async (res) => {
+                          if (res.ok) toast(`已切换音频输出：${dev.name}`);
+                          await refreshStatus();
+                        });
+                      }}
+                    />
+                  ))
+                )}
+              </TVSection>
+            </>
+          )}
+
+          {/* ==================== 3. 遥控与设备 ==================== */}
+          {tab === "controllers" && (
+            <>
+              <div className="tvos-hero">
+                <div className="settings-qr-card" style={{ width: "100%" }}>
+                  <div className="settings-qr-box">
+                    <QRCodeSVG value={status.qrURL || status.serverURL} className="settings-qr-svg" />
+                  </div>
+                  <div className="settings-qr-info">
+                    <div className="t-headline">手机扫码秒变遥控器与无线手柄</div>
+                    <div className="t-caption t-secondary">
+                      扫码直连（换 Wi-Fi 自动跟随域名 {status.mdnsURL || "http://coraos.local:8765"}）
+                    </div>
+                    <div className="settings-url-pill t-callout t-num">{status.serverURL}</div>
+                    <div className="settings-badge-row">
+                      <span className="settings-badge">
+                        <Smartphone />
+                        <span>已连接 {status.connectedClients} 台设备</span>
+                      </span>
+                      {status.players.map((p) => (
+                        <span key={p.clientId} className="settings-badge">
+                          P{p.playerIndex + 1} · {p.label}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <TVSection
+                title="HDMI-CEC 家庭影院联动"
+                footer={
+                  status.cecSupported
+                    ? "已检测到 CEC 硬件通道，支持单遥控器唤醒和休眠电视。"
+                    : "未检测到 CEC 硬件适配器（Mac/Win 可接入 Pulse-Eight USB-CEC 转接盒）。"
+                }
+              >
+                <TVToggleRow
+                  autoFocus
+                  icon={<Tv />}
+                  title="电视遥控器透传"
+                  checked={prefs.cecEnabled}
+                  onToggle={() => setPrefs({ cecEnabled: !prefs.cecEnabled })}
+                />
+                <TVToggleRow
+                  icon={<Power />}
+                  title="开机自动唤醒电视"
+                  checked={prefs.cecPowerOnTv}
+                  onToggle={() => setPrefs({ cecPowerOnTv: !prefs.cecPowerOnTv })}
+                />
+                <TVToggleRow
+                  icon={<Power />}
+                  title="休眠同步关闭电视"
+                  checked={prefs.cecStandbyTv}
+                  onToggle={() => setPrefs({ cecStandbyTv: !prefs.cecStandbyTv })}
+                />
+                <TVListRow
+                  icon={<Tv />}
+                  title="立即发送 CEC 唤醒信号"
+                  value={status.cecSupported ? "唤醒电视" : "未接硬件"}
+                  disabled={!status.cecSupported}
+                  onSelect={() => {
+                    void NativeBridge.system.cecAction("wake_tv").then((r) => {
+                      toast(r.ok ? "已发送 CEC 唤醒电视指令" : "CEC 硬件未连接");
+                    });
+                  }}
+                />
+              </TVSection>
+
+              <TVSection
+                title="蓝牙手柄、耳机与外设"
+                footer={
+                  status.bluetooth.supported
+                    ? status.bluetooth.canControl === false
+                      ? "已同步宿主蓝牙设备清单（安装 blueutil 或在 Linux TVOS 下支持直接配对与电源切换）。"
+                      : "支持 Xbox / DualSense / Switch Pro 手柄、AirPods 与蓝牙音箱直连管理。"
+                    : "当前宿主未检测到可用蓝牙控制器。"
+                }
+              >
+                {status.bluetooth.supported && (
+                  <>
+                    <TVToggleRow
+                      icon={<Bluetooth />}
+                      title="蓝牙"
+                      subtitle={
+                        status.bluetooth.controllerAddress
+                          ? `本机适配器 ${status.bluetooth.controllerAddress}`
+                          : "无线连接游戏手柄、键盘与音频配件"
+                      }
+                      checked={status.bluetooth.powered !== false}
+                      disabled={busy}
+                      onToggle={() => void handleToggleBluetoothPower(!(status.bluetooth.powered !== false))}
+                    />
+                    <TVListRow
+                      tone="primary"
+                      icon={<RefreshCw />}
+                      title={busy ? "正在扫描附近蓝牙配件…" : "搜索附近蓝牙设备"}
+                      value={busy ? "扫描中" : "开始扫描"}
+                      disabled={busy || status.bluetooth.powered === false}
+                      onSelect={() => void handleScanBluetooth()}
+                    />
+                  </>
+                )}
+                {status.bluetooth.devices.length === 0 ? (
+                  <TVListRow
+                    icon={<Bluetooth />}
+                    title="已配对及周边设备"
+                    value={status.bluetooth.supported ? "暂无设备" : "不可用"}
+                    onSelect={() => toast(status.bluetooth.supported ? "点击上方开始扫描附近配件" : "未检测到蓝牙控制器")}
+                  />
+                ) : (
+                  <>
+                    {status.bluetooth.devices
+                      .filter((d) => d.paired)
+                      .map((d) => {
+                        const icon =
+                          d.kind === "audio" ? (
+                            <Volume2 />
+                          ) : d.kind === "gamepad" ? (
+                            <Gamepad2 />
+                          ) : d.kind === "phone" ? (
+                            <Smartphone />
+                          ) : (
+                            <Bluetooth />
+                          );
+                        const metaParts = [
+                          d.connected ? "已连接" : "未连接",
+                          typeof d.battery === "number" ? `电量 ${d.battery}%` : ""
+                        ].filter(Boolean);
+                        return (
+                          <TVListRow
+                            key={d.mac}
+                            icon={icon}
+                            title={d.name || d.mac}
+                            subtitle={`我的设备 · ${d.mac}`}
+                            value={metaParts.join(" · ")}
+                            checked={d.connected}
+                            chevron
+                            onSelect={() => setBtActionTarget(d)}
+                          />
+                        );
+                      })}
+                    {status.bluetooth.devices
+                      .filter((d) => !d.paired)
+                      .map((d) => (
+                        <TVListRow
+                          key={d.mac}
+                          icon={<Bluetooth />}
+                          title={d.name || d.mac}
+                          subtitle={`附近可配对 · ${d.mac}${typeof d.rssi === "number" ? ` (${d.rssi} dBm)` : ""}`}
+                          value="配对"
+                          onSelect={() => void handlePairBluetooth(d.mac, "connect")}
+                        />
+                      ))}
+                  </>
+                )}
+              </TVSection>
+            </>
+          )}
+
+          {/* ==================== 4. 网络 ==================== */}
+          {tab === "network" && (
+            <>
+              <div className="tvos-hero">
+                <div className="tvos-hero-metrics">
+                  <div className="tvos-metric">
+                    <span className="tvos-metric-label">本机局域网 IP</span>
+                    <span className="tvos-metric-value">
+                      {status.networkInfo?.interfaces?.[0]?.address || "127.0.0.1"}
+                    </span>
+                    <span className="tvos-metric-sub">
+                      {status.networkInfo?.dnsServers?.length
+                        ? `DNS ${status.networkInfo.dnsServers.slice(0, 2).join(", ")}`
+                        : status.networkInfo?.interfaces?.[0]?.name || "系统托管 DNS"}
+                    </span>
+                  </div>
+                  <div className="tvos-metric">
+                    <span className="tvos-metric-label">
+                      NAS 读取吞吐{speedResult ? ` (${speedResult.nasTarget})` : ""}
+                    </span>
+                    <span className="tvos-metric-value">
+                      {speedResult ? (speedResult.nasMbps !== null ? `${speedResult.nasMbps} Mbps` : "未测得文件") : "待测试"}
+                    </span>
+                    <span className="tvos-metric-sub">
+                      {speedResult?.nasMbps
+                        ? speedResult.nasMbps >= 80
+                          ? "满足 4K 蓝光原盘直连"
+                          : "适合 1080P / 中等码率 4K"
+                        : "4K 原盘流畅门槛约 80+ Mbps"}
+                    </span>
+                  </div>
+                  <div className="tvos-metric">
+                    <span className="tvos-metric-label">海报刮削延迟</span>
+                    <span className="tvos-metric-value">
+                      {speedResult ? `${speedResult.tmdbRttMs ?? "超时"} ms` : "待测试"}
+                    </span>
+                    <span className="tvos-metric-sub">
+                      {speedResult ? `Fanart ${speedResult.fanartRttMs ?? "超时"} ms` : "TMDB / Fanart.tv 连通性"}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              <TVSection title="网络诊断">
+                <TVListRow
+                  autoFocus
+                  tone="primary"
+                  icon={<Gauge />}
+                  title={busy ? "正在执行链路测速…" : "一键测试 NAS 带宽与刮削延迟"}
+                  value="开始测速"
+                  disabled={busy}
+                  onSelect={() => void handleRunSpeedTest()}
+                />
+              </TVSection>
+
+              <TVSection
+                title="Wi-Fi 无线网络"
+                footer={
+                  status.wifi.supported
+                    ? "点击周边 Wi-Fi 即可通过遥控器输入密码连接。"
+                    : "当前桌面系统由宿主操作系统网络中心管理。"
+                }
+              >
+                <TVListRow
+                  icon={<Wifi />}
+                  title="当前连接"
+                  value={status.wifi.connectedSsid || (status.wifi.supported ? "未连接" : "有线 / 系统托管")}
+                  onSelect={() => {
+                    if (status.wifi.supported) void handleScanWifi();
+                  }}
+                />
+                {status.wifi.supported && (
+                  <TVListRow
+                    tone="primary"
+                    icon={<RefreshCw />}
+                    title={busy ? "扫描周边网络中…" : "扫描可用 Wi-Fi"}
+                    value="刷新列表"
+                    onSelect={() => void handleScanWifi()}
+                  />
+                )}
+                {status.wifi.networks.map((net) => (
+                  <TVListRow
+                    key={net.ssid}
+                    icon={<Wifi />}
+                    title={net.ssid}
+                    subtitle={`信号强度 ${net.signal}% · ${net.secure ? "加密保护" : "开放"}`}
+                    checked={net.active}
+                    value={net.active ? "已连接" : undefined}
+                    onSelect={() => {
+                      if (net.secure) {
+                        setWifiTarget(net.ssid);
+                      } else {
+                        void NativeBridge.system.connectWifi(net.ssid, "").then(() => refreshStatus());
+                      }
+                    }}
+                  />
+                ))}
+              </TVSection>
+
+              <TVSection
+                title="HTTP / SOCKS5 代理"
+                footer="若刮削海报、YouTube TV 或大模型请求受限，可配置局域网代理。"
+              >
+                <TVTextField
+                  layout="inline"
+                  icon={<Globe />}
+                  label="代理服务器地址"
+                  value={proxyDraft}
+                  onChange={setProxyDraft}
+                  placeholder="http://127.0.0.1:7890"
+                />
+                <TVListRow
+                  tone="primary"
+                  icon={<Check />}
+                  title="应用网络代理配置"
+                  value={prefs.proxyURL || "直连"}
+                  onSelect={() => {
+                    setPrefs({ proxyURL: proxyDraft.trim() });
+                    toast(proxyDraft.trim() ? "代理已生效" : "已清除代理设置");
+                  }}
+                />
+                {prefs.proxyURL && (
+                  <TVListRow
+                    tone="destructive"
+                    icon={<RotateCcw />}
+                    title="清除代理恢复直连"
+                    onSelect={() => {
+                      setProxyDraft("");
+                      setPrefs({ proxyURL: "" });
+                      toast("已恢复直连网络");
+                    }}
+                  />
+                )}
+              </TVSection>
+            </>
+          )}
+
+          {/* ==================== 5. 储存空间 ==================== */}
+          {tab === "storage" && (
+            <>
+              <div className="tvos-hero">
+                <div className="tvos-hero-metrics">
+                  <div className="tvos-metric">
+                    <span className="tvos-metric-label">可用磁盘空间</span>
+                    <span className="tvos-metric-value">
+                      {status.storage?.diskFreeBytes != null
+                        ? formatBytes(status.storage.diskFreeBytes)
+                        : "宿主托管"}
+                    </span>
+                    <span className="tvos-metric-sub">系统可用存储余量</span>
+                  </div>
+                  <div className="tvos-metric">
+                    <span className="tvos-metric-label">海报磁盘缓存</span>
+                    <span className="tvos-metric-value">
+                      {formatBytes(status.storage?.artworkCacheBytes || 0)}
+                    </span>
+                    <span className="tvos-metric-sub">{status.storage?.artworkCacheCount || 0} 张图片</span>
+                  </div>
+                  <div className="tvos-metric">
+                    <span className="tvos-metric-label">影库刮削条目</span>
+                    <span className="tvos-metric-value">{status.storage?.mediaItemCount || 0} 部</span>
+                    <span className="tvos-metric-sub">
+                      {status.storage?.scrapeCacheCount || 0} 条缓存 · {status.storage?.negativeCacheCount || 0} 条未匹配
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              <TVSection title="局域网 SMB 与外接存储" footer="支持将局域网共享文件夹或 U 盘/移动硬盘一键加入 NAS 影院。">
+                <TVListRow
+                  autoFocus
+                  tone="primary"
+                  icon={<FolderPlus />}
+                  title="挂载 SMB 局域网共享"
+                  value="添加共享"
+                  chevron
+                  onSelect={() => setSmbOpen(true)}
+                />
+                {drives.length === 0 ? (
+                  <TVListRow
+                    icon={<HardDrive />}
+                    title="外接 U 盘 / 移动硬盘"
+                    value="未检测到外接盘"
+                    onSelect={() => toast("接入 USB 移动硬盘后会自动识别显示")}
+                  />
+                ) : (
+                  drives.map((d) => (
+                    <TVListRow
+                      key={d.path}
+                      icon={<HardDrive />}
+                      title={d.name}
+                      subtitle={
+                        d.totalBytes
+                          ? `${d.path} · 可用 ${formatBytes(d.freeBytes)} / ${formatBytes(d.totalBytes)}`
+                          : d.path
+                      }
+                      value="加入 NAS 影院"
+                      onSelect={() => void handleAddDrive(d)}
+                    />
+                  ))
+                )}
+              </TVSection>
+
+              <TVSection title="缓存清理">
+                <TVListRow
+                  icon={<Trash2 />}
+                  title="清理海报磁盘缓存"
+                  subtitle="释放已落盘的高清海报与背景图"
+                  value={formatBytes(status.storage?.artworkCacheBytes || 0)}
+                  disabled={busy}
+                  onSelect={() => void handleClearCache("artwork")}
+                />
+                <TVListRow
+                  icon={<RotateCcw />}
+                  title="重置未匹配刮削记录"
+                  subtitle="清理负缓存后重新刮削之前失败的影片"
+                  value={`${status.storage?.negativeCacheCount || 0} 条`}
+                  disabled={busy}
+                  onSelect={() => void handleClearCache("negative_scrape")}
+                />
+              </TVSection>
+            </>
+          )}
+
+          {/* ==================== 6. 通用与语言 ==================== */}
+          {tab === "system" && (
+            <>
+              <TVSection title={t("settings.langSectionTitle")} footer={t("settings.langSectionFooter")}>
+                <TVListRow
+                  autoFocus
+                  icon={<Languages />}
+                  title={t("settings.langRowTitle")}
+                  value={currentLanguageDisplay}
+                  chevron
+                  onSelect={() => setLanguageOpen(true)}
+                />
+                <TVToggleRow
+                  icon={<Clock />}
+                  title={t("settings.clock24hTitle")}
+                  checked={prefs.clock24h}
+                  onToggle={() => setPrefs({ clock24h: !prefs.clock24h })}
+                />
+              </TVSection>
+
+              <TVSection title={t("settings.proSectionTitle")} footer={t("settings.proSectionFooter")}>
+                <TVListRow
+                  icon={ent.isPro ? <Crown /> : <ShieldCheck />}
+                  title={ent.isPro ? t("settings.proEditionPro") : t("settings.proEditionCommunity")}
+                  subtitle={
+                    ent.isTrial
+                      ? t("settings.proStatusTrial", { days: ent.trialDaysLeft })
+                      : ent.isPro
+                        ? t("settings.proStatusActive", { plan: planName, key: ent.maskedKey || ent.devTestKey })
+                        : t("settings.proStatusFree")
+                  }
+                  value={ent.isPro ? "PRO" : "GPLv3"}
+                  checked={ent.isPro}
+                  onSelect={() => {
+                    setProKeyErr(null);
+                    setProModalOpen(true);
+                  }}
+                />
+                {!ent.isPro && !ent.trialUsed && (
+                  <TVListRow
+                    tone="primary"
+                    icon={<Crown />}
+                    title={t("settings.proStartTrialRow")}
+                    subtitle={t("settings.proStartTrialSub")}
+                    onSelect={() => {
+                      const res = ent.startFreeTrial();
+                      toast(res.ok ? t("settings.proTrialStartedToast") : t("settings.proTrialUsedToast"));
+                    }}
+                  />
+                )}
+                <TVListRow
+                  icon={<KeyRound />}
+                  title={t("settings.proActivateRow")}
+                  subtitle={t("settings.proActivateSub", { devKey: ent.devTestKey })}
+                  chevron
+                  onSelect={() => {
+                    setProKeyErr(null);
+                    setProModalOpen(true);
+                  }}
+                />
+                <TVToggleRow
+                  icon={<Sparkles />}
+                  title={t("settings.proDevPreviewTitle")}
+                  subtitle={t("settings.proDevPreviewSub")}
+                  checked={ent.devPreview}
+                  onToggle={() => ent.toggleDevPreview()}
+                />
+                {ent.isPro && (Boolean(ent.maskedKey) || ent.devPreview) && (
+                  <TVListRow
+                    tone="destructive"
+                    icon={<Trash2 />}
+                    title={t("settings.proDeactivateRow")}
+                    onSelect={() => {
+                      ent.deactivateLicense();
+                      toast(t("settings.proStatusFree"));
+                    }}
+                  />
+                )}
+              </TVSection>
+
+              <TVSection
+                title="用户与家庭成员"
+                footer="各成员独立记录观看进度；儿童模式自动仅展示动画、家庭、音乐与纪录内容。"
+              >
+                {prefs.profiles.map((p) => (
+                  <TVListRow
+                    key={p.id}
+                    icon={p.isKids ? <Baby /> : <User />}
+                    title={localizeProfile(p)}
+                    subtitle={p.isKids ? t("profile.kidsBadge") : t("profile.standardBadge")}
+                    checked={p.id === activeProfile.id}
+                    value={p.id === activeProfile.id ? t("common.enabled") : undefined}
+                    onSelect={() => handleSwitchProfile(p)}
+                  />
+                ))}
+                <TVListRow
+                  tone="primary"
+                  icon={<UserPlus />}
+                  title="新增家庭成员"
+                  chevron
+                  onSelect={() => setAddProfileOpen(true)}
+                />
+                {prefs.profiles.length > 2 && activeProfile.id !== "default" && activeProfile.id !== "kids" && (
+                  <TVListRow
+                    tone="destructive"
+                    icon={<Trash2 />}
+                    title={`删除当前成员「${activeProfile.name}」`}
+                    onSelect={() => {
+                      const rest = prefs.profiles.filter((p) => p.id !== activeProfile.id);
+                      setPrefs({ profiles: rest, activeProfileId: rest[0]?.id || "default" });
+                      toast(`已移除成员「${activeProfile.name}」`);
+                    }}
+                  />
+                )}
+              </TVSection>
+
+              <TVSection title="访问限制与安全锁">
+                <TVListRow
+                  icon={<Lock />}
+                  title={prefs.pinCode ? "修改 4 位安全锁密码" : "设置 4 位安全锁密码"}
+                  value={prefs.pinCode ? "已启用" : "未设置"}
+                  chevron
+                  onSelect={() => setPinModal({ mode: "set", target: "set_new" })}
+                />
+                {prefs.pinCode && (
+                  <>
+                    <TVToggleRow
+                      icon={<Lock />}
+                      title="进入系统设置需要密码"
+                      checked={prefs.pinLockSettings}
+                      onToggle={() => setPrefs({ pinLockSettings: !prefs.pinLockSettings })}
+                    />
+                    <TVListRow
+                      tone="destructive"
+                      icon={<Trash2 />}
+                      title="清除安全锁密码"
+                      onSelect={() => setPinModal({ mode: "verify", target: "clear_pin" })}
+                    />
+                  </>
+                )}
+              </TVSection>
+
+              <TVSection title="启动与电源管理">
+                <TVToggleRow
+                  icon={<Power />}
+                  title="开机免密码全屏启动 CoraOS"
+                  checked={prefs.openAtLogin}
+                  onToggle={() => {
+                    const next = !prefs.openAtLogin;
+                    setPrefs({ openAtLogin: next });
+                    toast(next ? "已开启开机自启动" : "已关闭开机自启动");
+                  }}
+                />
+                <TVCycleRow
+                  icon={<Sparkles />}
+                  title="启动直达应用"
+                  options={startupAppOptions}
+                  value={prefs.startupAppId}
+                  onChange={(v) => setPrefs({ startupAppId: v })}
+                />
+                <TVCycleRow
+                  icon={<Clock />}
+                  title="闲置自动休眠"
+                  options={autoSleepOptions}
+                  value={prefs.autoSleepMinutes}
+                  onChange={(v) => setPrefs({ autoSleepMinutes: v })}
+                />
+                <TVListRow
+                  icon={<Monitor />}
+                  title="切换全屏 / 窗口模式"
+                  onSelect={() => void handlePower("fullscreen")}
+                />
+                <TVListRow
+                  icon={<Power />}
+                  title="立即休眠"
+                  onSelect={() => void handlePower("sleep")}
+                />
+                {status.tvosMode && (
+                  <>
+                    <TVListRow
+                      tone="destructive"
+                      icon={<RotateCcw />}
+                      title="重启主机"
+                      onSelect={() => setConfirmPower("reboot")}
+                    />
+                    <TVListRow
+                      tone="destructive"
+                      icon={<Power />}
+                      title="关闭电源"
+                      onSelect={() => setConfirmPower("poweroff")}
+                    />
+                  </>
+                )}
+              </TVSection>
+
+              <TVSection
+                title="底层引擎与跨平台依赖组件"
+                footer="安装软件或首次启动时会自动尝试补齐缺失组件；也可随时在此检测状态或一键安装，装完即刻生效。"
+              >
+                {deps.some((d) => !d.installed && d.canAutoInstall) && (
+                  <TVListRow
+                    tone="primary"
+                    icon={<ArrowUpCircle />}
+                    title={
+                      installingDepId === "all_missing"
+                        ? "正在后台自动安装全部缺失组件…"
+                        : "一键安装全部缺失依赖与插件"
+                    }
+                    subtitle={`当前缺失 ${deps.filter((d) => !d.installed).length} 项组件`}
+                    value={installingDepId === "all_missing" ? "安装中" : "全部补齐"}
+                    disabled={!!installingDepId}
+                    onSelect={() => void handleInstallDep("all_missing")}
+                  />
+                )}
+                {deps.map((dep) => (
+                  <TVListRow
+                    key={dep.id}
+                    icon={<Cpu />}
+                    title={dep.name}
+                    subtitle={
+                      dep.installed
+                        ? `${dep.version || "已就绪"}${dep.binaryPath ? ` · ${dep.binaryPath}` : ""}`
+                        : `${dep.description}（命令：${dep.installHint}）`
+                    }
+                    checked={dep.installed}
+                    value={
+                      dep.installed
+                        ? "已就绪"
+                        : installingDepId === dep.id
+                          ? "安装中…"
+                          : dep.canAutoInstall
+                            ? "点击安装"
+                            : "手动安装"
+                    }
+                    disabled={!!installingDepId}
+                    onSelect={() => {
+                      if (dep.installed) {
+                        toast(`${dep.name} 已就绪`);
+                      } else if (dep.canAutoInstall) {
+                        void handleInstallDep(dep.id);
+                      } else {
+                        toast(`请按提示安装：${dep.installHint}`);
+                      }
+                    }}
+                  />
+                ))}
+              </TVSection>
+
+              <TVSection title="关于本机与系统维护">
+                <TVListRow
+                  icon={<ArrowUpCircle />}
+                  title="软件更新"
+                  subtitle={
+                    updateInfo
+                      ? `${updateInfo.message}${updateInfo.currentCommit ? ` (${updateInfo.currentCommit})` : ""}`
+                      : `当前设备：${status.hostname} (${status.arch})`
+                  }
+                  value={busy ? "检查中…" : "检查更新"}
+                  disabled={busy}
+                  onSelect={() => void handleCheckUpdate()}
+                />
+                {updateInfo?.hasUpdate && (
+                  <TVListRow
+                    tone="primary"
+                    icon={<ArrowUpCircle />}
+                    title="立即安装可用更新"
+                    disabled={busy}
+                    onSelect={() => void handleApplyUpdate()}
+                  />
+                )}
+                <TVListRow
+                  icon={<FileText />}
+                  title="系统运行诊断日志"
+                  subtitle="支持手机扫码实时排查系统与媒体服务日志"
+                  value="查看日志"
+                  chevron
+                  onSelect={() => void handleOpenLogs()}
+                />
+              </TVSection>
+            </>
+          )}
+        </FocusGroup>
+      </TVScrollView>
+
+      {/* ==================== 蓝牙设备操作弹窗 ==================== */}
+      <Sheet
+        id="bt-device-sheet"
+        open={!!btActionTarget}
+        onClose={() => setBtActionTarget(null)}
+        title={btActionTarget?.name || btActionTarget?.mac || "蓝牙设备"}
+        subtitle={`${btActionTarget?.mac || ""} · ${btActionTarget?.connected ? "当前已连接" : "当前未连接"}`}
+      >
+        {btActionTarget && (
+          <FocusGroup id="bt-device-btns" className="settings-btn-row" style={{ paddingBottom: "var(--s-4)" }}>
+            <TVButton
+              autoFocus
+              icon={<Bluetooth />}
+              onSelect={() => {
+                const target = btActionTarget;
+                setBtActionTarget(null);
+                void handlePairBluetooth(target.mac, target.connected ? "disconnect" : "connect");
+              }}
+            >
+              {btActionTarget.connected ? "断开连接" : "连接设备"}
+            </TVButton>
+            <TVButton
+              icon={<Trash2 />}
+              onSelect={() => {
+                const target = btActionTarget;
+                setBtActionTarget(null);
+                void handlePairBluetooth(target.mac, "unpair");
+              }}
+            >
+              忽略此设备
+            </TVButton>
+            <TVButton onSelect={() => setBtActionTarget(null)}>取消</TVButton>
+          </FocusGroup>
+        )}
+      </Sheet>
+
+      {/* ==================== AI 模型预设选择器弹窗 ==================== */}
+      <Sheet
+        id="ai-preset-sheet"
+        open={aiPresetOpen}
+        onClose={() => setAiPresetOpen(false)}
+        title="选择大模型服务预设"
+        subtitle="选定预设后将自动填充官方接口地址与推荐模型"
+      >
+        <TVScrollView className="tvos-picker-list">
+          <FocusGroup id="ai-preset-list">
+            <TVSection>
+              {AI_PRESETS.map((preset) => {
+                const selected = preset.baseURL === aiBaseURL.trim() && preset.model === aiModel.trim();
+                return (
+                  <TVListRow
+                    key={preset.id}
+                    autoFocus={selected}
+                    title={preset.label}
+                    subtitle={`${preset.model} · ${preset.baseURL}`}
+                    checked={selected}
+                    onSelect={() => {
+                      setAiProvider(preset.provider);
+                      setAiBaseURL(preset.baseURL);
+                      setAiModel(preset.model);
+                      setAiPresetOpen(false);
+                      toast(`已切换模型预设：${preset.label}`);
+                    }}
+                  />
+                );
+              })}
+            </TVSection>
+          </FocusGroup>
+        </TVScrollView>
+      </Sheet>
+
+      {/* ==================== 分辨率与刷新率选择器弹窗 ==================== */}
+      <Sheet
+        id="display-mode-sheet"
+        open={displayModeOpen}
+        onClose={() => setDisplayModeOpen(false)}
+        title="分辨率与刷新率"
+        subtitle="推荐选择原生分辨率 60Hz，电影播放时将自动匹配 24p"
+      >
+        <TVScrollView className="tvos-picker-list">
+          <FocusGroup id="display-mode-list">
+            <TVSection>
+              {displayModes.slice(0, 16).map((m) => (
+                <TVListRow
+                  key={m.id}
+                  autoFocus={m.active}
+                  title={m.label}
+                  checked={m.active}
+                  onSelect={() => {
+                    setDisplayModeOpen(false);
+                    void handleSetDisplayMode(m);
+                  }}
+                />
+              ))}
+            </TVSection>
+          </FocusGroup>
+        </TVScrollView>
+      </Sheet>
+
+      {/* ==================== Wi-Fi 密码弹窗 ==================== */}
+      <Sheet
+        id="wifi-password"
+        open={!!wifiTarget}
+        onClose={() => {
+          setWifiTarget(null);
+          setWifiPwd("");
+        }}
+        title={`连接 ${wifiTarget || ""}`}
+        subtitle="按确认键输入无线网络密码"
+      >
+        <div className="settings-wifi-form">
+          <FocusGroup id="wifi-pwd-fields" className="settings-wifi-form">
+            <TVTextField
+              label="Wi-Fi 密码"
+              type="password"
+              value={wifiPwd}
+              onChange={setWifiPwd}
+              placeholder="请输入 Wi-Fi 密码"
+              autoFocus
+              onSubmit={() => void handleConnectWifi()}
+            />
+          </FocusGroup>
+          <FocusGroup id="wifi-pwd-btns" className="settings-btn-row">
+            <TVButton onSelect={() => void handleConnectWifi()}>{busy ? "连接中…" : "确认连接"}</TVButton>
+            <TVButton onSelect={() => setWifiTarget(null)}>取消</TVButton>
+          </FocusGroup>
+        </div>
+      </Sheet>
+
+      {/* ==================== SMB 挂载弹窗 ==================== */}
+      <Sheet
+        id="smb-mount-sheet"
+        open={smbOpen}
+        onClose={() => setSmbOpen(false)}
+        title="挂载 SMB 局域网共享"
+        subtitle="支持 Mac / Windows / Linux 免管理员挂载并自动加入 NAS 影院"
+      >
+        <div className="settings-wifi-form">
+          <FocusGroup id="smb-mount-fields" className="settings-wifi-form">
+            <TVTextField
+              label="SMB 共享地址"
+              value={smbUrl}
+              onChange={setSmbUrl}
+              placeholder="smb://192.168.1.10/Media"
+              autoFocus
+            />
+            <TVTextField label="用户名（游客留空）" value={smbUser} onChange={setSmbUser} placeholder="选填" />
+            <TVTextField
+              label="密码（游客留空）"
+              type="password"
+              value={smbPass}
+              onChange={setSmbPass}
+              placeholder="选填"
+              onSubmit={() => void handleMountSmb()}
+            />
+          </FocusGroup>
+          <FocusGroup id="smb-mount-btns" className="settings-btn-row">
+            <TVButton onSelect={() => void handleMountSmb()}>{busy ? "挂载中…" : "挂载并加入影院"}</TVButton>
+            <TVButton onSelect={() => setSmbOpen(false)}>取消</TVButton>
+          </FocusGroup>
+        </div>
+      </Sheet>
+
+      {/* ==================== 新增家庭成员弹窗 ==================== */}
+      <Sheet
+        id="add-profile-sheet"
+        open={addProfileOpen}
+        onClose={() => setAddProfileOpen(false)}
+        title="新增家庭成员"
+        subtitle="每个成员可独立记录观看进度"
+      >
+        <div className="settings-wifi-form">
+          <FocusGroup id="add-profile-fields" className="settings-wifi-form">
+            <TVTextField
+              label="成员名称"
+              value={newProfileName}
+              onChange={setNewProfileName}
+              placeholder="例如：爸爸 / 妈妈 / 宝宝"
+              autoFocus
+              onSubmit={handleCreateProfile}
+            />
+          </FocusGroup>
+          <FocusGroup id="add-profile-btns" className="settings-btn-row">
+            <TVButton active={newProfileKids} icon={<Baby />} onSelect={() => setNewProfileKids((v) => !v)}>
+              儿童内容保护：{newProfileKids ? "开启" : "关闭"}
+            </TVButton>
+            <TVButton onSelect={handleCreateProfile}>创建成员</TVButton>
+            <TVButton onSelect={() => setAddProfileOpen(false)}>取消</TVButton>
+          </FocusGroup>
+        </div>
+      </Sheet>
+
+      {/* ==================== 运行日志 + 手机扫码看日志弹窗 ==================== */}
+      <Sheet
+        id="system-logs-sheet"
+        open={logsOpen}
+        onClose={() => setLogsOpen(false)}
+        size="tall"
+        title="系统运行诊断日志"
+        subtitle="手机扫码可直接实时查看日志，无需连接电脑控制台"
+      >
+        <div className="settings-logs-sheet">
+          <div className="settings-qr-card">
+            <div className="settings-qr-box is-small">
+              <QRCodeSVG value={`${status.serverURL}/api/system/logs?format=html`} className="settings-qr-svg" />
+            </div>
+            <div className="settings-qr-info">
+              <div className="t-callout">手机扫码查看完整诊断日志</div>
+              <div className="t-footnote t-secondary">{status.serverURL}/api/system/logs?format=html</div>
+              <FocusGroup id="logs-sheet-btns" className="settings-btn-row">
+                <TVButton
+                  autoFocus
+                  icon={<RefreshCw />}
+                  onSelect={() => void NativeBridge.system.getLogs().then(setLogs)}
+                >
+                  刷新日志
+                </TVButton>
+                <TVButton
+                  icon={<Trash2 />}
+                  onSelect={() => {
+                    void NativeBridge.system.clearLogs().then(() => {
+                      setLogs([]);
+                      toast("日志已清空");
+                    });
+                  }}
+                >
+                  清空
+                </TVButton>
+              </FocusGroup>
+            </div>
+          </div>
+          <div className="settings-logs-list">
+            {logs.length === 0 ? (
+              <div className="t-caption t-tertiary">暂无日志记录</div>
+            ) : (
+              logs.map((entry) => (
+                <div key={entry.id} className="settings-log-row t-footnote">
+                  <span className="t-tertiary t-num">{entry.ts.slice(11, 19)}</span>
+                  <span className={`settings-log-tag is-${entry.level}`}>
+                    <Activity />
+                    <span>{entry.tag}</span>
+                  </span>
+                  <span className="settings-log-msg">{entry.message}</span>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      </Sheet>
+
+      {/* ==================== 重启 / 关机二次确认弹窗 ==================== */}
+      <Sheet
+        id="confirm-power"
+        open={!!confirmPower}
+        onClose={() => setConfirmPower(null)}
+        title={confirmPower === "reboot" ? "确认重启主机？" : "确认关闭主机电源？"}
+        subtitle="正在进行的串流或下载任务将被中断"
+      >
+        <FocusGroup id="confirm-power-btns" className="settings-btn-row" style={{ paddingBottom: "var(--s-4)" }}>
+          <TVButton
+            autoFocus
+            icon={<Power />}
+            onSelect={() => {
+              const act = confirmPower;
+              setConfirmPower(null);
+              if (act) void handlePower(act);
+            }}
+          >
+            {confirmPower === "reboot" ? "确认重启" : "确认关机"}
+          </TVButton>
+          <TVButton onSelect={() => setConfirmPower(null)}>取消</TVButton>
+        </FocusGroup>
+      </Sheet>
+
+      {/* ==================== 4 位 PIN 码输入 / 验证弹窗 ==================== */}
+      <PinPadSheet
+        id="settings-pin-pad"
+        open={!!pinModal}
+        mode={pinModal?.mode || "verify"}
+        expectedPin={prefs.pinCode}
+        onClose={() => setPinModal(null)}
+        onSuccess={(pin) => {
+          const cur = pinModal;
+          setPinModal(null);
+          if (!cur) return;
+          if (cur.target === "set_new") {
+            setPrefs({ pinCode: pin });
+            toast("4 位安全锁密码已更新");
+          } else if (cur.target === "clear_pin") {
+            setPrefs({ pinCode: "", pinLockSettings: false });
+            toast("安全锁密码已清除");
+          } else if (typeof cur.target === "object" && "switchTo" in cur.target) {
+            const p = cur.target.switchTo;
+            setPrefs({ activeProfileId: p.id });
+            toast(`已切换至「${p.name}」`);
+          }
+        }}
+      />
+
+      {/* ==================== 系统语言选择器弹窗 ==================== */}
+      <Sheet
+        id="settings-language-sheet"
+        open={languageOpen}
+        onClose={() => setLanguageOpen(false)}
+        title={t("settings.langPickerTitle")}
+        subtitle={t("settings.langPickerSub")}
+      >
+        <TVScrollView className="tvos-picker-list">
+          <FocusGroup id="settings-language-list">
+            <TVSection>
+              {LANGUAGE_CYCLE_ORDER.map((langCode: SystemLocaleSetting, idx) => {
+                const selected = languageSetting === langCode;
+                const desc = langCode === "auto" ? null : LOCALE_DESCRIPTORS[langCode];
+                const title =
+                  langCode === "auto"
+                    ? t("settings.langAutoLabel", { resolved: localeInfo.nativeName })
+                    : `${desc?.nativeName} (${desc?.englishName})`;
+                return (
+                  <TVListRow
+                    key={langCode}
+                    autoFocus={selected || idx === 0}
+                    icon={<Languages />}
+                    title={title}
+                    subtitle={langCode === "auto" ? `auto · ${locale}` : langCode}
+                    checked={selected}
+                    onSelect={() => {
+                      setLanguage(langCode);
+                      setLanguageOpen(false);
+                      toast(t("settings.langChangedToast", { name: desc?.nativeName || localeInfo.nativeName }));
+                    }}
+                  />
+                );
+              })}
+            </TVSection>
+          </FocusGroup>
+        </TVScrollView>
+      </Sheet>
+
+      {/* ==================== CoraOS Pro 授权码激活弹窗 ==================== */}
+      <Sheet
+        id="settings-pro-license-sheet"
+        open={proModalOpen}
+        onClose={() => setProModalOpen(false)}
+        title={t("settings.proModalTitle")}
+        subtitle={t("settings.proModalSub", { devKey: ent.devTestKey })}
+      >
+        <div className="settings-wifi-form">
+          <FocusGroup id="pro-license-fields" className="settings-wifi-form">
+            <TVTextField
+              label={t("settings.proModalInputLabel")}
+              value={proKeyDraft}
+              onChange={(v) => {
+                setProKeyDraft(v);
+                setProKeyErr(null);
+              }}
+              placeholder={t("settings.proModalPlaceholder")}
+              autoFocus
+              onSubmit={() => {
+                const res = ent.activateLicenseKey(proKeyDraft);
+                if (!res.valid) {
+                  setProKeyErr(t("settings.proModalInvalid"));
+                  return;
+                }
+                setProKeyErr(null);
+                setProKeyDraft("");
+                setProModalOpen(false);
+                toast(t("settings.proModalSuccess"));
+              }}
+            />
+          </FocusGroup>
+          {proKeyErr && <div className="tvos-inline-note" style={{ color: "#ff6961" }}>{proKeyErr}</div>}
+          <FocusGroup id="pro-license-btns" className="settings-btn-row">
+            <TVButton
+              icon={<KeyRound />}
+              onSelect={() => {
+                const res = ent.activateLicenseKey(proKeyDraft);
+                if (!res.valid) {
+                  setProKeyErr(t("settings.proModalInvalid"));
+                  return;
+                }
+                setProKeyErr(null);
+                setProKeyDraft("");
+                setProModalOpen(false);
+                toast(t("settings.proModalSuccess"));
+              }}
+            >
+              {t("settings.proModalActivateBtn")}
+            </TVButton>
+            {!ent.trialUsed && !ent.isPro && (
+              <TVButton
+                icon={<Crown />}
+                onSelect={() => {
+                  const res = ent.startFreeTrial();
+                  setProModalOpen(false);
+                  toast(res.ok ? t("settings.proTrialStartedToast") : t("settings.proTrialUsedToast"));
+                }}
+              >
+                {t("settings.proStartTrialRow")}
+              </TVButton>
+            )}
+            <TVButton onSelect={() => setProModalOpen(false)}>{t("common.cancel")}</TVButton>
+          </FocusGroup>
+        </div>
+      </Sheet>
+    </div>
+  );
+};
+
+/* ============================================================================
+ * Apple tvOS 原生控件原语组件
+ * ============================================================================ */
+
+const SidebarNavRow: React.FC<{
+  active: boolean;
+  autoFocus?: boolean;
+  label: string;
+  sub: string;
+  badgeClass: string;
+  icon: React.ReactNode;
+  onFocus: () => void;
+  onSelect: () => void;
+}> = ({ active, autoFocus, label, sub, badgeClass, icon, onFocus, onSelect }) => {
+  const { ref, focused, focusSelf } = useFocusable<HTMLButtonElement>({
+    autoFocus,
+    aiLabel: label,
+    onFocus,
+    onSelect
+  });
+
+  return (
+    <button
+      ref={ref}
+      type="button"
+      className={`focusable tvos-nav-item ${active ? "is-active" : ""} ${focused ? "is-focused" : ""}`}
+      onMouseMove={() => !focused && focusSelf()}
+      onClick={onSelect}
+    >
+      <span className={`tvos-nav-badge ${badgeClass}`}>{icon}</span>
+      <span className="tvos-nav-text">
+        <span className="tvos-nav-label">{label}</span>
+        <span className="tvos-nav-sub">{sub}</span>
+      </span>
+      <ChevronRight className="tvos-nav-chevron" />
+    </button>
+  );
+};
+
+const SettingsStepperRow: React.FC<{
+  title: string;
+  subtitle?: string;
+  icon?: React.ReactNode;
+  valueText: string;
+  onStep: (dir: -1 | 1) => void;
+  onReset: () => void;
+}> = ({ title, subtitle, icon, valueText, onStep, onReset }) => {
+  const { ref, focused, focusSelf } = useFocusable<HTMLButtonElement>({
+    aiLabel: `${title}: ${valueText}`,
+    onNav: (dir) => {
+      if (dir === "right") {
+        NativeBridge.sound("select");
+        onStep(1);
+        return true;
+      }
+      if (dir === "left") {
+        return false;
+      }
+      return false;
+    },
+    onSelect: () => {
+      NativeBridge.sound("select");
+      onReset();
+    }
+  });
+
+  return (
+    <button
+      ref={ref}
+      type="button"
+      className={`focusable tv-row ${focused ? "is-focused" : ""}`}
+      onMouseMove={() => !focused && focusSelf()}
+      onClick={() => {
+        NativeBridge.sound("select");
+        onStep(1);
+      }}
+    >
+      <span className="tv-row-left">
+        {icon && <span className="tv-row-icon">{icon}</span>}
+        <span className="tv-row-text">
+          <span className="tv-row-title">{title}</span>
+          {subtitle && <span className="tv-row-sub">{subtitle}</span>}
+        </span>
+      </span>
+      <span className="tv-row-right">
+        <span className="tvos-stepper">
+          <span className="tvos-stepper-pill">{valueText}</span>
+          <ChevronRight className="tv-row-chevron" />
+        </span>
+      </span>
+    </button>
+  );
+};
+
+const MIMO_VOICES = [
+  { value: "冰糖", label: "冰糖" },
+  { value: "茉莉", label: "茉莉" },
+  { value: "苏打", label: "苏打" },
+  { value: "白桦", label: "白桦" }
+];
+const DOUBAO_VOICES: Array<{ value: string; label: string }> = [
+  { value: "zh_female_shuangkuaisisi_moon_bigtts", label: "爽快思思" },
+  { value: "zh_female_wanwanxiaohe_moon_bigtts", label: "湾湾小何" },
+  { value: "zh_male_wennuanahu_moon_bigtts", label: "温暖阿虎" },
+  { value: "zh_female_roumeinvyou_emo_v2_mars_bigtts", label: "柔美女友" }
+];
+const WATCH_ALONG_OPTIONS = [
+  { value: 3, label: "每 3 分钟" },
+  { value: 6, label: "每 6 分钟" },
+  { value: 10, label: "每 10 分钟" }
+];
+const TTS_PROVIDER_OPTIONS: Array<{ value: TTSProvider; label: string }> = [
+  { value: "off", label: "仅文字" },
+  { value: "mimo", label: "小米 MiMo" },
+  { value: "doubao", label: "豆包语音" }
+];
+
+/** Cora 电视伴侣：Apple tvOS 分组设置区块 */
+const CompanionSettingsCard: React.FC<{ toast: (msg: string) => void }> = ({ toast }) => {
+  const [cfg, setCfg] = useState<CompanionConfigSnapshot | null>(null);
+  const [mimoKey, setMimoKey] = useState("");
+  const [mimoVoice, setMimoVoice] = useState("冰糖");
+  const [mimoStyle, setMimoStyle] = useState("");
+  const [doubaoAppId, setDoubaoAppId] = useState("");
+  const [doubaoToken, setDoubaoToken] = useState("");
+  const [doubaoVoice, setDoubaoVoice] = useState(DOUBAO_VOICES[0].value);
+  const [msg, setMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    void NativeBridge.companion
+      .getConfig()
+      .then((c) => {
+        setCfg(c);
+        setMimoVoice(c.mimo.voice);
+        setMimoStyle(c.mimo.style);
+        setDoubaoAppId(c.doubao.appId);
+        setDoubaoVoice(c.doubao.voiceType);
+      })
+      .catch(() => {});
+  }, []);
+
+  const patch = async (p: CompanionConfigUpdate, note?: string) => {
+    try {
+      const res = await NativeBridge.companion.saveConfig(p);
+      if (res.ok) {
+        setCfg(res.config);
+        if (note) toast(note);
+      }
+    } catch {
+      toast("无法连接伴侣设置接口");
+    }
+  };
+
+  const saveVoice = async () => {
+    await patch(
+      {
+        mimo: { apiKey: mimoKey.trim() || undefined, voice: mimoVoice, style: mimoStyle },
+        doubao: { appId: doubaoAppId.trim(), accessToken: doubaoToken.trim() || undefined, voiceType: doubaoVoice.trim() }
+      },
+      "语音设置已保存"
+    );
+    setMimoKey("");
+    setDoubaoToken("");
+  };
+
+  const preview = async () => {
+    await saveVoice();
+    setMsg("正在合成试听…");
+    const ok = await CoraSpeech.speak("嗨，我是 Cora，以后就陪你一起看电视啦。", { mood: "happy", purpose: "test" });
+    setMsg(ok ? "试听播放中" : "合成失败：请检查语音服务、Key 与音色");
+  };
+
+  if (!cfg) return null;
+  const provider = cfg.ttsProvider;
+
+  return (
+    <>
+      <TVSection
+        title="Cora 电视伴侣"
+        footer="流体光灵常驻桌面，眼神跟随焦点；选片犹豫、暂停与每日问候时轻声互动，正片全屏时默认隐身。"
+      >
+        <TVToggleRow
+          icon={<Sparkles />}
+          title="启用 Cora 流体光灵伴侣"
+          checked={cfg.enabled}
+          onToggle={() => void patch({ enabled: !cfg.enabled })}
+        />
+        <TVToggleRow
+          icon={<Activity />}
+          title="空隙轻声搭话"
+          checked={cfg.proactive}
+          onToggle={() => void patch({ proactive: !cfg.proactive })}
+        />
+        <TVToggleRow
+          icon={<Eye />}
+          title="暂停时轻量探头提醒"
+          checked={cfg.pausePeek}
+          onToggle={() => void patch({ pausePeek: !cfg.pausePeek })}
+        />
+        <TVToggleRow
+          icon={<Tv />}
+          title="一起看陪看模式"
+          checked={cfg.watchAlong}
+          onToggle={() =>
+            void patch({ watchAlong: !cfg.watchAlong }, cfg.watchAlong ? "已关闭陪看模式" : "陪看模式已开启")
+          }
+        />
+        {cfg.watchAlong && (
+          <TVCycleRow
+            icon={<Clock />}
+            title="陪看轻聊间隔"
+            options={WATCH_ALONG_OPTIONS}
+            value={cfg.watchAlongIntervalMin}
+            onChange={(m) => void patch({ watchAlongIntervalMin: m })}
+          />
+        )}
+      </TVSection>
+
+      <TVSection title="语音合成与大模型音色">
+        <TVCycleRow
+          icon={<Volume2 />}
+          title="语音合成引擎"
+          options={TTS_PROVIDER_OPTIONS}
+          value={provider}
+          onChange={(v) => void patch({ ttsProvider: v })}
+        />
+        {provider !== "off" && (
+          <TVToggleRow
+            icon={<Volume2 />}
+            title="问答回复语音朗读"
+            checked={cfg.speakReplies}
+            onToggle={() => void patch({ speakReplies: !cfg.speakReplies })}
+          />
+        )}
+        {provider === "mimo" && (
+          <>
+            <TVTextField
+              layout="inline"
+              icon={<Lock />}
+              label="MiMo API Key"
+              type="password"
+              value={mimoKey}
+              onChange={setMimoKey}
+              placeholder={cfg.mimo.hasApiKey ? `保留已配置 (${cfg.mimo.maskedApiKey})` : "platform.xiaomimimo.com"}
+            />
+            <TVCycleRow
+              icon={<Sparkles />}
+              title="MiMo 音色选择"
+              options={MIMO_VOICES}
+              value={mimoVoice}
+              onChange={setMimoVoice}
+            />
+            <TVTextField
+              layout="inline"
+              icon={<Sliders />}
+              label="说话风格"
+              value={mimoStyle}
+              onChange={setMimoStyle}
+              placeholder="例如：温柔邻家、轻快活泼"
+            />
+          </>
+        )}
+        {provider === "doubao" && (
+          <>
+            <TVTextField
+              layout="inline"
+              icon={<Cpu />}
+              label="火山引擎 AppID"
+              value={doubaoAppId}
+              onChange={setDoubaoAppId}
+              placeholder="控制台应用 ID"
+            />
+            <TVTextField
+              layout="inline"
+              icon={<Lock />}
+              label="Access Token"
+              type="password"
+              value={doubaoToken}
+              onChange={setDoubaoToken}
+              placeholder={
+                cfg.doubao.hasAccessToken ? `保留已配置 (${cfg.doubao.maskedAccessToken})` : "控制台 Access Token"
+              }
+            />
+            <TVCycleRow
+              icon={<Sparkles />}
+              title="常用推荐音色"
+              options={DOUBAO_VOICES}
+              value={doubaoVoice}
+              onChange={setDoubaoVoice}
+            />
+            <TVTextField
+              layout="inline"
+              icon={<Sliders />}
+              label="自定义 voice_type"
+              value={doubaoVoice}
+              onChange={setDoubaoVoice}
+            />
+          </>
+        )}
+        {provider !== "off" && (
+          <>
+            <TVListRow
+              tone="primary"
+              icon={<Check />}
+              title="保存语音音色配置"
+              onSelect={() => void saveVoice()}
+            />
+            <TVListRow
+              icon={<Volume2 />}
+              title="合成试听 Cora 声音"
+              value={msg || "点击试听"}
+              onSelect={() => void preview()}
+            />
+          </>
+        )}
+        <TVListRow
+          tone="destructive"
+          icon={<Trash2 />}
+          title="清空伴侣观看与偏好记忆"
+          onSelect={() => void NativeBridge.companion.forgetMemory().then(() => toast("Cora 已忘记当前成员的观看与偏好记忆"))}
+        />
+      </TVSection>
+    </>
+  );
+};
+
+export default TVSettingsApp;

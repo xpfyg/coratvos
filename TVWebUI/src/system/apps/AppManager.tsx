@@ -4,7 +4,19 @@ import type { Rect } from "../focus/spatial";
 import { InputRouter } from "../input/InputRouter";
 import { NativeBridge, type InstalledAppEntry } from "../bridge/nativeBridge";
 import { AppAIRegistry } from "../ai/AppAIRegistry";
+import { AudioSession } from "../audio/AudioSession";
 import { FocusEngine } from "../focus/FocusEngine";
+import { useSystemPrefs } from "../prefs/systemPrefs";
+import { localizeAppManifest, resolveSystemLocale } from "../i18n";
+import { applyCustomAppOrder, moveAppInOrder, type MoveDirection } from "./appLayout";
+import {
+  evictOldestKeepAlive,
+  recordAppLaunch,
+  recordAppQuit,
+  recordAppSuspend,
+  recordQuitAll,
+  type AppLifecycleEntry
+} from "./lifecycle";
 
 export type SystemPhase = "home" | "launching" | "open" | "closing" | "web";
 
@@ -16,14 +28,31 @@ export interface ToastItem {
 
 export interface SystemApi {
   apps: AppManifest[];
+  systemApps: AppManifest[];
+  externalCatalog: AppManifest[];
+  isExternalInstalled: (appId: string) => boolean;
+  installExternalApp: (appId: string) => void;
+  uninstallExternalApp: (appId: string) => void;
+  deleteExternalApp: (appId: string, opts?: { removePackage?: boolean }) => Promise<void>;
+  reorderApps: (tier: "system" | "external", orderedIds: string[]) => void;
+  swapOrMoveApp: (appId: string, dir: MoveDirection, cols?: number) => boolean;
   phase: SystemPhase;
   activeApp: AppManifest | null;
+  recentEntries: AppLifecycleEntry[];
+  switcherOpen: boolean;
+  setSwitcherOpen: (open: boolean) => void;
+  controlCenterOpen: boolean;
+  setControlCenterOpen: (open: boolean) => void;
+  toggleControlCenter: () => void;
   aiOpen: boolean;
   setAiOpen: (open: boolean) => void;
   toggleAi: () => void;
   refreshApps: () => Promise<AppManifest[]>;
   launch: (appId: string, params?: LaunchParams) => void;
   exit: () => void;
+  quitApp: (appId: string) => void;
+  quitAllApps: () => void;
+  evictUnderMemoryPressure: () => void;
   toast: (title: string, icon?: React.ReactNode) => void;
   registerIcon: (appId: string, el: HTMLElement | null) => void;
 }
@@ -61,9 +90,11 @@ function toInstalledManifest(entry: InstalledAppEntry): InstalledAppManifest {
   const iconSrc = entry.iconUrl || makeInstalledIconDataUrl(entry.name, tint);
   return {
     id: entry.id,
+    tier: "external",
+    category: "运行时扩展包",
     kind: "installed",
     name: entry.name.slice(0, 14),
-    description: entry.description || "CoraOS Web TVOS 应用",
+    description: entry.description || "CoraOS 外部 Web 应用",
     tint,
     entryUrl: entry.entryUrl,
     version: entry.version,
@@ -72,14 +103,23 @@ function toInstalledManifest(entry: InstalledAppEntry): InstalledAppManifest {
       layers: [{ src: iconSrc, depth: 0 }]
     },
     ai: {
-      summary: `${entry.name}（已安装 TVOS Web 应用）：${entry.description || "支持通过 CoraApp SDK 读取上下文与调用应用技能"}`
+      summary: `${entry.name}（外部安装 TVOS Web 应用）：${entry.description || "支持通过 CoraApp SDK 读取上下文与调用应用技能"}`
     }
   };
 }
 
-export function useSystemState(builtinApps: AppManifest[]) {
+export function useSystemState(rawSystemApps: AppManifest[], rawDevExternalApps: AppManifest[] = []) {
+  const [prefs, updatePrefs] = useSystemPrefs();
+  const locale = resolveSystemLocale(prefs.language);
   const [installedApps, setInstalledApps] = useState<InstalledAppManifest[]>([]);
   const [aiOpen, setAiOpenState] = useState(false);
+  const [switcherOpen, setSwitcherOpen] = useState(false);
+  const [controlCenterOpen, setControlCenterOpen] = useState(false);
+  const toggleControlCenter = useCallback(() => setControlCenterOpen((v) => !v), []);
+  const [recentEntries, setRecentEntries] = useState<AppLifecycleEntry[]>([]);
+  const recentEntriesRef = useRef(recentEntries);
+  recentEntriesRef.current = recentEntries;
+  const lastHomeTapAtRef = useRef(0);
   const [session, setSession] = useState<SessionState>({
     phase: "home",
     app: null,
@@ -92,23 +132,112 @@ export function useSystemState(builtinApps: AppManifest[]) {
   const sessionRef = useRef(session);
   sessionRef.current = session;
 
-  const apps = useMemo(() => {
-    const ids = new Set(builtinApps.map((a) => a.id));
-    return [...builtinApps, ...installedApps.filter((a) => !ids.has(a.id))];
-  }, [builtinApps, installedApps]);
+  const systemApps = useMemo(() => {
+    const base = rawSystemApps.map((a) => localizeAppManifest({ ...a, tier: "system" as const }, locale));
+    return applyCustomAppOrder(base, prefs.dockAppOrder);
+  }, [rawSystemApps, prefs.dockAppOrder, locale]);
+
+  const systemIdSet = useMemo(() => new Set(systemApps.map((a) => a.id)), [systemApps]);
+
+  const externalCatalog = useMemo(() => {
+    const devList = rawDevExternalApps
+      .filter((a) => !systemIdSet.has(a.id))
+      .map((a) => localizeAppManifest({ ...a, tier: "external" as const }, locale));
+    const seen = new Set(devList.map((a) => a.id));
+    const runtimeList = installedApps
+      .filter((a) => !systemIdSet.has(a.id) && !seen.has(a.id))
+      .map((a) => localizeAppManifest(a, locale));
+    return [...devList, ...runtimeList];
+  }, [rawDevExternalApps, installedApps, systemIdSet, locale]);
+
+  const uninstalledSet = useMemo(
+    () => new Set(prefs.uninstalledExternalAppIds ?? []),
+    [prefs.uninstalledExternalAppIds]
+  );
+
+  const externalMountedApps = useMemo(
+    () => applyCustomAppOrder(externalCatalog.filter((a) => !uninstalledSet.has(a.id)), prefs.externalAppOrder),
+    [externalCatalog, uninstalledSet, prefs.externalAppOrder]
+  );
+
+  const apps = useMemo(
+    () => [...systemApps, ...externalMountedApps],
+    [systemApps, externalMountedApps]
+  );
 
   const appsRef = useRef(apps);
   appsRef.current = apps;
+
+  const isExternalInstalled = useCallback(
+    (appId: string) => !uninstalledSet.has(appId),
+    [uninstalledSet]
+  );
+
+  const installExternalApp = useCallback(
+    (appId: string) => {
+      const cur = prefs.uninstalledExternalAppIds ?? [];
+      if (!cur.includes(appId)) return;
+      updatePrefs({ uninstalledExternalAppIds: cur.filter((id) => id !== appId) });
+    },
+    [prefs.uninstalledExternalAppIds, updatePrefs]
+  );
+
+  const uninstallExternalApp = useCallback(
+    (appId: string) => {
+      if (systemIdSet.has(appId)) return;
+      const cur = prefs.uninstalledExternalAppIds ?? [];
+      if (!cur.includes(appId)) {
+        updatePrefs({ uninstalledExternalAppIds: [...cur, appId] });
+      }
+      setRecentEntries((prev) => recordAppQuit(prev, appId));
+    },
+    [prefs.uninstalledExternalAppIds, systemIdSet, updatePrefs]
+  );
+
+  const reorderApps = useCallback(
+    (tier: "system" | "external", orderedIds: string[]) => {
+      if (tier === "system") {
+        updatePrefs({ dockAppOrder: orderedIds });
+      } else {
+        updatePrefs({ externalAppOrder: orderedIds });
+      }
+    },
+    [updatePrefs]
+  );
+
+  const swapOrMoveApp = useCallback(
+    (appId: string, dir: MoveDirection, cols = 5): boolean => {
+      const isSys = systemIdSet.has(appId);
+      if (isSys) {
+        if (dir === "up" || dir === "down") return false;
+        const ids = systemApps.map((a) => a.id);
+        const next = moveAppInOrder(ids, appId, dir, cols);
+        if (!next) return false;
+        reorderApps("system", next);
+        return true;
+      }
+      const ids = externalMountedApps.map((a) => a.id);
+      const next = moveAppInOrder(ids, appId, dir, cols);
+      if (!next) return false;
+      reorderApps("external", next);
+      return true;
+    },
+    [externalMountedApps, reorderApps, systemApps, systemIdSet]
+  );
 
   const refreshApps = useCallback(async (): Promise<AppManifest[]> => {
     const entries = await NativeBridge.apps.listInstalled();
     const mapped = entries.map(toInstalledManifest);
     setInstalledApps(mapped);
-    const ids = new Set(builtinApps.map((a) => a.id));
-    const merged = [...builtinApps, ...mapped.filter((a) => !ids.has(a.id))];
+    const devList = rawDevExternalApps
+      .filter((a) => !systemIdSet.has(a.id))
+      .map((a) => ({ ...a, tier: "external" as const }));
+    const seen = new Set(devList.map((a) => a.id));
+    const catalog = [...devList, ...mapped.filter((a) => !systemIdSet.has(a.id) && !seen.has(a.id))];
+    const merged = [...systemApps, ...catalog.filter((a) => !uninstalledSet.has(a.id))];
     AppAIRegistry.setApps(merged);
     return merged;
-  }, [builtinApps]);
+  }, [systemApps, rawDevExternalApps, systemIdSet, uninstalledSet]);
 
   useEffect(() => {
     void refreshApps();
@@ -138,12 +267,34 @@ export function useSystemState(builtinApps: AppManifest[]) {
     (appId: string, params: LaunchParams = {}) => {
       const app = appsRef.current.find((a) => a.id === appId);
       if (!app) return;
+      const pinnedId = AudioSession.getSnapshot().currentTrack ? AudioSession.getSnapshot().ownerAppId : null;
       const cur = sessionRef.current;
       if (cur.app?.id === appId && (cur.phase === "open" || cur.phase === "launching" || cur.phase === "web")) {
+        if (Object.keys(params).length > 0) {
+          setSession((s) => ({ ...s, launch: params }));
+        }
+        setSwitcherOpen(false);
+        setControlCenterOpen(false);
         return;
       }
-      NativeBridge.sound("select");
-      setSession((s) => ({ phase: "launching", app, origin: measure(appId), launch: params, key: s.key + 1 }));
+      if (cur.app && cur.app.id !== appId) {
+        if (cur.app.kind === "react") NativeBridge.player.stop();
+        setRecentEntries((prev) => recordAppSuspend(prev, cur.app!.id, Date.now(), pinnedId));
+      }
+      const existing = recentEntriesRef.current.find((e) => e.app.id === appId);
+      const mergedLaunch = Object.keys(params).length > 0 ? params : app.kind === "web" ? {} : (existing?.launch ?? {});
+      const mountKey = existing?.keepAlive ? existing.mountKey : sessionRef.current.key + 1;
+      setRecentEntries((prev) => recordAppLaunch(prev, app, mergedLaunch, Date.now(), pinnedId));
+      setSwitcherOpen(false);
+      setControlCenterOpen(false);
+      NativeBridge.sound("launch");
+      setSession((s) => ({
+        phase: "launching",
+        app,
+        origin: measure(appId),
+        launch: mergedLaunch,
+        key: app.kind === "react" && existing?.keepAlive ? mountKey : s.key + 1
+      }));
     },
     [measure]
   );
@@ -152,6 +303,10 @@ export function useSystemState(builtinApps: AppManifest[]) {
     const cur = sessionRef.current;
     if (!cur.app || cur.phase === "home" || cur.phase === "closing") return;
     if (cur.app.kind === "react") NativeBridge.player.stop();
+    const pinnedId = AudioSession.getSnapshot().currentTrack ? AudioSession.getSnapshot().ownerAppId : null;
+    const appId = cur.app.id;
+    setRecentEntries((prev) => recordAppSuspend(prev, appId, Date.now(), pinnedId));
+    setControlCenterOpen(false);
     setSession((s) => ({ ...s, phase: "closing", origin: s.origin ?? (s.app ? measure(s.app.id) : null) }));
   }, [measure]);
 
@@ -159,7 +314,9 @@ export function useSystemState(builtinApps: AppManifest[]) {
     const cur = sessionRef.current;
     if (cur.phase !== "launching" || !cur.app) return;
     if (cur.app.kind === "web") {
-      NativeBridge.openExternalChannel(cur.app.channelId);
+      const rawUrl = cur.launch?.params?.url;
+      const targetUrl = typeof rawUrl === "string" && rawUrl.startsWith("http") ? rawUrl : undefined;
+      NativeBridge.openExternalChannel(cur.app.channelId, targetUrl);
       setSession((s) => ({ ...s, phase: "web" }));
     } else {
       setSession((s) => ({ ...s, phase: "open" }));
@@ -174,6 +331,53 @@ export function useSystemState(builtinApps: AppManifest[]) {
     const id = Date.now() + Math.random();
     setToasts((t) => [...t.slice(-2), { id, title, icon }]);
     window.setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 1800);
+  }, []);
+
+  const quitApp = useCallback(
+    (appId: string) => {
+      const target = appsRef.current.find((a) => a.id === appId);
+      if (target?.kind === "web") {
+        void NativeBridge.lifecycle.killChannel(target.channelId);
+      } else if (!target) {
+        void NativeBridge.lifecycle.killChannel(appId);
+      }
+      if (AudioSession.getSnapshot().ownerAppId === appId) {
+        AudioSession.stop();
+      }
+      setRecentEntries((prev) => recordAppQuit(prev, appId));
+      const cur = sessionRef.current;
+      if (cur.app?.id === appId && cur.phase !== "home" && cur.phase !== "closing") {
+        if (cur.app.kind === "react") NativeBridge.player.stop();
+        setSession((s) => ({ ...s, phase: "closing", origin: s.origin ?? (s.app ? measure(s.app.id) : null) }));
+      }
+      toast(`已彻底退出：${target?.name || appId}`);
+    },
+    [measure, toast]
+  );
+
+  const quitAllApps = useCallback(() => {
+    void NativeBridge.lifecycle.killAllChannels();
+    const cur = sessionRef.current;
+    const frontId = cur.app && cur.phase !== "home" && cur.phase !== "closing" ? cur.app.id : null;
+    if (!frontId) {
+      NativeBridge.player.stop();
+    }
+    const audioOwner = AudioSession.getSnapshot().ownerAppId;
+    if (audioOwner && audioOwner !== frontId) {
+      AudioSession.stop();
+    }
+    setRecentEntries((prev) => recordQuitAll(prev, frontId));
+    toast("已清理全部后台应用，释放系统内存");
+  }, [toast]);
+
+  const evictUnderMemoryPressure = useCallback(() => {
+    const cur = sessionRef.current;
+    const frontId = cur.app && cur.phase !== "home" && cur.phase !== "closing" ? cur.app.id : null;
+    const pinnedId = AudioSession.getSnapshot().currentTrack ? AudioSession.getSnapshot().ownerAppId : null;
+    setRecentEntries((prev) => {
+      const res = evictOldestKeepAlive(prev, frontId, pinnedId);
+      return res.next;
+    });
   }, []);
 
   const registerIcon = useCallback((appId: string, el: HTMLElement | null) => {
@@ -197,8 +401,45 @@ export function useSystemState(builtinApps: AppManifest[]) {
     NativeBridge.registerUIRpcHandler(async (req) => {
       const params = req.params || {};
       switch (req.method) {
-        case "getSemanticSnapshot":
-          return FocusEngine.getSemanticSnapshot();
+        case "getSemanticSnapshot": {
+          const snap = FocusEngine.getSemanticSnapshot();
+          const audio = AudioSession.getSnapshot();
+          return audio.currentTrack
+            ? {
+                ...snap,
+                nowPlaying: {
+                  ownerAppId: audio.ownerAppId,
+                  ownerAppName: audio.ownerAppName,
+                  title: audio.currentTrack.title,
+                  artist: audio.currentTrack.artist,
+                  isPlaying: audio.isPlaying,
+                  currentTime: Math.round(audio.currentTime),
+                  duration: Math.round(audio.duration)
+                }
+              }
+            : snap;
+        }
+        case "getAudioState":
+          return AudioSession.getSnapshot();
+        case "controlAudio": {
+          const action = String(params.action || "togglePlay");
+          const val = typeof params.value === "number" ? params.value : Number(params.value);
+          if (action === "toggle" || action === "togglePlay") await AudioSession.togglePlay();
+          else if (action === "play") await AudioSession.play();
+          else if (action === "pause") AudioSession.pause();
+          else if (action === "next") await AudioSession.next();
+          else if (action === "prev") await AudioSession.prev();
+          else if (action === "seekTo" && Number.isFinite(val)) AudioSession.seek(val);
+          else if (action === "seekDelta" && Number.isFinite(val)) AudioSession.seekDelta(val);
+          else if (action === "stop") AudioSession.stop();
+          else return { ok: false, error: `未知音频控制动作: ${action}` };
+          const curAudio = AudioSession.getSnapshot();
+          return {
+            ok: true,
+            isPlaying: curAudio.isPlaying,
+            track: curAudio.currentTrack ? { id: curAudio.currentTrack.id, title: curAudio.currentTrack.title, artist: curAudio.currentTrack.artist } : null
+          };
+        }
         case "describeAllApps":
           return await AppAIRegistry.describeAllApps();
         case "executeAppTool":
@@ -263,7 +504,95 @@ export function useSystemState(builtinApps: AppManifest[]) {
       home: () => exit(),
       back: () => exit(),
       command: (cmd) => {
+        if (cmd.type === "control_center") {
+          if (cmd.action === "open") setControlCenterOpen(true);
+          else if (cmd.action === "close") setControlCenterOpen(false);
+          else toggleControlCenter();
+          return true;
+        }
+        if (cmd.type === "audio") {
+          const snap = AudioSession.getSnapshot();
+          if (!snap.currentTrack) return false;
+          if (cmd.action === "toggle" || cmd.action === "togglePlay") void AudioSession.togglePlay();
+          else if (cmd.action === "play") void AudioSession.play();
+          else if (cmd.action === "pause") AudioSession.pause();
+          else if (cmd.action === "next") void AudioSession.next();
+          else if (cmd.action === "prev") void AudioSession.prev();
+          else if (cmd.action === "seekDelta" && typeof cmd.value === "number") AudioSession.seekDelta(cmd.value);
+          else if (cmd.action === "seekTo" && typeof cmd.value === "number") AudioSession.seek(cmd.value);
+          else if (cmd.action === "stop") AudioSession.stop();
+          return true;
+        }
+        if (cmd.type === "player" && cmd.action === "togglePlay" && AudioSession.getSnapshot().currentTrack) {
+          void AudioSession.togglePlay();
+          return true;
+        }
+        if (cmd.type === "multitask") {
+          if (cmd.action === "open") {
+            if (sessionRef.current.app && sessionRef.current.phase !== "home") exit();
+            setSwitcherOpen(true);
+            return true;
+          }
+          if (cmd.action === "close") {
+            setSwitcherOpen(false);
+            return true;
+          }
+          if (cmd.action === "killed" && cmd.channelId) {
+            const chApp = appsRef.current.find((a) => a.kind === "web" && a.channelId === cmd.channelId);
+            setRecentEntries((prev) => recordAppQuit(prev, chApp?.id || cmd.channelId!));
+            return true;
+          }
+          if (cmd.action === "kill_all") {
+            setRecentEntries((prev) => recordQuitAll(prev, sessionRef.current.app?.id ?? null));
+            return true;
+          }
+          if (cmd.action === "memory_pressure") {
+            evictUnderMemoryPressure();
+            toast("系统内存偏低，已自动释放闲置后台应用");
+            return true;
+          }
+          setSwitcherOpen((v) => {
+            const next = !v;
+            if (next && sessionRef.current.app && sessionRef.current.phase !== "home") {
+              exit();
+            }
+            return next;
+          });
+          return true;
+        }
+        if (cmd.type === "home") {
+          const cur = sessionRef.current;
+          if (cmd.action === "force_quit" || cmd.action === "force_home") {
+            if (cur.app && cur.phase !== "home" && cur.phase !== "closing") {
+              quitApp(cur.app.id);
+            } else {
+              setSwitcherOpen(false);
+              exit();
+            }
+            return true;
+          }
+          const now = Date.now();
+          const isDoubleTap = now - lastHomeTapAtRef.current < 450;
+          lastHomeTapAtRef.current = now;
+          if (isDoubleTap) {
+            if (cur.app && cur.phase !== "home") exit();
+            setSwitcherOpen(true);
+            return true;
+          }
+          if (switcherOpen) {
+            setSwitcherOpen(false);
+            return true;
+          }
+          exit();
+          return true;
+        }
         if (cmd.type === "ai") {
+          if (cmd.action === "voice") {
+            // 手机语音输入：开始时唤起边缘光，取消时收起；实时文字由 CoraAgentHUD 自行订阅
+            if (cmd.stringValue === "start") setAiOpen(true);
+            else if (cmd.stringValue === "cancel") setAiOpen(false);
+            return true;
+          }
           if (cmd.action === "open") setAiOpen(true);
           else if (cmd.action === "close") setAiOpen(false);
           else toggleAi();
@@ -283,7 +612,7 @@ export function useSystemState(builtinApps: AppManifest[]) {
         return false;
       }
     });
-  }, [exit, launch, setAiOpen, toggleAi]);
+  }, [evictUnderMemoryPressure, exit, launch, quitApp, setAiOpen, switcherOpen, toast, toggleAi]);
 
   // 回到首页时同步遥控器为桌面布局
   useEffect(() => {
@@ -292,16 +621,63 @@ export function useSystemState(builtinApps: AppManifest[]) {
     }
   }, [session.phase]);
 
+  const deleteExternalApp = useCallback(
+    async (appId: string, opts?: { removePackage?: boolean }) => {
+      if (systemIdSet.has(appId)) {
+        toast("系统核心应用不可卸载");
+        return;
+      }
+      const target = appsRef.current.find((a) => a.id === appId);
+      if (target?.kind === "web") {
+        void NativeBridge.lifecycle.killChannel(target.channelId);
+      }
+      setRecentEntries((prev) => recordAppQuit(prev, appId));
+      const cur = sessionRef.current;
+      if (cur.app?.id === appId && cur.phase !== "home" && cur.phase !== "closing") {
+        if (cur.app.kind === "react") NativeBridge.player.stop();
+        setSession((s) => ({ ...s, phase: "closing", origin: s.origin ?? (s.app ? measure(s.app.id) : null) }));
+      }
+      if (opts?.removePackage && target?.kind === "installed") {
+        const res = await NativeBridge.apps.uninstallPackage(appId);
+        if (res.ok) {
+          await refreshApps();
+          toast(`已彻底卸载安装包「${target.name}」`);
+          return;
+        }
+      }
+      uninstallExternalApp(appId);
+      toast(`已从主屏幕卸载「${target?.name || appId}」`);
+    },
+    [measure, refreshApps, systemIdSet, toast, uninstallExternalApp]
+  );
+
   const api: SystemApi = {
     apps,
+    systemApps,
+    externalCatalog,
+    isExternalInstalled,
+    installExternalApp,
+    uninstallExternalApp,
+    deleteExternalApp,
+    reorderApps,
+    swapOrMoveApp,
     phase: session.phase,
     activeApp: session.app,
+    recentEntries,
+    switcherOpen,
+    setSwitcherOpen,
+    controlCenterOpen,
+    setControlCenterOpen,
+    toggleControlCenter,
     aiOpen,
     setAiOpen,
     toggleAi,
     refreshApps,
     launch,
     exit,
+    quitApp,
+    quitAllApps,
+    evictUnderMemoryPressure,
     toast,
     registerIcon
   };

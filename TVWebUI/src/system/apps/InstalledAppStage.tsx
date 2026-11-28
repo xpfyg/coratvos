@@ -1,6 +1,8 @@
 import React, { useEffect, useRef } from "react";
 import { FocusScope } from "../focus/react";
 import { FocusEngine } from "../focus/FocusEngine";
+import { findNext, topLeftMost, type Candidate, type Direction } from "../focus/spatial";
+import { scrollElementIntoView } from "../focus/scroll";
 import { InputRouter } from "../input/InputRouter";
 import { NativeBridge } from "../bridge/nativeBridge";
 import { AppAIRegistry, type RuntimeToolSpec } from "../ai/AppAIRegistry";
@@ -9,38 +11,41 @@ import type { InstalledAppManifest, LaunchParams } from "./types";
 interface Props {
   app: InstalledAppManifest;
   launch: LaunchParams;
+  active?: boolean;
   onExit: () => void;
 }
 
 /**
- * 运行在 CoraOS 沙盒中的第三方 / AI 生成 Web TVOS 应用容器。
- * 自动注入 window.CoraApp SDK：
- *   - 空间焦点导航（自动扫描 button / a[href] / [data-cora-focusable]）
- *   - CoraApp.setContext(obj) 上报实时语义状态
- *   - CoraApp.registerTool(name, desc, fn, params?) 向系统 Cora Agent 暴露原生技能
+ * 运行在 CoraOS 沙盒中的第三方 / AI 生成 Web TVOS 应用容器（window.CoraApp v2.0）。
+ * 自动注入能力：
+ *   - 2D 空间几何焦点导航 + 智能视口滚动（扫描 [data-cora-focusable] / button / a[href] / input）
+ *   - CoraApp.storage.load() / save() 宿主持久化存储
+ *   - CoraApp.setContext(obj) & CoraApp.registerTool(...) 原生 AI 技能注册
  */
-export const InstalledAppStage: React.FC<Props> = ({ app, launch, onExit }) => {
+export const InstalledAppStage: React.FC<Props> = ({ app, launch, active = true, onExit }) => {
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const cleanupsRef = useRef<Array<() => void>>([]);
-  const activeNavIndexRef = useRef(0);
+  const activeNodeRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
+    if (!active) return;
     NativeBridge.syncRemoteState({ scene: "app.installed", activeAppName: app.name });
-  }, [app.name]);
+  }, [app.name, active]);
 
   useEffect(() => {
+    if (!active) return;
     return InputRouter.pushBackHandler(() => {
       onExit();
       return true;
     });
-  }, [onExit]);
+  }, [onExit, active]);
 
   useEffect(() => {
+    if (!active) return;
     return InputRouter.pushCommandHandler((cmd) => {
       if (cmd.type !== "nav") return false;
-      const win = iframeRef.current?.contentWindow;
       const doc = iframeRef.current?.contentDocument;
-      if (!win || !doc) return false;
+      if (!doc) return false;
 
       if (cmd.key === "back") {
         onExit();
@@ -50,27 +55,39 @@ export const InstalledAppStage: React.FC<Props> = ({ app, launch, onExit }) => {
       const focusables = getIframeFocusables(doc);
       if (focusables.length === 0) return false;
 
+      let cur = activeNodeRef.current;
+      if (!cur || !doc.contains(cur)) {
+        const candidates: Candidate<HTMLElement>[] = focusables.map((el) => ({
+          id: el,
+          rect: el.getBoundingClientRect()
+        }));
+        cur = topLeftMost(candidates);
+        if (cur) highlightIframeElement(focusables, cur);
+        activeNodeRef.current = cur;
+        return true;
+      }
+
       if (cmd.key === "select") {
-        const cur = focusables[Math.min(activeNavIndexRef.current, focusables.length - 1)];
-        if (cur) cur.click();
+        cur.click();
         return true;
       }
 
-      if (cmd.key === "right" || cmd.key === "down") {
-        activeNavIndexRef.current = (activeNavIndexRef.current + 1) % focusables.length;
-        highlightIframeNode(focusables, activeNavIndexRef.current);
-        return true;
-      }
-
-      if (cmd.key === "left" || cmd.key === "up") {
-        activeNavIndexRef.current = (activeNavIndexRef.current - 1 + focusables.length) % focusables.length;
-        highlightIframeNode(focusables, activeNavIndexRef.current);
+      if (cmd.key === "up" || cmd.key === "down" || cmd.key === "left" || cmd.key === "right") {
+        const from = cur.getBoundingClientRect();
+        const candidates: Candidate<HTMLElement>[] = focusables
+          .filter((el) => el !== cur)
+          .map((el) => ({ id: el, rect: el.getBoundingClientRect() }));
+        const next = findNext(from, candidates, cmd.key as Direction);
+        if (next) {
+          activeNodeRef.current = next;
+          highlightIframeElement(focusables, next);
+        }
         return true;
       }
 
       return false;
     });
-  }, [onExit]);
+  }, [onExit, active]);
 
   useEffect(() => {
     return () => {
@@ -85,13 +102,13 @@ export const InstalledAppStage: React.FC<Props> = ({ app, launch, onExit }) => {
     if (!iframe) return;
     for (const fn of cleanupsRef.current) fn();
     cleanupsRef.current = [];
+    activeNodeRef.current = null;
 
     try {
       const win = iframe.contentWindow as (Window & { CoraApp?: unknown }) | null;
       const doc = iframe.contentDocument;
       if (!win || !doc) return;
 
-      // 注入极简焦点高亮样式
       if (!doc.getElementById("cora-app-focus-style")) {
         const style = doc.createElement("style");
         style.id = "cora-app-focus-style";
@@ -107,8 +124,17 @@ export const InstalledAppStage: React.FC<Props> = ({ app, launch, onExit }) => {
       }
 
       win.CoraApp = {
+        version: "2.0",
         appId: app.id,
         launchParams: launch,
+        storage: {
+          load: () => NativeBridge.appStore.load(app.id),
+          save: (data: Record<string, unknown>) => NativeBridge.appStore.save(app.id, data),
+          clear: () => NativeBridge.appStore.clear(app.id)
+        },
+        launchApp(targetAppId: string, params?: LaunchParams) {
+          AppAIRegistry.getController().launch(targetAppId, params);
+        },
         setContext(ctx: Record<string, unknown>) {
           AppAIRegistry.setLiveContext(app.id, ctx || {});
         },
@@ -133,14 +159,13 @@ export const InstalledAppStage: React.FC<Props> = ({ app, launch, onExit }) => {
         }
       };
 
-      // 内置默认语义扫描工具，让所有安装的 Web App 天生支持 AI 查看页面与点击按钮
       const offScan = AppAIRegistry.registerLiveHandler(
         app.id,
         "get_page_state",
         () => {
           const nodes = getIframeFocusables(doc).map((el, i) => ({
             index: i,
-            label: (el.textContent || el.getAttribute("aria-label") || el.tagName).replace(/\s+/g, " ").trim().slice(0, 80)
+            label: getNodeLabel(el)
           }));
           return {
             ok: true,
@@ -165,13 +190,13 @@ export const InstalledAppStage: React.FC<Props> = ({ app, launch, onExit }) => {
           if (Number.isInteger(idx) && idx >= 0 && idx < nodes.length) {
             picked = nodes[idx];
           } else if (target) {
-            picked = nodes.find((el) =>
-              (el.textContent || el.getAttribute("aria-label") || "").toLowerCase().includes(target)
-            );
+            picked = nodes.find((el) => getNodeLabel(el).toLowerCase().includes(target));
           }
           if (!picked) return { ok: false, error: `未找到按钮: ${target || idx}` };
+          activeNodeRef.current = picked;
+          highlightIframeElement(nodes, picked);
           picked.click();
-          return { ok: true, clicked: (picked.textContent || "").trim().slice(0, 60) };
+          return { ok: true, clicked: getNodeLabel(picked) };
         },
         {
           name: "click_element",
@@ -184,7 +209,16 @@ export const InstalledAppStage: React.FC<Props> = ({ app, launch, onExit }) => {
       );
       cleanupsRef.current.push(offClick);
 
-      win.dispatchEvent(new CustomEvent("cora:ready", { detail: { appId: app.id, launch } }));
+      const initialNodes = getIframeFocusables(doc);
+      if (initialNodes.length > 0) {
+        const first = topLeftMost(initialNodes.map((el) => ({ id: el, rect: el.getBoundingClientRect() })));
+        if (first) {
+          activeNodeRef.current = first;
+          highlightIframeElement(initialNodes, first);
+        }
+      }
+
+      win.dispatchEvent(new CustomEvent("cora:ready", { detail: { appId: app.id, launch, version: "2.0" } }));
       FocusEngine.markInput();
     } catch {
       /* 跨域安装应用静默降级 */
@@ -192,7 +226,7 @@ export const InstalledAppStage: React.FC<Props> = ({ app, launch, onExit }) => {
   };
 
   return (
-    <FocusScope id={`installed:${app.id}`}>
+    <FocusScope id={`installed:${app.id}`} active={active}>
       <div style={{ position: "fixed", inset: 0, background: "#050507" }}>
         <iframe
           ref={iframeRef}
@@ -206,6 +240,15 @@ export const InstalledAppStage: React.FC<Props> = ({ app, launch, onExit }) => {
   );
 };
 
+function getNodeLabel(el: HTMLElement): string {
+  const raw =
+    el.getAttribute("data-cora-label") ||
+    el.getAttribute("aria-label") ||
+    el.textContent ||
+    el.tagName;
+  return raw.replace(/\s+/g, " ").trim().slice(0, 80);
+}
+
 function getIframeFocusables(doc: Document): HTMLElement[] {
   const nodes = Array.from(
     doc.querySelectorAll<HTMLElement>("[data-cora-focusable], button, a[href], input, [role='button'], [tabindex='0']")
@@ -216,14 +259,14 @@ function getIframeFocusables(doc: Document): HTMLElement[] {
   });
 }
 
-function highlightIframeNode(nodes: HTMLElement[], idx: number) {
-  nodes.forEach((n, i) => {
-    if (i === idx) {
+function highlightIframeElement(nodes: HTMLElement[], target: HTMLElement) {
+  for (const n of nodes) {
+    if (n === target) {
       n.setAttribute("data-cora-active", "true");
-      n.focus();
-      n.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      n.focus({ preventScroll: true });
+      scrollElementIntoView(n, "auto");
     } else {
       n.removeAttribute("data-cora-active");
     }
-  });
+  }
 }

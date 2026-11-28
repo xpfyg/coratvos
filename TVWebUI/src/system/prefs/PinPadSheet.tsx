@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { Delete, Lock, RotateCcw } from "lucide-react";
 import { FocusGroup, Focusable } from "../focus/react";
 import { Sheet } from "../../sdk/components";
+import { useI18n } from "../i18n";
 
 interface Props {
   id?: string;
@@ -26,6 +27,7 @@ export const PinPadSheet: React.FC<Props> = ({
   onClose,
   onSuccess
 }) => {
+  const { t } = useI18n();
   const [value, setValue] = useState("");
   const [error, setError] = useState<string | null>(null);
 
@@ -45,7 +47,7 @@ export const PinPadSheet: React.FC<Props> = ({
           setError(null);
           onSuccess(next);
         } else {
-          setError("密码错误，请重试");
+          setError(t("pin.wrong"));
           setValue("");
         }
       } else {
@@ -54,7 +56,7 @@ export const PinPadSheet: React.FC<Props> = ({
         onSuccess(next);
       }
     },
-    [mode, expectedPin, onSuccess]
+    [mode, expectedPin, onSuccess, t]
   );
 
   const pushDigit = useCallback(
@@ -92,8 +94,8 @@ export const PinPadSheet: React.FC<Props> = ({
       id={id}
       open={open}
       onClose={onClose}
-      title={title || (mode === "verify" ? "请输入 4 位安全锁密码" : "设置 4 位安全锁密码")}
-      subtitle={subtitle || (mode === "verify" ? "用于解锁系统设置或退出儿童模式" : "使用遥控器数字格或键盘输入 4 位数字")}
+      title={title || (mode === "verify" ? t("pin.titleVerify") : t("pin.titleSet"))}
+      subtitle={subtitle || (mode === "verify" ? t("pin.subVerify") : t("pin.subSet"))}
     >
       <div className="pin-pad-wrap">
         <div className="pin-dots">
@@ -126,7 +128,7 @@ export const PinPadSheet: React.FC<Props> = ({
             }}
           >
             <RotateCcw />
-            <span>清空</span>
+            <span>{t("pin.clear")}</span>
           </Focusable>
           <Focusable
             as="button"
@@ -141,7 +143,7 @@ export const PinPadSheet: React.FC<Props> = ({
             onSelect={() => setValue((v) => v.slice(0, -1))}
           >
             <Delete />
-            <span>退格</span>
+            <span>⌫</span>
           </Focusable>
         </FocusGroup>
       </div>

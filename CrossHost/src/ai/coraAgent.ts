@@ -1,7 +1,7 @@
 import { exec } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
-import path from "node:path";
+import os from "node:os";
 import type { AIConfigStore, AIVisionMode } from "./aiConfig";
 import { chatWithTools, type LLMImagePart, type LLMMessage, type LLMToolDefinition } from "./llmClient";
 
@@ -54,6 +54,7 @@ export interface AgentHostCapabilities {
   captureScreen?: (opts?: { includeSubtitles?: boolean }) => Promise<ScreenCaptureResult>;
   getMemorySummary?: () => string;
   remember?: (text: string) => void;
+  getLocale?: () => "zh-CN" | "zh-TW" | "en" | "ja";
   controlPlayer: (action: string, value?: number) => Promise<unknown>;
   controlSystem: (action: string, value?: unknown) => Promise<unknown>;
   onEvent: (ev: AgentStreamEvent) => void;
@@ -163,6 +164,22 @@ const AGENT_TOOLS: LLMToolDefinition[] = [
     }
   },
   {
+    name: "control_music",
+    description: "控制全系统正在后台或前台播放的音乐会话（如汽水音乐）：播放/暂停、下一首、上一首、调节进度或停止播放",
+    parameters: {
+      type: "object",
+      properties: {
+        action: {
+          type: "string",
+          enum: ["togglePlay", "play", "pause", "next", "prev", "seekDelta", "seekTo", "stop"],
+          description: "音乐播控动作"
+        },
+        value: { type: "number", description: "当 action 为 seekDelta/seekTo 时的秒数" }
+      },
+      required: ["action"]
+    }
+  },
+  {
     name: "control_system",
     description: "控制电视主机硬件与桌面系统：调节音量、静音、开关杜比源码直通、切换全屏、启动屏保或休眠",
     parameters: {
@@ -176,37 +193,6 @@ const AGENT_TOOLS: LLMToolDefinition[] = [
         value: { description: "可选值，例如音量 0-100 或源码直通布尔值" }
       },
       required: ["action"]
-    }
-  },
-  {
-    name: "create_tv_app",
-    description: "为 CoraOS 现场生成一个全新的 Web TVOS 应用安装到 Apps/<id>/ 并刷新桌面，立即出现在首页并可启动",
-    parameters: {
-      type: "object",
-      properties: {
-        id: { type: "string", description: "kebab-case 应用 ID，如 weather-tv" },
-        name: { type: "string", description: "应用中文名（不超过6字）" },
-        description: { type: "string", description: "一句话简介" },
-        tint: { type: "string", description: "主题色 Hex，如 #0EA5E9" },
-        html: { type: "string", description: "完整的 index.html 源码，支持遥控器按钮与 window.CoraApp SDK" },
-        launchNow: { type: "boolean", description: "创建后是否立即打开" }
-      },
-      required: ["id", "name", "html"]
-    }
-  },
-  {
-    name: "create_tv_game",
-    description: "为游戏工坊现场生成一个支持键盘与手机无线手柄的 HTML5 小游戏并保存到 Games/<id>/",
-    parameters: {
-      type: "object",
-      properties: {
-        id: { type: "string", description: "游戏目录 ID，如 neon-snake" },
-        title: { type: "string", description: "游戏名称" },
-        subtitle: { type: "string", description: "一句话玩法介绍" },
-        html: { type: "string", description: "完整的单文件 HTML5 游戏代码" },
-        launchNow: { type: "boolean", description: "是否立即进入游戏开玩" }
-      },
-      required: ["id", "title", "html"]
     }
   },
   {
@@ -437,14 +423,22 @@ export class CoraAgentRuntime {
     }
     const extra = this.configStore.getRaw().systemPromptExtra;
     const memory = this.host.getMemorySummary?.() || "";
+    const locale = this.host.getLocale?.() || "zh-CN";
+    const langRule: Record<string, string> = {
+      "zh-CN": "当前系统显示语言：简体中文。除非用户使用其他语言提问，请用自然简洁的简体中文回复。",
+      "zh-TW": "目前系統顯示語言：繁體中文。除非使用者使用其他語言提問，請以自然簡潔的繁體中文回覆。",
+      en: "Active TV UI Locale: English. Unless the user explicitly writes in another language, respond naturally and concisely in English.",
+      ja: "現在のシステム表示言語：日本語。ユーザーが他言語で話しかけない限り、簡潔で自然な日本語で返答してください。"
+    };
 
     return [
       "你是 Cora（CoraOS 电视操作系统的原生核心 AI 智能体）。",
+      langRule[locale] || langRule["zh-CN"],
       "CoraOS 是一个以 Web 为核心承载、跨平台运行在电视/客厅大屏上的 AI 原生 TVOS。",
       "你的职责：",
-      "1. 理解并原生操控当前 CoraOS 系统的所有应用（NAS 影院、游戏工坊、系统设置、哔哩哔哩/YouTube/爱奇艺/腾讯视频/豆瓣等网页频道，以及 Apps/ 下安装的第三方 Web 应用）。",
+      "1. 理解并原生操控当前 CoraOS 系统的两层应用体系：系统内置应用（NAS 影院 nas-cinema、游戏工坊 ai-arcade、Cora 看板 cora-board、应用商店 app-store、系统设置 tv-settings）以及外部应用（汽水音乐 qishui-music、豆瓣电影、哔哩哔哩/YouTube/爱奇艺/腾讯视频网页频道，和 Apps/ 目录下动态安装的第三方 Web 应用）。",
       "2. 具备屏幕画面感知（On-Screen Vision）能力：你既可以通过 list_tv_apps / get_tv_state 读取焦点语义树与上下文，也可以调用 inspect_screen 直接看一眼当前正在播放的 mpv 电影帧、B站网页画面或游戏/桌面像素画面，并结合画面与用户问题共同判断与操作。",
-      "3. 当用户想玩新游戏或做新小工具时，直接调用 create_tv_game 或 create_tv_app 为 CoraOS 现场生成完整可用的大屏网页应用/游戏。",
+      "3. 生成 Apps/ 扩展应用（create_tv_app）时必须遵守 window.CoraApp v2 规范：交互元素加 data-cora-focusable=\"true\" 与 data-cora-label=\"动作名称\"；用 calc(N * var(--u)) 自适应 1920×1080 画布（字号 ≥ 23u）；持久化数据调用 window.CoraApp.storage.load()/save()；接入 setContext() 与 registerTool()。",
       "4. 当用户需要底层主机操作或通过 CLI 操控系统时，可通过 exec_cli 执行原生指令。",
       "5. 回复保持简洁清晰、适合十尺电视屏幕阅读，优先直接替用户把事办成再简短汇报结果。",
       `当前主机：${sys.hostname || "CoraOS"} (${sys.platform}/${sys.arch}) · 场景=${snap.scene} · 当前应用=${snap.activeAppName}`,
@@ -503,9 +497,19 @@ export class CoraAgentRuntime {
       case "get_tv_state": {
         const snap = this.host.getServerSnapshot();
         const sys = this.host.getSystemStatus();
-        const uiFocus = await this.host.uiRpc("getSemanticSnapshot").catch(() => null);
-        const channelSem = snap.activeChannelId ? await this.host.getChannelSemantic().catch(() => null) : null;
-        return { ok: true, system: { hostname: sys.hostname, platform: sys.platform, volume: snap.volume, isMuted: snap.isMuted }, snapshot: snap, uiFocus, channelSemantic: channelSem };
+        const [uiFocus, audioSession, channelSem] = await Promise.all([
+          this.host.uiRpc("getSemanticSnapshot").catch(() => null),
+          this.host.uiRpc("getAudioState").catch(() => null),
+          snap.activeChannelId ? this.host.getChannelSemantic().catch(() => null) : Promise.resolve(null)
+        ]);
+        return {
+          ok: true,
+          system: { hostname: sys.hostname, platform: sys.platform, volume: snap.volume, isMuted: snap.isMuted },
+          snapshot: snap,
+          uiFocus,
+          audioSession,
+          channelSemantic: channelSem
+        };
       }
 
       case "list_tv_apps": {
@@ -543,57 +547,15 @@ export class CoraAgentRuntime {
         );
       }
 
+      case "control_music": {
+        return await this.host.uiRpc("controlAudio", {
+          action: String(args.action || "togglePlay"),
+          ...(typeof args.value === "number" ? { value: args.value } : {})
+        });
+      }
+
       case "control_system": {
         return await this.host.controlSystem(String(args.action || ""), args.value);
-      }
-
-      case "create_tv_app": {
-        const rawId = String(args.id || `app-${Date.now().toString(36)}`)
-          .toLowerCase()
-          .replace(/[^a-z0-9-_]/g, "-")
-          .slice(0, 32);
-        const appDir = path.join(this.host.projectRoot, "Apps", rawId);
-        fs.mkdirSync(appDir, { recursive: true });
-        const meta = {
-          id: rawId,
-          name: String(args.name || rawId).slice(0, 14),
-          description: String(args.description || "由 Cora AI 生成的 CoraOS 应用"),
-          tint: String(args.tint || "#0EA5E9"),
-          version: "1.0.0",
-          author: "Cora AI",
-          entry: "index.html"
-        };
-        fs.writeFileSync(path.join(appDir, "app.json"), JSON.stringify(meta, null, 2), "utf8");
-        fs.writeFileSync(path.join(appDir, "index.html"), String(args.html || ""), "utf8");
-        await this.host.uiRpc("refreshApps");
-        if (args.launchNow !== false) {
-          await this.host.launchApp(rawId);
-        }
-        return { ok: true, id: rawId, name: meta.name, path: appDir };
-      }
-
-      case "create_tv_game": {
-        const rawId = String(args.id || `game-${Date.now().toString(36)}`)
-          .toLowerCase()
-          .replace(/[^a-z0-9-_]/g, "-")
-          .slice(0, 32);
-        const gameDir = path.join(this.host.projectRoot, "Games", rawId);
-        fs.mkdirSync(gameDir, { recursive: true });
-        const meta = {
-          id: rawId,
-          title: String(args.title || rawId).slice(0, 24),
-          subtitle: String(args.subtitle || "由 Cora AI 现场创造的客厅游戏"),
-          genre: "AI 创意作品",
-          players: "1-2P",
-          author: "Cora AI",
-          tint: "#5E5CE6"
-        };
-        fs.writeFileSync(path.join(gameDir, "game.json"), JSON.stringify(meta, null, 2), "utf8");
-        fs.writeFileSync(path.join(gameDir, "index.html"), String(args.html || ""), "utf8");
-        if (args.launchNow !== false) {
-          await this.host.launchApp("ai-arcade", "play", { gameId: rawId });
-        }
-        return { ok: true, id: rawId, title: meta.title, path: gameDir };
       }
 
       case "exec_cli": {
@@ -605,7 +567,13 @@ export class CoraAgentRuntime {
         if (BLOCKED_CLI_PATTERNS.some((re) => re.test(cmd))) {
           return { ok: false, error: "安全策略拦截了高危破坏性命令" };
         }
-        return await runShell(cmd, this.host.projectRoot);
+        const resPath = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath;
+        const isPackagedRoot = Boolean(resPath && this.host.projectRoot === resPath);
+        const shellCwd =
+          isPackagedRoot || !this.host.projectRoot || !fs.existsSync(this.host.projectRoot)
+            ? os.homedir()
+            : this.host.projectRoot;
+        return await runShell(cmd, shellCwd);
       }
 
       default:

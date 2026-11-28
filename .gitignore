@@ -3,6 +3,7 @@ node_modules/
 .build/
 build/
 dist/
+release/
 *.tsbuildinfo
 
 # OS & IDE user state
@@ -24,6 +25,8 @@ paseo.json
 *.vault
 nas_store.json
 ai_config.json
+companion_config.json
+cora_memory.json
 custom_games.json
 audio_settings.json
 system_prefs.json

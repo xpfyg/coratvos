@@ -1,8 +1,11 @@
-import React, { useEffect } from "react";
+import React, { useEffect, useMemo } from "react";
 import { AnimatePresence, motion, useMotionValue, useTransform } from "motion/react";
-import type { AppManifest } from "./apps/types";
+import type { AppManifest, LaunchParams } from "./apps/types";
 import { SystemProvider, useSystemState } from "./apps/AppManager";
 import { AppHost } from "./apps/AppHost";
+import { AppSwitcher } from "./apps/AppSwitcher";
+import { TopEdgeSystemBar } from "./apps/TopEdgeSystemBar";
+import { ControlCenter } from "./control-center/ControlCenter";
 import { FocusScope } from "./focus/react";
 import { installKeyboard } from "./input/InputRouter";
 import { HomeScreen } from "./home/HomeScreen";
@@ -13,9 +16,19 @@ import { CoraAgentHUD } from "./ai/CoraAgentHUD";
 import { CoraSpirit } from "./ai/CoraSpirit";
 import { spring } from "./motion/tokens";
 
-/** CoraOS 桌面系统根：首页层 + 应用宿主层 + 系统浮层 + 全局 Cora AI 浮层 */
-export const SystemRoot: React.FC<{ apps: AppManifest[] }> = ({ apps }) => {
-  const { api, session, toasts, onLaunchSettled, onCloseSettled } = useSystemState(apps);
+interface MountedHostEntry {
+  app: AppManifest;
+  launch: LaunchParams;
+  mountKey: number;
+  isForeground: boolean;
+}
+
+/** CoraOS 桌面系统根：首页层 + 应用宿主层（真热保活池）+ 系统浮层 + 全局 Cora AI 浮层 */
+export const SystemRoot: React.FC<{ systemApps: AppManifest[]; devExternalApps?: AppManifest[] }> = ({
+  systemApps,
+  devExternalApps = []
+}) => {
+  const { api, session, toasts, onLaunchSettled, onCloseSettled } = useSystemState(systemApps, devExternalApps);
 
   useEffect(() => installKeyboard(), []);
   useEffect(() => {
@@ -29,20 +42,59 @@ export const SystemRoot: React.FC<{ apps: AppManifest[] }> = ({ apps }) => {
   const homeScale = useTransform(progress, [0, 1], [1, 0.94]);
   const homeDim = useTransform(progress, [0, 1], [0, 0.6]);
 
+  const mountedReactEntries = useMemo(() => {
+    const map = new Map<string, MountedHostEntry>();
+    for (const entry of api.recentEntries) {
+      if (entry.keepAlive && entry.app.kind !== "web") {
+        const isFront = session.app?.id === entry.app.id && phase !== "home";
+        map.set(entry.app.id, {
+          app: entry.app,
+          launch: isFront ? session.launch : entry.launch,
+          mountKey: entry.mountKey,
+          isForeground: isFront
+        });
+      }
+    }
+    if (session.app && session.app.kind !== "web" && phase !== "home" && !map.has(session.app.id)) {
+      map.set(session.app.id, {
+        app: session.app,
+        launch: session.launch,
+        mountKey: session.key,
+        isForeground: true
+      });
+    }
+    // 按稳定 app.id 排序渲染，确保前后台切换时 React 节点位置与 key 恒定，不发生卸载重建
+    return Array.from(map.values()).sort((a, b) => a.app.id.localeCompare(b.app.id));
+  }, [api.recentEntries, session.app, session.launch, session.key, phase]);
+
   return (
     <SystemProvider value={api}>
+      <div className="cora-window-canvas" aria-hidden />
       <FallbackVideoSurface />
       <div className="system-root">
-        <motion.div className="home-layer" style={{ scale: homeScale }}>
+        <motion.div className={`home-layer ${homeHidden ? "is-hidden" : ""}`} style={{ scale: homeScale }}>
           <FocusScope id="home">
             <HomeScreen paused={homeHidden} />
           </FocusScope>
           <motion.div className="home-dim" style={{ opacity: homeDim }} />
         </motion.div>
 
-        {session.app && (
+        {mountedReactEntries.map((entry) => (
           <AppHost
-            key={session.key}
+            key={`host-${entry.app.id}-${entry.mountKey}`}
+            app={entry.app}
+            phase={entry.isForeground ? phase : "suspended"}
+            origin={entry.isForeground ? session.origin : null}
+            launch={entry.launch}
+            progress={progress}
+            onLaunchSettled={onLaunchSettled}
+            onCloseSettled={onCloseSettled}
+          />
+        ))}
+
+        {session.app && session.app.kind === "web" && (
+          <AppHost
+            key={`web-${session.key}`}
             app={session.app}
             phase={phase}
             origin={session.origin}
@@ -52,6 +104,10 @@ export const SystemRoot: React.FC<{ apps: AppManifest[] }> = ({ apps }) => {
             onCloseSettled={onCloseSettled}
           />
         )}
+
+        <TopEdgeSystemBar />
+        <ControlCenter />
+        <AppSwitcher />
 
         <div className="toast-layer">
           <AnimatePresence>

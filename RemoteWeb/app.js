@@ -88,6 +88,13 @@
   let registry = loadRegistry();
   let activeOrigin = isFreshQRScan ? location.origin : registry.activeOrigin || location.origin;
   let wsConnectWatchdog = null;
+
+  const rt = (k, fallback) => (window.CoraRemoteI18n ? window.CoraRemoteI18n.t(k) : fallback);
+  document.getElementById("btn-lang-cycle")?.addEventListener("click", () => {
+    triggerHaptic();
+    window.CoraRemoteI18n?.cycleLanguage();
+    if (serverState && serverState.type === "state") applyServerState(serverState);
+  });
   let consecutiveWsFailures = 0;
   let discoveryPromise = null;
   let mdnsUpgradeTried = false;
@@ -477,14 +484,17 @@
   function applyServerState(state) {
     serverState = state;
     connDot.classList.add("online");
+    if (state.locale && window.CoraRemoteI18n?.setHostLocale) {
+      window.CoraRemoteI18n.setHostLocale(state.locale);
+    }
 
     const p = state.player || {};
     if (state.screenLocked) {
-      sceneLabel.textContent = "🔒 主机已锁屏";
+      sceneLabel.textContent = rt("top.locked", "🔒 主机已锁屏");
     } else if (state.scene === "bilibili.play" && p.title) {
-      sceneLabel.textContent = `B站 · ${p.title}`;
+      sceneLabel.textContent = `Bilibili · ${p.title}`;
     } else {
-      sceneLabel.textContent = state.activeAppName || "CoraOS 桌面";
+      sceneLabel.textContent = state.activeAppName || rt("top.desktop", "CoraOS 桌面");
     }
 
     const lockBanner = document.getElementById("btn-unlock-banner");
@@ -492,18 +502,22 @@
       lockBanner.classList.toggle("hidden", !state.screenLocked);
     }
 
-    document.getElementById("vol-percent").textContent = state.isMuted ? "静音" : `${state.volume ?? 50}%`;
-    document.getElementById("mute-label").textContent = state.isMuted ? "已静音" : "静音";
+    document.getElementById("vol-percent").textContent = state.isMuted ? rt("remote.muted", "静音") : `${state.volume ?? 50}%`;
+    document.getElementById("mute-label").textContent = state.isMuted ? rt("remote.muted", "已静音") : rt("remote.mute", "静音");
 
     const padHint = document.getElementById("pad-hint");
     if (state.scene === "bilibili.play") {
-      padHint.textContent = "下滑呼出选集推荐 · 左右快进 · 长按2×倍速";
+      padHint.textContent = rt("remote.padHintBili", "下滑呼出选集推荐 · 左右快进 · 长按2×倍速");
     } else {
-      padHint.textContent = "轻扫移动焦点 · 单击确认";
+      padHint.textContent = rt("remote.padHint", "轻扫移动焦点 · 单击确认");
     }
 
     renderContextDeck(state);
     renderAppsAndChannels(state);
+
+    if (window.CoraGameController?.onServerState) {
+      window.CoraGameController.onServerState(state);
+    }
 
     if (state.scene === "game.play") {
       if (!document.getElementById("view-gamepad")?.classList.contains("active")) {
@@ -613,7 +627,7 @@
       // Launcher or External App quick bar
       deck.innerHTML = `
         <div class="deck-chips">
-          <button class="chip-btn bili-on" data-openchannel="ai-arcade">🎮 AI 游戏工坊</button>
+          <button class="chip-btn bili-on" data-openchannel="ai-arcade">🎮 游戏工坊</button>
           <button class="chip-btn" data-openchannel="nas-cinema">🎬 NAS 影院</button>
           <button class="chip-btn" data-openchannel="bilibili">📺 哔哩哔哩 TV</button>
           <button class="chip-btn" data-openchannel="youtube-tv">▶️ YouTube TV</button>
@@ -993,12 +1007,48 @@
   // =========================================================================
   // 7. Hardware Keys, Mode Tabs & Modal Sheets
   // =========================================================================
+  let lastHomeCmdAt = 0;
   document.querySelectorAll("[data-cmd]").forEach((btn) => {
+    const c = btn.dataset.cmd;
+    let longTimer = null;
+    let longFired = false;
+    if (c === "home" || c === "back") {
+      btn.addEventListener("pointerdown", () => {
+        longFired = false;
+        clearTimeout(longTimer);
+        longTimer = setTimeout(() => {
+          longFired = true;
+          triggerHaptic(0);
+          if (c === "home") sendCmd({ type: "multitask", action: "toggle" });
+          else sendCmd({ type: "home", action: "force_quit" });
+        }, 500);
+      });
+      const cancelLong = () => clearTimeout(longTimer);
+      btn.addEventListener("pointerup", cancelLong);
+      btn.addEventListener("pointercancel", cancelLong);
+      btn.addEventListener("pointerleave", cancelLong);
+    }
+
     btn.addEventListener("click", () => {
+      if (longFired) {
+        longFired = false;
+        return;
+      }
       triggerHaptic(0);
-      const c = btn.dataset.cmd;
-      if (c === "home") sendCmd({ type: "home" });
-      else if (c === "back") sendCmd({ type: "nav", key: "back" });
+      if (c === "home") {
+        const now = Date.now();
+        if (now - lastHomeCmdAt < 380) {
+          lastHomeCmdAt = 0;
+          sendCmd({ type: "multitask", action: "toggle" });
+        } else {
+          lastHomeCmdAt = now;
+          sendCmd({ type: "home" });
+        }
+      } else if (c === "multitask") {
+        sendCmd({ type: "multitask", action: "toggle" });
+      } else if (c === "kill_active") {
+        sendCmd({ type: "home", action: "force_quit" });
+      } else if (c === "back") sendCmd({ type: "nav", key: "back" });
       else if (["volume_up", "volume_down", "mute", "play_pause"].includes(c)) {
         sendCmd({ type: "audio", action: c });
       }
@@ -1007,6 +1057,9 @@
 
   function switchMode(mode, silent = false) {
     if (!silent) triggerHaptic(0);
+    if (mode !== "gamepad") {
+      window.CoraGameController?.onExitGamepadView?.();
+    }
     document.querySelectorAll(".mode-tab").forEach((t) => {
       t.classList.toggle("active", t.dataset.mode === mode);
     });
@@ -1020,164 +1073,12 @@
   }
 
   // =========================================================================
-  // 8. Wireless Multiplayer Gamepad (Joystick + Multi-Touch Buttons)
+  // 8. Wireless Customizable Gamepad Controller (Swipe Look + Local Profiles)
   // =========================================================================
-  const stickBase = document.getElementById("gp-stick-base");
-  const stickKnob = document.getElementById("gp-stick-knob");
-  let stickTouchId = null;
-  let lastStickSent = 0;
-  let lastStickDir = { x: 0, y: 0 };
-
-  function emitStick(dx, dy, force = false) {
-    const now = performance.now();
-    const qx = dx < -0.45 ? -1 : dx > 0.45 ? 1 : 0;
-    const qy = dy < -0.45 ? -1 : dy > 0.45 ? 1 : 0;
-    const dirChanged = qx !== lastStickDir.x || qy !== lastStickDir.y;
-    if (dirChanged) {
-      lastStickDir = { x: qx, y: qy };
-      if (qx !== 0 || qy !== 0) triggerHaptic(22);
-    }
-    if (!force && !dirChanged && now - lastStickSent < 16) return;
-    lastStickSent = now;
-    sendCmd({
-      type: "gamepad",
-      playerIndex: myPlayerIndex,
-      axes: [Number(dx.toFixed(3)), Number(dy.toFixed(3))]
-    });
-  }
-
-  function updateStickFromClient(clientX, clientY) {
-    if (!stickBase || !stickKnob) return;
-    const r = stickBase.getBoundingClientRect();
-    const maxR = r.width * 0.36;
-    let dx = clientX - (r.left + r.width * 0.5);
-    let dy = clientY - (r.top + r.height * 0.5);
-    const dist = Math.hypot(dx, dy);
-    if (dist > maxR) {
-      dx = (dx / dist) * maxR;
-      dy = (dy / dist) * maxR;
-    }
-    stickKnob.style.transform = `translate(${dx}px, ${dy}px)`;
-    emitStick(dx / maxR, dy / maxR);
-  }
-
-  if (stickBase) {
-    stickBase.addEventListener("touchstart", (e) => {
-      e.preventDefault();
-      if (stickTouchId === null && e.changedTouches.length > 0) {
-        const t = e.changedTouches[0];
-        stickTouchId = t.identifier;
-        updateStickFromClient(t.clientX, t.clientY);
-      }
-    }, { passive: false });
-
-    stickBase.addEventListener("touchmove", (e) => {
-      e.preventDefault();
-      for (const t of e.changedTouches) {
-        if (t.identifier === stickTouchId) {
-          updateStickFromClient(t.clientX, t.clientY);
-          break;
-        }
-      }
-    }, { passive: false });
-
-    const resetStick = (e) => {
-      for (const t of e.changedTouches) {
-        if (t.identifier === stickTouchId) {
-          stickTouchId = null;
-          if (stickKnob) stickKnob.style.transform = "translate(0px, 0px)";
-          emitStick(0, 0, true);
-          break;
-        }
-      }
-    };
-    stickBase.addEventListener("touchend", resetStick, { passive: false });
-    stickBase.addEventListener("touchcancel", resetStick, { passive: false });
-  }
-
-  // Multi-touch + slide-over buttons (`data-gpbtn`)
-  const activeGpTouches = new Map();
-  const gpBtnRefCount = new Map();
-
-  function setGpBtnPressed(btnName, isDown) {
-    const prev = gpBtnRefCount.get(btnName) || 0;
-    const next = isDown ? prev + 1 : Math.max(0, prev - 1);
-    gpBtnRefCount.set(btnName, next);
-    const el = document.querySelector(`[data-gpbtn="${btnName}"]`);
-    if (el) el.classList.toggle("pressed", next > 0);
-    if (prev === 0 && next > 0) {
-      triggerHaptic(12);
-      sendCmd({ type: "gamepad", playerIndex: myPlayerIndex, button: btnName, pressed: true });
-    } else if (prev > 0 && next === 0) {
-      sendCmd({ type: "gamepad", playerIndex: myPlayerIndex, button: btnName, pressed: false });
-    }
-  }
-
-  const gamepadView = document.getElementById("view-gamepad");
-  if (gamepadView) {
-    gamepadView.querySelectorAll("[data-gpbtn]").forEach((btn) => {
-      const name = btn.dataset.gpbtn;
-      btn.addEventListener("pointerdown", (e) => {
-        if (e.pointerType === "touch") return; // Handled via multi-touch handlers below
-        btn.setPointerCapture(e.pointerId);
-        setGpBtnPressed(name, true);
-      });
-      const releasePtr = (e) => {
-        if (e.pointerType === "touch") return;
-        setGpBtnPressed(name, false);
-      };
-      btn.addEventListener("pointerup", releasePtr);
-      btn.addEventListener("pointercancel", releasePtr);
-    });
-
-    gamepadView.addEventListener("touchstart", (e) => {
-      for (const t of e.changedTouches) {
-        if (t.identifier === stickTouchId) continue;
-        const target = document.elementFromPoint(t.clientX, t.clientY)?.closest?.("[data-gpbtn]");
-        if (target) {
-          e.preventDefault();
-          const b = target.dataset.gpbtn;
-          activeGpTouches.set(t.identifier, b);
-          setGpBtnPressed(b, true);
-        }
-      }
-    }, { passive: false });
-
-    gamepadView.addEventListener("touchmove", (e) => {
-      for (const t of e.changedTouches) {
-        if (!activeGpTouches.has(t.identifier)) continue;
-        e.preventDefault();
-        const prevBtn = activeGpTouches.get(t.identifier);
-        const target = document.elementFromPoint(t.clientX, t.clientY)?.closest?.("[data-gpbtn]");
-        const nextBtn = target ? target.dataset.gpbtn : null;
-        if (prevBtn !== nextBtn) {
-          if (prevBtn) setGpBtnPressed(prevBtn, false);
-          if (nextBtn) {
-            activeGpTouches.set(t.identifier, nextBtn);
-            setGpBtnPressed(nextBtn, true);
-          } else {
-            activeGpTouches.delete(t.identifier);
-          }
-        }
-      }
-    }, { passive: false });
-
-    const endTouchBtn = (e) => {
-      for (const t of e.changedTouches) {
-        const b = activeGpTouches.get(t.identifier);
-        if (b) {
-          activeGpTouches.delete(t.identifier);
-          setGpBtnPressed(b, false);
-        }
-      }
-    };
-    gamepadView.addEventListener("touchend", endTouchBtn, { passive: false });
-    gamepadView.addEventListener("touchcancel", endTouchBtn, { passive: false });
-  }
-
-  document.getElementById("gp-btn-menu")?.addEventListener("click", () => {
-    triggerHaptic(0);
-    sendCmd({ type: "game", action: "menu" });
+  window.CoraGameController?.init({
+    sendCmd,
+    triggerHaptic,
+    getPlayerIndex: () => myPlayerIndex
   });
 
   document.querySelectorAll(".mode-tab").forEach((tab) => {
@@ -1367,7 +1268,7 @@
     const feed = document.getElementById("ai-chat-feed");
     if (!feed) return;
     if (!aiMessages.length && !aiRunning) {
-      feed.innerHTML = `<div class="ai-empty-tip">直接在手机上输入或语音转文字，让 Cora 操作电视应用、找片、写游戏或执行 CLI 命令。</div>`;
+      feed.innerHTML = `<div class="ai-empty-tip">直接在手机上输入或语音转文字，让 Cora 操作电视应用、找片、控播或执行 CLI 命令。</div>`;
       return;
     }
     const html = aiMessages
@@ -1431,7 +1332,7 @@
     const btn = document.getElementById("btn-ai-watch-along");
     if (!btn) return;
     try {
-      const cfg = await fetch("/api/ai/companion/config").then((r) => r.json());
+      const cfg = await apiFetch("/api/ai/companion/config").then((r) => r.json());
       btn.classList.toggle("is-active", !!cfg.watchAlong);
       btn.textContent = cfg.watchAlong ? "🍿 陪看中" : "🍿 陪看";
     } catch (_) {}
@@ -1441,8 +1342,8 @@
   document.getElementById("btn-ai-watch-along")?.addEventListener("click", async () => {
     triggerHaptic();
     try {
-      const cfg = await fetch("/api/ai/companion/config").then((r) => r.json());
-      await fetch("/api/ai/companion/config", {
+      const cfg = await apiFetch("/api/ai/companion/config").then((r) => r.json());
+      await apiFetch("/api/ai/companion/config", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ watchAlong: !cfg.watchAlong })
@@ -1534,6 +1435,238 @@
       void sendAIChatFromRemote(btn.dataset.aiprompt || "");
     });
   });
+
+  // ==================== 语音输入（对 Cora 说） ====================
+  // 引擎优先级：
+  //  1) Web Speech API（iOS Safari 14.5+ / Chrome）：按住说话，实时识别
+  //  2) 键盘听写兜底：局域网 HTTP 下 iOS 不开放网页麦克风时，弹出输入框调用 iOS 键盘 🎤 听写
+  // 识别过程中的文字实时同步到电视（边缘光 + 底部字幕），说完由手机提交给 Cora。
+  const Voice = (() => {
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    let webSpeechBlocked = !SR;
+    let rec = null;
+    let listening = false;
+    let finalText = "";
+    let interimText = "";
+    let cancelled = false;
+    let pressStartY = 0;
+    let pressStartTs = 0;
+    let holdMode = false;
+    let sourceInput = null;
+    let lastPartialSent = 0;
+
+    const overlay = document.getElementById("voice-overlay");
+    const transcriptEl = document.getElementById("voice-transcript");
+    const hintEl = document.getElementById("voice-hint");
+    const dictSheet = document.getElementById("dictation-sheet");
+    const dictInput = document.getElementById("dictation-input");
+
+    function syncToTV(stage, text) {
+      const now = Date.now();
+      if (stage === "partial" && now - lastPartialSent < 120) return;
+      lastPartialSent = now;
+      sendCmd({ type: "ai", action: "voice", stringValue: stage, text: text || "" });
+    }
+
+    function showOverlay(text, hint) {
+      overlay?.classList.remove("hidden");
+      if (transcriptEl) transcriptEl.textContent = text || "正在聆听…";
+      if (hintEl && hint) hintEl.textContent = hint;
+    }
+
+    function hideOverlay() {
+      overlay?.classList.add("hidden");
+      overlay?.classList.remove("is-cancel");
+    }
+
+    function currentText() {
+      return (finalText + interimText).trim();
+    }
+
+    function submit(text) {
+      const clean = (text || "").trim();
+      if (!clean) {
+        syncToTV("cancel", "");
+        return;
+      }
+      syncToTV("end", clean);
+      if (sourceInput) sourceInput.value = "";
+      void sendAIChatFromRemote(clean);
+      triggerHaptic(0);
+    }
+
+    // ---------- 引擎 1：Web Speech API ----------
+    function startWebSpeech() {
+      try {
+        rec = new SR();
+      } catch (_) {
+        webSpeechBlocked = true;
+        return false;
+      }
+      rec.lang = "zh-CN";
+      rec.interimResults = true;
+      rec.continuous = holdMode;
+      rec.maxAlternatives = 1;
+      finalText = "";
+      interimText = "";
+      cancelled = false;
+
+      rec.onresult = (e) => {
+        let interim = "";
+        for (let i = e.resultIndex; i < e.results.length; i++) {
+          const r = e.results[i];
+          if (r.isFinal) finalText += r[0].transcript;
+          else interim += r[0].transcript;
+        }
+        interimText = interim;
+        const t = currentText();
+        if (transcriptEl) transcriptEl.textContent = t || "正在聆听…";
+        if (sourceInput) sourceInput.value = t;
+        syncToTV("partial", t);
+      };
+      rec.onerror = (e) => {
+        if (e.error === "not-allowed" || e.error === "service-not-allowed" || e.error === "audio-capture") {
+          webSpeechBlocked = true;
+          cancelled = true;
+          listening = false;
+          hideOverlay();
+          openDictation();
+        }
+      };
+      rec.onend = () => {
+        const wasListening = listening;
+        listening = false;
+        setButtonsListening(false);
+        hideOverlay();
+        rec = null;
+        if (!wasListening && cancelled) return;
+        if (cancelled) {
+          syncToTV("cancel", "");
+          return;
+        }
+        submit(currentText());
+      };
+      try {
+        rec.start();
+      } catch (_) {
+        webSpeechBlocked = true;
+        rec = null;
+        return false;
+      }
+      listening = true;
+      setButtonsListening(true);
+      showOverlay("", holdMode ? "松开发送 · 上滑取消" : "说完自动发送 · 再点一次结束");
+      syncToTV("start", "");
+      triggerHaptic(0);
+      return true;
+    }
+
+    function stopWebSpeech(cancel) {
+      if (!rec) return;
+      cancelled = !!cancel;
+      try {
+        rec.stop();
+      } catch (_) {}
+    }
+
+    // ---------- 引擎 2：键盘听写 ----------
+    function openDictation() {
+      if (!dictSheet || !dictInput) return;
+      dictInput.value = sourceInput?.value || "";
+      dictSheet.classList.remove("hidden");
+      // 必须在用户手势同步栈内 focus，iOS 才会弹出键盘
+      dictInput.focus();
+      syncToTV("start", dictInput.value);
+    }
+
+    function closeDictation(cancel) {
+      dictSheet?.classList.add("hidden");
+      dictInput?.blur();
+      if (cancel) syncToTV("cancel", "");
+    }
+
+    dictInput?.addEventListener("input", () => {
+      syncToTV("partial", dictInput.value);
+    });
+    document.getElementById("dictation-cancel")?.addEventListener("click", () => closeDictation(true));
+    document.getElementById("dictation-form")?.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const text = dictInput?.value || "";
+      closeDictation(false);
+      if (dictInput) dictInput.value = "";
+      submit(text);
+    });
+    dictInput?.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.shiftKey) {
+        e.preventDefault();
+        document.getElementById("dictation-form")?.requestSubmit();
+      }
+    });
+
+    function setButtonsListening(on) {
+      document.querySelectorAll("#btn-voice-remote, #btn-voice-ai").forEach((b) => b.classList.toggle("is-listening", on));
+      const label = document.getElementById("voice-btn-label");
+      if (label) label.textContent = on ? "正在聆听…" : webSpeechBlocked ? "点按说话 · Cora" : "按住说话 · Cora";
+    }
+
+    // ---------- 按钮手势：按住说话 / 点按说话 ----------
+    function bind(btn, input) {
+      if (!btn) return;
+      btn.addEventListener("contextmenu", (e) => e.preventDefault());
+      btn.addEventListener("pointerdown", (e) => {
+        e.preventDefault();
+        sourceInput = input || null;
+        if (listening) {
+          stopWebSpeech(false);
+          return;
+        }
+        if (webSpeechBlocked) {
+          openDictation();
+          return;
+        }
+        pressStartY = e.clientY;
+        pressStartTs = Date.now();
+        holdMode = true;
+        try {
+          btn.setPointerCapture(e.pointerId);
+        } catch (_) {}
+        if (!startWebSpeech()) openDictation();
+      });
+      btn.addEventListener("pointermove", (e) => {
+        if (!listening || !holdMode) return;
+        const up = pressStartY - e.clientY > 70;
+        overlay?.classList.toggle("is-cancel", up);
+        if (hintEl) hintEl.textContent = up ? "松开取消" : "松开发送 · 上滑取消";
+      });
+      const release = (e) => {
+        if (!listening || !holdMode) return;
+        const heldMs = Date.now() - pressStartTs;
+        const cancel = pressStartY - e.clientY > 70;
+        if (heldMs < 350 && !cancel) {
+          // 轻点：切换为“说完自动结束”模式
+          holdMode = false;
+          if (hintEl) hintEl.textContent = "说完自动发送 · 再点一次结束";
+          return;
+        }
+        stopWebSpeech(cancel);
+      };
+      btn.addEventListener("pointerup", release);
+      btn.addEventListener("pointercancel", (e) => {
+        if (listening) stopWebSpeech(true);
+        release(e);
+      });
+    }
+
+    bind(document.getElementById("btn-voice-remote"), null);
+    bind(document.getElementById("btn-voice-ai"), document.getElementById("ai-chat-input"));
+    overlay?.addEventListener("click", () => {
+      if (listening && !holdMode) stopWebSpeech(false);
+    });
+    setButtonsListening(false);
+
+    return { isWebSpeechAvailable: () => !webSpeechBlocked };
+  })();
+  window.CoraVoice = Voice;
 
   // Quality Sheet
   function openQualitySheet() {

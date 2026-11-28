@@ -109,6 +109,9 @@ export const InputRouter = {
       return;
     }
     if (cmd.type === "nav" && cmd.key) {
+      if (typeof document !== "undefined" && isTextInput(document.activeElement)) {
+        (document.activeElement as HTMLElement).blur();
+      }
       if (DIRS.has(cmd.key)) FocusEngine.move(cmd.key as Direction);
       else if (cmd.key === "select") FocusEngine.select();
       else if (cmd.key === "back") InputRouter.back();
@@ -131,6 +134,10 @@ let selectDownAt = 0;
 let longPressTimer: number | null = null;
 let longPressFired = false;
 
+let escapeDownAt = 0;
+let escapeLongTimer: number | null = null;
+let escapeLongFired = false;
+
 function isTextInput(t: EventTarget | null) {
   const el = t as HTMLElement | null;
   return !!el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable);
@@ -138,6 +145,38 @@ function isTextInput(t: EventTarget | null) {
 
 export function installKeyboard() {
   const onKeyDown = (e: KeyboardEvent) => {
+    if (e.key === "MediaPlayPause" || e.key === "MediaTrackNext" || e.key === "MediaTrackPrevious") {
+      e.preventDefault();
+      const action = e.key === "MediaPlayPause" ? "toggle" : e.key === "MediaTrackNext" ? "next" : "prev";
+      InputRouter.dispatch({ type: "audio", action });
+      return;
+    }
+    if (e.key === "F8" || ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === "c")) {
+      e.preventDefault();
+      InputRouter.dispatch({ type: "control_center", action: "toggle" });
+      return;
+    }
+    if (((e.metaKey || e.ctrlKey) && e.shiftKey && e.key === "Escape") || e.key === "F9" || (e.altKey && e.key === "Tab")) {
+      e.preventDefault();
+      InputRouter.dispatch({ type: "multitask", action: "toggle" });
+      return;
+    }
+
+    if (e.key === "Escape" && !isTextInput(e.target) && !e.metaKey && !e.ctrlKey && !e.shiftKey) {
+      if (!e.repeat && !escapeDownAt) {
+        escapeDownAt = performance.now();
+        escapeLongFired = false;
+        escapeLongTimer = window.setTimeout(() => {
+          escapeLongFired = true;
+          InputRouter.dispatch({ type: "home", action: "force_quit" });
+        }, 580);
+      }
+      if (passthroughMode) {
+        e.preventDefault();
+        return;
+      }
+    }
+
     if (passthroughMode) {
       if (((e.metaKey || e.ctrlKey) && e.key === "Escape") || e.key === "F10") {
         e.preventDefault();
@@ -161,7 +200,18 @@ export function installKeyboard() {
     }
 
     if (isTextInput(e.target)) {
-      if (e.key === "Escape") (e.target as HTMLElement).blur();
+      const el = e.target as HTMLElement;
+      if (e.key === "Escape" || (e.key === "Enter" && el.tagName !== "TEXTAREA")) {
+        e.preventDefault();
+        el.blur();
+        return;
+      }
+      if ((e.key === "ArrowUp" || e.key === "ArrowDown") && el.tagName !== "TEXTAREA") {
+        e.preventDefault();
+        el.blur();
+        InputRouter.dispatch({ type: "nav", key: e.key === "ArrowUp" ? "up" : "down" });
+        return;
+      }
       return;
     }
     if (e.key === "Tab") {
@@ -188,10 +238,30 @@ export function installKeyboard() {
     const key = KEYMAP[e.key];
     if (key) {
       e.preventDefault();
+      if (key === "back" && e.key === "Escape") {
+        // Wait for keyup to distinguish short press (back) from 580ms long press (force quit/home)
+        return;
+      }
       InputRouter.dispatch({ type: "nav", key });
     }
   };
   const onKeyUp = (e: KeyboardEvent) => {
+    if (e.key === "Escape" && escapeDownAt) {
+      escapeDownAt = 0;
+      if (escapeLongTimer) {
+        window.clearTimeout(escapeLongTimer);
+        escapeLongTimer = null;
+      }
+      if (!escapeLongFired && !isTextInput(e.target)) {
+        if (passthroughMode) {
+          InputRouter.dispatch({ type: "game", action: "menu" });
+        } else {
+          InputRouter.dispatch({ type: "nav", key: "back" });
+        }
+      }
+      return;
+    }
+
     if (passthroughMode) {
       const payload: RawKeyEventPayload = {
         type: "keyup",

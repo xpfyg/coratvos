@@ -1,4 +1,9 @@
-import { isUiSoundEnabled, playWebUiSound } from "../prefs/systemPrefs";
+import {
+  isUiSoundEnabled,
+  playWebUiSound,
+  type PlayTvSoundOptions,
+  type TVSoundKind,
+} from "../prefs/systemPrefs";
 import type {
   AIChatMessage,
   AIConfigSnapshot,
@@ -8,15 +13,22 @@ import type {
   CompanionConfigUpdate,
   CompanionMood,
   CompanionTrigger,
+  DrmAuthStatus,
+  DrmKernelTick,
+  DrmMediaRequest,
   TTSProvider,
   DisplayModeInfo,
   ExternalDriveInfo,
   FallbackVideoDirective,
   GameManifestItem,
+  GamepadLayoutMode,
+  HostChannelLifecycleInfo,
+  HostLifecycleSnapshot,
   InstalledAppEntry,
   NativePlayerTick,
   NetworkDiagnosticsInfo,
   RemoteCommand,
+  RuntimeDepInfo,
   SpeedTestResult,
   SystemLogEntry,
   SystemStatusSnapshot,
@@ -39,11 +51,15 @@ export type {
   FallbackVideoDirective,
   GameManifestItem,
   GamepadButtonName,
+  GamepadLayoutMode,
+  HostChannelLifecycleInfo,
+  HostLifecycleSnapshot,
   InstalledAppEntry,
   NativeAudioTrack,
   NativePlayerTick,
   NetworkDiagnosticsInfo,
   RemoteCommand,
+  RuntimeDepInfo,
   SpeedTestResult,
   SystemLogEntry,
   SystemStatusSnapshot,
@@ -56,6 +72,9 @@ export type {
   CompanionConfigUpdate,
   CompanionMood,
   CompanionTrigger,
+  DrmAuthStatus,
+  DrmKernelTick,
+  DrmMediaRequest,
   TTSProvider
 } from "./types";
 
@@ -63,6 +82,9 @@ interface ElectronCoraHost {
   postMessage: (msg: Record<string, unknown>) => void;
   onRemote?: (fn: (cmd: RemoteCommand) => void) => () => void;
   onPlayerTick?: (fn: (tick: NativePlayerTick) => void) => () => void;
+  onDrmTick?: (fn: (tick: DrmKernelTick) => void) => () => void;
+  onDrmAuth?: (fn: (status: DrmAuthStatus) => void) => () => void;
+  invokeChannelRpc?: (payload: Record<string, unknown>) => Promise<Record<string, unknown>>;
   onLocalFolder?: (fn: (folder: { name: string; path: string }) => void) => () => void;
   onFallbackVideo?: (fn: (dir: FallbackVideoDirective) => void) => () => void;
   onAIEvent?: (fn: (ev: AIStreamEvent) => void) => () => void;
@@ -83,6 +105,8 @@ declare global {
 
 type RemoteListener = (cmd: RemoteCommand) => void;
 type TickListener = (tick: NativePlayerTick) => void;
+type DrmTickListener = (tick: DrmKernelTick) => void;
+type DrmAuthListener = (status: DrmAuthStatus) => void;
 type FolderListener = (folder: { name: string; path: string }) => void;
 type FallbackListener = (dir: FallbackVideoDirective) => void;
 type AIEventListener = (ev: AIStreamEvent) => void;
@@ -90,16 +114,40 @@ type UIRpcHandler = (req: UIRpcRequest) => Promise<unknown> | unknown;
 
 const remoteListeners = new Set<RemoteListener>();
 const tickListeners = new Set<TickListener>();
+const drmTickListeners = new Set<DrmTickListener>();
+const drmAuthListeners = new Set<DrmAuthListener>();
 const folderListeners = new Set<FolderListener>();
 const fallbackListeners = new Set<FallbackListener>();
 const aiEventListeners = new Set<AIEventListener>();
 let uiRpcHandler: UIRpcHandler | null = null;
 
 const emitRemote = (cmd: RemoteCommand) => {
+  if (cmd.type === "ui_sound") {
+    const rawKind = String((cmd as unknown as { kind?: string }).kind || "focus");
+    const kind: TVSoundKind =
+      rawKind === "select" ||
+      rawKind === "back" ||
+      rawKind === "boundary" ||
+      rawKind === "toggle_on" ||
+      rawKind === "toggle_off" ||
+      rawKind === "launch" ||
+      rawKind === "ai"
+        ? rawKind
+        : "focus";
+    const dir = (cmd as unknown as { dir?: PlayTvSoundOptions["dir"] }).dir;
+    NativeBridge.sound(kind, dir ? { dir } : undefined);
+    return;
+  }
   for (const fn of remoteListeners) fn(cmd);
 };
 const emitTick = (tick: NativePlayerTick) => {
   for (const fn of tickListeners) fn(tick);
+};
+const emitDrmTick = (tick: DrmKernelTick) => {
+  for (const fn of drmTickListeners) fn(tick);
+};
+const emitDrmAuth = (status: DrmAuthStatus) => {
+  for (const fn of drmAuthListeners) fn(status);
 };
 const emitFolder = (folder: { name: string; path: string }) => {
   for (const fn of folderListeners) fn(folder);
@@ -120,6 +168,8 @@ if (typeof window !== "undefined") {
 
   window.coraHost?.onRemote?.(emitRemote);
   window.coraHost?.onPlayerTick?.(emitTick);
+  window.coraHost?.onDrmTick?.(emitDrmTick);
+  window.coraHost?.onDrmAuth?.(emitDrmAuth);
   window.coraHost?.onLocalFolder?.(emitFolder);
   window.coraHost?.onFallbackVideo?.(emitFallback);
   window.coraHost?.onAIEvent?.(emitAIEvent);
@@ -157,6 +207,8 @@ export type RemoteScene =
 export interface RemoteSyncParams {
   scene: RemoteScene;
   activeAppName: string;
+  activeGameId?: string | null;
+  gamepadLayout?: GamepadLayoutMode;
   player?: {
     title?: string;
     duration?: number;
@@ -167,15 +219,17 @@ export interface RemoteSyncParams {
   webdavServers?: Array<{ id: string; name: string; baseURL: string; username: string }>;
 }
 
+const videoOpenListeners = new Set<() => void>();
+
 export const NativeBridge = {
-  sound(kind: "focus" | "select" | "back" = "focus") {
+  sound(kind: TVSoundKind = "focus", opts?: PlayTvSoundOptions) {
     if (!isUiSoundEnabled()) return;
-    playWebUiSound(kind);
-    postNative("sound", { kind });
+    playWebUiSound(kind, opts);
+    postNative("sound", opts?.dir ? { kind, dir: opts.dir } : { kind });
   },
 
-  openExternalChannel(channelId: string) {
-    postNative("openExternalChannel", { channelId });
+  openExternalChannel(channelId: string, targetUrl?: string) {
+    postNative("openExternalChannel", targetUrl ? { channelId, targetUrl } : { channelId });
   },
 
   toggleFullscreen() {
@@ -206,7 +260,20 @@ export const NativeBridge = {
   /** 底层 mpv / ffmpeg 硬解播放器 */
   player: {
     open(url: string, authHeader?: string, startSeconds = 0) {
+      for (const fn of videoOpenListeners) {
+        try {
+          fn();
+        } catch {
+          /* ignore */
+        }
+      }
       postNative("nativePlayer.open", { url, authHeader: authHeader || "", startSeconds });
+    },
+    onOpen(fn: () => void): () => void {
+      videoOpenListeners.add(fn);
+      return () => {
+        videoOpenListeners.delete(fn);
+      };
     },
     togglePlay() {
       postNative("nativePlayer.togglePlay");
@@ -231,10 +298,109 @@ export const NativeBridge = {
     }
   },
 
+  /** 版权流媒体第一方 DRM 解码底层画布与官方扫码授权会话 */
+  drm: {
+    open(req: DrmMediaRequest) {
+      for (const fn of videoOpenListeners) {
+        try {
+          fn();
+        } catch {
+          /* ignore */
+        }
+      }
+      postNative("drmPlayer.open", {
+        provider: req.provider,
+        mediaId: req.mediaId,
+        collectionId: req.collectionId || "",
+        quality: req.quality || "fhd",
+        startSeconds: req.startSeconds || 0
+      });
+    },
+    togglePlay() {
+      postNative("drmPlayer.togglePlay");
+    },
+    seek(time: number) {
+      postNative("drmPlayer.seek", { time });
+    },
+    seekDelta(delta: number) {
+      postNative("drmPlayer.seekDelta", { delta });
+    },
+    setRate(rate: number) {
+      postNative("drmPlayer.setRate", { rate });
+    },
+    setQuality(quality: string) {
+      postNative("drmPlayer.setQuality", { quality });
+    },
+    stop() {
+      postNative("drmPlayer.stop");
+    },
+    onTick(fn: DrmTickListener) {
+      drmTickListeners.add(fn);
+      return () => {
+        drmTickListeners.delete(fn);
+      };
+    },
+    async getAuthStatus(provider: string): Promise<DrmAuthStatus> {
+      try {
+        const res = await window.coraHost?.invokeChannelRpc?.({ action: "drm.authStatus", provider });
+        if (res && typeof res === "object") {
+          return {
+            provider,
+            loggedIn: Boolean(res.loggedIn),
+            userId: typeof res.userId === "string" ? res.userId : undefined,
+            nick: typeof res.nick === "string" ? res.nick : undefined,
+            avatar: typeof res.avatar === "string" ? res.avatar : undefined,
+            loginType: typeof res.loginType === "string" ? res.loginType : undefined,
+            vipLabel: typeof res.vipLabel === "string" ? res.vipLabel : undefined
+          };
+        }
+      } catch {
+        /* ignore */
+      }
+      return { provider, loggedIn: false };
+    },
+    async openAuth(provider: string): Promise<{ ok: boolean; error?: string }> {
+      try {
+        const res = await window.coraHost?.invokeChannelRpc?.({ action: "drm.openAuth", provider });
+        if (res && typeof res === "object") {
+          return {
+            ok: Boolean(res.ok),
+            error: typeof res.error === "string" ? res.error : undefined
+          };
+        }
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) };
+      }
+      return { ok: false, error: "当前非 CoraOS 原生宿主环境" };
+    },
+    closeAuth() {
+      postNative("drmPlayer.closeAuth");
+    },
+    async logout(provider: string): Promise<DrmAuthStatus> {
+      try {
+        const res = await window.coraHost?.invokeChannelRpc?.({ action: "drm.logout", provider });
+        if (res && typeof res === "object") {
+          return { provider, loggedIn: Boolean(res.loggedIn) };
+        }
+      } catch {
+        /* ignore */
+      }
+      return { provider, loggedIn: false };
+    },
+    onAuthChange(fn: DrmAuthListener) {
+      drmAuthListeners.add(fn);
+      return () => {
+        drmAuthListeners.delete(fn);
+      };
+    }
+  },
+
   syncRemoteState(params: RemoteSyncParams) {
     postNative("syncState", {
       scene: params.scene,
       activeAppName: params.activeAppName,
+      activeGameId: params.activeGameId ?? null,
+      gamepadLayout: params.gamepadLayout,
       player: params.player || {},
       webdavServers: (params.webdavServers || []).map((s) => ({
         id: s.id,
@@ -259,6 +425,14 @@ export const NativeBridge = {
     },
     openFolder() {
       postNative("openAppsFolder");
+    },
+    async uninstallPackage(appId: string): Promise<{ ok: boolean; error?: string }> {
+      try {
+        const res = await fetch(`/api/apps?id=${encodeURIComponent(appId)}`, { method: "DELETE" });
+        return await res.json();
+      } catch {
+        return { ok: false, error: "卸载请求失败" };
+      }
     }
   },
 
@@ -347,9 +521,18 @@ export const NativeBridge = {
       });
       return res.json();
     },
-    /** 边缘光状态：visible=光环可见（宿主内缩原生频道露出光环），captureInput=系统壳接管键盘输入 */
-    setHudState(state: { visible: boolean; captureInput: boolean }) {
-      postNative("ai.hudState", { open: state.captureInput, visible: state.visible, captureInput: state.captureInput });
+    /** 边缘光状态：由统一系统级 HUD 同步到主窗口与所有原生 Web 频道覆盖层（不再内缩 WebContentsView） */
+    setHudState(state: {
+      visible: boolean;
+      captureInput: boolean;
+      phase?: "idle" | "listening" | "thinking" | "acting" | "speaking" | "error";
+      echo?: string;
+      lineText?: string;
+      showInput?: boolean;
+      needsKey?: boolean;
+      remoteVoice?: string | null;
+    }) {
+      postNative("ai.hudState", { open: state.captureInput, ...state });
     },
     setHudOpen(open: boolean) {
       postNative("ai.hudState", { open, visible: open, captureInput: open });
@@ -374,7 +557,7 @@ export const NativeBridge = {
     }
   },
 
-  /** AI 游戏工坊目录与自定义 JS/HTML5 游戏管理 */
+  /** 游戏工坊目录与自定义 JS/HTML5 游戏管理 */
   games: {
     async list(): Promise<GameManifestItem[]> {
       try {
@@ -387,8 +570,10 @@ export const NativeBridge = {
       }
     },
     async addUrlGame(spec: {
-      title: string;
-      url: string;
+      title?: string;
+      url?: string;
+      htmlContent?: string;
+      fileName?: string;
       subtitle?: string;
       players?: string;
     }): Promise<GameManifestItem[]> {
@@ -397,8 +582,8 @@ export const NativeBridge = {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(spec)
       });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = (await res.json()) as { games?: GameManifestItem[] };
+      const data = (await res.json().catch(() => ({}))) as { games?: GameManifestItem[]; error?: string };
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
       return Array.isArray(data.games) ? data.games : [];
     },
     async removeGame(id: string): Promise<GameManifestItem[]> {
@@ -451,9 +636,17 @@ export const NativeBridge = {
       const res = await fetch("/api/system/bluetooth/scan", { method: "POST" });
       return res.json();
     },
+    async setBluetoothPower(enabled: boolean): Promise<{ ok: boolean; powered?: boolean; error?: string }> {
+      const res = await fetch("/api/system/bluetooth/power", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ enabled })
+      });
+      return res.json();
+    },
     async pairBluetooth(
       mac: string,
-      action: "connect" | "disconnect"
+      action: "connect" | "disconnect" | "unpair"
     ): Promise<{ ok: boolean; error?: string }> {
       const res = await fetch("/api/system/bluetooth/pair", {
         method: "POST",
@@ -574,6 +767,67 @@ export const NativeBridge = {
     async applyUpdate(): Promise<{ ok: boolean; message: string }> {
       const res = await fetch("/api/system/update/apply", { method: "POST" });
       return res.json();
+    },
+    async listDeps(): Promise<RuntimeDepInfo[]> {
+      try {
+        const res = await fetch("/api/system/deps");
+        if (!res.ok) return [];
+        const data = (await res.json()) as { deps?: RuntimeDepInfo[] };
+        return Array.isArray(data.deps) ? data.deps : [];
+      } catch {
+        return [];
+      }
+    },
+    async installDep(id: string): Promise<{
+      ok: boolean;
+      installedIds: string[];
+      failedIds: string[];
+      message: string;
+      deps?: RuntimeDepInfo[];
+    }> {
+      const res = await fetch("/api/system/deps/install", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id })
+      });
+      return res.json();
+    }
+  },
+
+  /** tvOS 应用生命周期与内存水位监控 */
+  lifecycle: {
+    async getSnapshot(): Promise<HostLifecycleSnapshot> {
+      try {
+        const res = await fetch("/api/system/lifecycle");
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.json();
+      } catch {
+        return { channels: [], hostMemoryMB: 0, systemFreeMB: 0, systemTotalMB: 0 };
+      }
+    },
+    async killChannel(channelId: string): Promise<void> {
+      postNative("lifecycle.killChannel", { channelId });
+      try {
+        await fetch("/api/system/lifecycle", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "kill", id: channelId })
+        });
+      } catch {
+        /* ignore in standalone browser */
+      }
+    },
+    async killAllChannels(): Promise<void> {
+      postNative("lifecycle.killAll");
+      try {
+        await fetch("/api/system/lifecycle", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "kill_all" })
+        });
+      } catch {
+        /* ignore */
+      }
     }
   },
 
@@ -620,6 +874,44 @@ export const NativeBridge = {
       });
     } catch {
       /* 浏览器调试环境无原生服务 */
+    }
+  },
+
+  /** 通用每应用独立宿主持久化存储（/api/app-store/:appId） */
+  appStore: {
+    async load(appId: string): Promise<Record<string, unknown>> {
+      const cleanId = appId.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 64);
+      if (!cleanId) return {};
+      try {
+        const res = await fetch(`/api/app-store/${encodeURIComponent(cleanId)}`);
+        if (!res.ok) return {};
+        const data = (await res.json()) as unknown;
+        return data && typeof data === "object" && !Array.isArray(data) ? (data as Record<string, unknown>) : {};
+      } catch {
+        return {};
+      }
+    },
+    async save(appId: string, payload: Record<string, unknown>): Promise<void> {
+      const cleanId = appId.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 64);
+      if (!cleanId) return;
+      try {
+        await fetch(`/api/app-store/${encodeURIComponent(cleanId)}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload)
+        });
+      } catch {
+        /* 浏览器调试环境无原生服务 */
+      }
+    },
+    async clear(appId: string): Promise<void> {
+      const cleanId = appId.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 64);
+      if (!cleanId) return;
+      try {
+        await fetch(`/api/app-store/${encodeURIComponent(cleanId)}`, { method: "DELETE" });
+      } catch {
+        /* 浏览器调试环境无原生服务 */
+      }
     }
   },
 

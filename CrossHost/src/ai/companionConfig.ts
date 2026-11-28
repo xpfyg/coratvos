@@ -83,14 +83,33 @@ export class CompanionConfigStore {
         parsed = {};
       }
     }
+    const envMimoKey = (process.env.MIMO_API_KEY || process.env.MIMO_TTS_API_KEY || "").trim();
+    const envDoubaoId = (process.env.DOUBAO_TTS_APPID || "").trim();
+    const envDoubaoToken = (process.env.DOUBAO_TTS_TOKEN || "").trim();
+    const envTtsProvider = (process.env.CORA_TTS_PROVIDER || "").trim();
+    const defaultTtsProvider: TTSProvider =
+      envTtsProvider === "mimo" || envTtsProvider === "doubao" || envTtsProvider === "off"
+        ? envTtsProvider
+        : envMimoKey
+          ? "mimo"
+          : envDoubaoId && envDoubaoToken
+            ? "doubao"
+            : DEFAULTS.ttsProvider;
     this.config = this.merge(
       {
         ...DEFAULTS,
-        mimo: { ...DEFAULTS.mimo, apiKey: process.env.MIMO_API_KEY || "" },
+        ttsProvider: defaultTtsProvider,
+        mimo: {
+          ...DEFAULTS.mimo,
+          baseURL: (process.env.MIMO_BASE_URL || DEFAULTS.mimo.baseURL).trim(),
+          apiKey: envMimoKey,
+          model: (process.env.MIMO_TTS_MODEL || DEFAULTS.mimo.model).trim(),
+          voice: (process.env.MIMO_TTS_VOICE || DEFAULTS.mimo.voice).trim()
+        },
         doubao: {
           ...DEFAULTS.doubao,
-          appId: process.env.DOUBAO_TTS_APPID || "",
-          accessToken: process.env.DOUBAO_TTS_TOKEN || ""
+          appId: envDoubaoId,
+          accessToken: envDoubaoToken
         }
       },
       parsed as Record<string, unknown>

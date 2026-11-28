@@ -1,0 +1,26 @@
+SPDX-License-Identifier: GPL-3.0-or-later
+
+CoraOS — Cross-Platform AI-Native Smart TV & Media Center OS
+Copyright (C) 2026 CoraOS Contributors
+
+This program is dual-licensed:
+
+1. Open-Source License (GNU GPLv3 or later)
+   You may redistribute and/or modify the open-core components (CrossHost,
+   TVWebUI, RemoteWeb, and @cora/sdk) under the terms of the GNU General Public
+   License as published by the Free Software Foundation, either version 3 of
+   the License, or (at your option) any later version.
+
+   The complete text of the GNU General Public License v3.0 is available at:
+   https://www.gnu.org/licenses/gpl-3.0.txt
+
+   This program is distributed in the hope that it will be useful,
+   but WITHOUT ANY WARRANTY; without even the implied warranty of
+   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+
+2. Commercial OEM & Enterprise License
+   If you wish to pre-install CoraOS on commercial hardware (e.g., Mini-PCs,
+   set-top boxes, smart displays), distribute proprietary forks without
+   complying with GPLv3 source-disclosure requirements, or integrate white-label
+   branding, please obtain a Commercial License as described in
+   COMMERCIAL_LICENSE.md.

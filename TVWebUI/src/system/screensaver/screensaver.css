@@ -1,0 +1,217 @@
+.tv-screensaver {
+  position: fixed;
+  inset: 0;
+  z-index: 500;
+  background: #020307;
+  overflow: hidden;
+  cursor: none;
+  user-select: none;
+}
+
+.tv-ss-stage {
+  position: absolute;
+  inset: 0;
+}
+
+/* ==================== Aerial & Gallery Ken Burns Backdrop ==================== */
+.tv-ss-backdrop {
+  position: absolute;
+  inset: -4%;
+  overflow: hidden;
+}
+
+.tv-ss-backdrop-media {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  animation: tvss-kenburns 28s ease-in-out infinite alternate;
+  will-change: transform;
+}
+
+@keyframes tvss-kenburns {
+  0% {
+    transform: scale(1.02) translate3d(0, 0, 0);
+  }
+  100% {
+    transform: scale(1.13) translate3d(-1.8%, -1.4%, 0);
+  }
+}
+
+.tv-ss-vignette {
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(180deg, rgba(0, 0, 0, 0.25) 0%, rgba(0, 0, 0, 0) 28%, rgba(0, 0, 0, 0.14) 64%, rgba(0, 0, 0, 0.72) 100%),
+    radial-gradient(ellipse 85% 75% at 50% 45%, transparent 50%, rgba(0, 0, 0, 0.42) 100%);
+  pointer-events: none;
+}
+
+/* ==================== Bottom-Left Location & Meta ==================== */
+.tv-ss-caption-wrap {
+  position: absolute;
+  left: var(--safe-x);
+  bottom: var(--safe-y);
+  z-index: 4;
+  max-width: calc(920 * var(--u));
+  display: flex;
+  flex-direction: column;
+  gap: calc(8 * var(--u));
+  text-shadow: 0 calc(4 * var(--u)) calc(24 * var(--u)) rgba(0, 0, 0, 0.65);
+}
+
+.tv-ss-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(8 * var(--u));
+  font-size: calc(20 * var(--u));
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.72);
+}
+
+.tv-ss-loc-title {
+  font-size: calc(44 * var(--u));
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.12;
+  color: rgba(255, 255, 255, 0.96);
+}
+
+.tv-ss-loc-sub {
+  font-size: calc(23 * var(--u));
+  color: rgba(255, 255, 255, 0.68);
+}
+
+/* ==================== Bottom-Right Clock (Aerial / Gallery) ==================== */
+.tv-ss-corner-clock {
+  position: absolute;
+  right: var(--safe-x);
+  bottom: var(--safe-y);
+  z-index: 4;
+  text-align: right;
+  text-shadow: 0 calc(6 * var(--u)) calc(28 * var(--u)) rgba(0, 0, 0, 0.7);
+}
+
+.tv-ss-corner-time {
+  font-size: calc(96 * var(--u));
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  line-height: 0.98;
+  color: rgba(255, 255, 255, 0.94);
+  font-variant-numeric: tabular-nums;
+}
+
+.tv-ss-corner-date {
+  margin-top: calc(10 * var(--u));
+  font-size: calc(25 * var(--u));
+  color: rgba(255, 255, 255, 0.74);
+  font-weight: 500;
+}
+
+/* ==================== Centered Clock (Aurora / OLED Minimal) ==================== */
+.tv-ss-center-stage {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+}
+
+.tv-screensaver.is-minimal {
+  background: #000000;
+}
+
+.tv-ss-minimal-time {
+  font-size: calc(188 * var(--u));
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  line-height: 1;
+  color: rgba(255, 255, 255, 0.88);
+  font-variant-numeric: tabular-nums;
+}
+
+.tv-ss-minimal-date {
+  font-size: calc(30 * var(--u));
+  color: rgba(255, 255, 255, 0.48);
+  margin-top: calc(10 * var(--u));
+}
+
+/* ==================== Theme Pill & Hint ==================== */
+.tv-ss-theme-toast {
+  position: absolute;
+  top: var(--safe-y);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 8;
+  display: inline-flex;
+  align-items: center;
+  gap: calc(10 * var(--u));
+  padding: calc(12 * var(--u)) calc(26 * var(--u));
+  border-radius: 999px;
+  background: rgba(24, 24, 30, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  backdrop-filter: blur(28px);
+  color: #ffffff;
+  font-size: calc(23 * var(--u));
+  font-weight: 600;
+  box-shadow: 0 calc(16 * var(--u)) calc(42 * var(--u)) rgba(0, 0, 0, 0.55);
+}
+
+/* ==================== Now Playing Glass Pill ==================== */
+.tv-ss-now-playing {
+  position: absolute;
+  top: var(--safe-y);
+  right: var(--safe-x);
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: calc(16 * var(--u));
+  padding: calc(12 * var(--u)) calc(22 * var(--u)) calc(12 * var(--u)) calc(12 * var(--u));
+  border-radius: calc(22 * var(--u));
+  background: rgba(20, 22, 28, 0.62);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  backdrop-filter: blur(28px);
+  max-width: calc(460 * var(--u));
+}
+
+.tv-ss-np-cover {
+  width: calc(64 * var(--u));
+  height: calc(64 * var(--u));
+  border-radius: calc(14 * var(--u));
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.12);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  color: #ffffff;
+}
+
+.tv-ss-np-cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.tv-ss-np-meta {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: calc(4 * var(--u));
+}
+
+.tv-ss-np-title {
+  font-size: calc(24 * var(--u));
+  font-weight: 650;
+  color: #ffffff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tv-ss-np-artist {
+  font-size: calc(20 * var(--u));
+  color: rgba(255, 255, 255, 0.65);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

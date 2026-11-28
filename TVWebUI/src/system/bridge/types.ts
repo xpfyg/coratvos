@@ -34,7 +34,13 @@ export type GamepadButtonName =
   | "start"
   | "select"
   | "l1"
-  | "r1";
+  | "r1"
+  | "l2"
+  | "r2"
+  | "l3"
+  | "r3";
+
+export type GamepadLayoutMode = "classic" | "fps";
 
 export interface ConnectedPlayerInfo {
   playerIndex: number;
@@ -50,6 +56,8 @@ export interface GameManifestItem {
   genre?: string;
   players?: string;
   url: string;
+  sourceUrl?: string;
+  localized?: boolean;
   cover?: string;
   tint?: string;
   controlsHint?: string;
@@ -220,9 +228,30 @@ export interface UpdateCheckResult {
   message: string;
 }
 
+export interface RuntimeDepInfo {
+  id: string;
+  name: string;
+  description: string;
+  required: boolean;
+  installed: boolean;
+  canAutoInstall: boolean;
+  packageManager: string | null;
+  binaryPath: string | null;
+  version: string | null;
+  installHint: string;
+}
+
+export type SystemLocaleSetting = "auto" | "zh-CN" | "zh-TW" | "en" | "ja";
+export type ResolvedLocale = "zh-CN" | "zh-TW" | "en" | "ja";
+export type CommercialEdition = "community" | "pro";
+
+export type ScreensaverStyle = "aerial" | "gallery" | "aurora" | "minimal" | "cosmos";
+
 export interface TVSystemPrefs {
+  language?: SystemLocaleSetting;
   overscanScale: number;
   screensaverMinutes: number;
+  screensaverStyle: ScreensaverStyle;
   autoSleepMinutes: number;
   uiSoundEnabled: boolean;
   reduceMotion: boolean;
@@ -243,6 +272,16 @@ export interface TVSystemPrefs {
   activeProfileId: string;
   pinCode: string;
   pinLockSettings: boolean;
+  /** Commercial Open-Core licensing & Pro entitlement fields */
+  licenseKey?: string;
+  proTrialStartedAt?: number;
+  devProPreview?: boolean;
+  /** 用户通过应用商店移出桌面的外部应用 ID 列表（系统应用不可卸载） */
+  uninstalledExternalAppIds?: string[];
+  /** 主屏幕首行 Dock 系统应用顺序 */
+  dockAppOrder?: string[];
+  /** 主屏幕外部应用网格顺序 */
+  externalAppOrder?: string[];
 }
 
 export interface SystemStorageInfo {
@@ -284,13 +323,46 @@ export interface SystemStatusSnapshot {
   };
   bluetooth: {
     supported: boolean;
-    devices: Array<{ mac: string; name: string; connected: boolean; paired: boolean }>;
+    powered?: boolean;
+    canControl?: boolean;
+    controllerAddress?: string;
+    devices: Array<{
+      mac: string;
+      name: string;
+      connected: boolean;
+      paired: boolean;
+      kind?: "audio" | "gamepad" | "keyboard" | "mouse" | "phone" | "other";
+      rssi?: number;
+      battery?: number;
+    }>;
   };
   cecSupported: boolean;
   openAtLogin?: boolean;
   networkInfo?: NetworkDiagnosticsInfo;
   storage?: SystemStorageInfo;
   prefs?: Partial<TVSystemPrefs>;
+}
+
+export interface HostChannelLifecycleInfo {
+  id: string;
+  title: string;
+  badge: string;
+  accentHex: string;
+  secondaryHex: string;
+  scene: string;
+  state: "active" | "suspended";
+  memoryMB: number;
+  lastActiveAt: number;
+  snapshotDataUrl: string | null;
+  url: string;
+}
+
+export interface HostLifecycleSnapshot {
+  channels: HostChannelLifecycleInfo[];
+  hostMemoryMB: number;
+  systemFreeMB: number;
+  systemTotalMB: number;
+  lowMemory?: boolean;
 }
 
 export interface FallbackVideoDirective {
@@ -301,6 +373,42 @@ export interface FallbackVideoDirective {
   delta?: number;
   rate?: number;
   active?: boolean;
+}
+
+export interface DrmMediaRequest {
+  provider: string;
+  mediaId: string;
+  collectionId?: string;
+  quality?: string;
+  startSeconds?: number;
+  extra?: Record<string, unknown>;
+}
+
+export interface DrmKernelTick {
+  isActive: boolean;
+  provider: string | null;
+  mediaId: string | null;
+  isPlaying: boolean;
+  isBuffering: boolean;
+  currentTime: number;
+  duration: number;
+  playbackRate: number;
+  activeQuality: string;
+  qualities: Array<{ id: string; label: string; vipOnly?: boolean }>;
+  isPreview: boolean;
+  previewDurationSec: number;
+  ended: boolean;
+  error?: string | null;
+}
+
+export interface DrmAuthStatus {
+  provider: string;
+  loggedIn: boolean;
+  userId?: string;
+  nick?: string;
+  avatar?: string;
+  loginType?: string;
+  vipLabel?: string;
 }
 
 /**
@@ -325,7 +433,11 @@ export interface RemoteCommand {
   playerIndex?: number;
   button?: string;
   pressed?: boolean;
-  axes?: [number, number];
+  axes?: number[];
+  rightAxes?: [number, number];
+  target?: string;
+  moveMode?: "wasd" | "arrows" | "pad";
+  lookMode?: "mouse" | "rstick";
   gameId?: string;
   url?: string;
   stringValue?: string;

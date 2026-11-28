@@ -28,6 +28,7 @@
         <span class="conn-chevron">▾</span>
       </button>
       <div class="top-actions">
+        <button class="icon-circle-btn" id="btn-lang-cycle" aria-label="Language" style="font-size:12px;font-weight:700;">简</button>
         <button class="icon-circle-btn" id="btn-open-search" aria-label="搜索与输入">
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round">
             <circle cx="11" cy="11" r="7"></circle>
@@ -50,11 +51,11 @@
 
     <!-- Mode Segmented Control -->
     <nav class="mode-tabs" role="tablist">
-      <button class="mode-tab active" data-mode="remote">遥控器</button>
-      <button class="mode-tab" data-mode="ai">✦ Cora</button>
-      <button class="mode-tab" data-mode="gamepad">手柄</button>
-      <button class="mode-tab" data-mode="trackpad">触控板</button>
-      <button class="mode-tab" data-mode="apps">应用频道</button>
+      <button class="mode-tab active" data-mode="remote" data-i18n="tab.remote">遥控器</button>
+      <button class="mode-tab" data-mode="ai" data-i18n="tab.ai">✦ Cora</button>
+      <button class="mode-tab" data-mode="gamepad" data-i18n="tab.gamepad">手柄</button>
+      <button class="mode-tab" data-mode="trackpad" data-i18n="tab.trackpad">触控板</button>
+      <button class="mode-tab" data-mode="apps" data-i18n="tab.apps">应用频道</button>
     </nav>
 
     <!-- ==================== VIEW 1: APPLE TV REMOTE ==================== -->
@@ -67,14 +68,14 @@
           <span class="pad-dot left"></span>
           <span class="pad-dot right"></span>
           <div class="pad-center-ring">
-            <span class="pad-hint" id="pad-hint">轻扫选片 · 点击确认</span>
+            <span class="pad-hint" id="pad-hint" data-i18n="remote.padHint">轻扫选片 · 点击确认</span>
           </div>
           <div class="pad-ripple" id="pad-ripple"></div>
         </div>
 
-        <div class="scroll-wheel" id="scroll-wheel" title="上下滑动丝滑滚屏">
+        <div class="scroll-wheel" id="scroll-wheel" title="Scroll">
           <div class="wheel-grip"></div>
-          <span class="wheel-label">滚轮</span>
+          <span class="wheel-label" data-i18n="remote.wheel">滚轮</span>
           <div class="wheel-grip"></div>
         </div>
       </section>
@@ -86,19 +87,29 @@
 
       <!-- Classic Ergonomic Hardware Button Grid -->
       <section class="hardware-keys">
+        <div class="key-row">
+          <button class="voice-btn" id="btn-voice-remote" aria-label="Cora Voice">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="9" y="3" width="6" height="11" rx="3"></rect>
+              <path d="M5.5 11a6.5 6.5 0 0 0 13 0"></path>
+              <line x1="12" y1="17.5" x2="12" y2="21"></line>
+            </svg>
+            <span id="voice-btn-label" data-i18n="remote.voiceHold">按住说话 · Cora</span>
+          </button>
+        </div>
         <div class="key-row two-col">
           <button class="hw-btn" data-cmd="back">
             <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
               <polyline points="15 18 9 12 15 6"></polyline>
             </svg>
-            <span>返回</span>
+            <span data-i18n="remote.back">返回</span>
           </button>
           <button class="hw-btn" data-cmd="home">
             <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
               <rect x="3" y="4" width="18" height="13" rx="2.5"></rect>
               <line x1="8" y1="21" x2="16" y2="21"></line>
             </svg>
-            <span>桌面</span>
+            <span data-i18n="remote.home">桌面</span>
           </button>
         </div>
 
@@ -107,7 +118,7 @@
             <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor">
               <path d="M6 5l9 7-9 7V5zm10 0h2.8v14H16V5z"></path>
             </svg>
-            <span>播放/暂停</span>
+            <span data-i18n="remote.playPause">播放/暂停</span>
           </button>
 
           <button class="hw-btn round-tall" data-cmd="mute">
@@ -116,13 +127,13 @@
               <line x1="22" y1="9" x2="16" y2="15"></line>
               <line x1="16" y1="9" x2="22" y2="15"></line>
             </svg>
-            <span id="mute-label">静音</span>
+            <span id="mute-label" data-i18n="remote.mute">静音</span>
           </button>
 
           <div class="volume-rocker">
-            <button class="vol-half" data-cmd="volume_up" aria-label="音量加">＋</button>
+            <button class="vol-half" data-cmd="volume_up" aria-label="Volume Up">＋</button>
             <div class="vol-divider"><span id="vol-percent">50%</span></div>
-            <button class="vol-half" data-cmd="volume_down" aria-label="音量减">－</button>
+            <button class="vol-half" data-cmd="volume_down" aria-label="Volume Down">－</button>
           </div>
         </div>
       </section>
@@ -132,82 +143,65 @@
     <main class="view-pane" id="view-trackpad">
       <div class="trackpad-surface" id="trackpad-surface">
         <div class="trackpad-watermark">
-          <div class="tp-title">高精无线触控板</div>
-          <div class="tp-sub">单指移动光标 · 轻点左键 · 双指丝滑滚屏</div>
+          <div class="tp-title" data-i18n="tp.title">高精无线触控板</div>
+          <div class="tp-sub" data-i18n="tp.sub">单指移动光标 · 轻点左键 · 双指丝滑滚屏</div>
         </div>
       </div>
       <div class="trackpad-buttons">
-        <button class="hw-btn" id="tp-left-click">左键单击</button>
-        <button class="hw-btn" id="tp-double-click">双击打开</button>
-        <button class="hw-btn" id="tp-right-click">右键菜单</button>
+        <button class="hw-btn" id="tp-left-click" data-i18n="tp.left">左键单击</button>
+        <button class="hw-btn" id="tp-double-click" data-i18n="tp.double">双击打开</button>
+        <button class="hw-btn" id="tp-right-click" data-i18n="tp.right">右键菜单</button>
       </div>
       <div class="trackpad-Quickbar">
-        <button class="chip-btn" data-cmd="back">Esc 返回</button>
-        <button class="chip-btn" id="tp-browser-back">⌘[ 网页后退</button>
-        <button class="chip-btn" id="tp-space">空格暂停</button>
-        <button class="chip-btn" id="tp-keyboard">⌨️ 键盘打字</button>
+        <button class="chip-btn" data-cmd="back" data-i18n="tp.back">Esc 返回</button>
+        <button class="chip-btn" id="tp-browser-back" data-i18n="tp.webBack">⌘[ 网页后退</button>
+        <button class="chip-btn" id="tp-space" data-i18n="tp.space">空格暂停</button>
+        <button class="chip-btn" id="tp-keyboard" data-i18n="tp.kb">⌨️ 键盘打字</button>
       </div>
     </main>
 
     <!-- ==================== VIEW 3: CHANNELS & INSTALLED APPS ==================== -->
     <main class="view-pane scrollable" id="view-apps">
       <div class="section-block">
-        <div class="section-header">流媒体大屏频道</div>
+        <div class="section-header" data-i18n="apps.channels">流媒体大屏频道</div>
         <div class="channel-list" id="remote-channels-list"></div>
       </div>
       <div class="section-block">
-        <div class="section-header">本机已装影音应用</div>
+        <div class="section-header" data-i18n="apps.installed">本机已装影音应用</div>
         <div class="app-grid" id="remote-apps-grid"></div>
       </div>
     </main>
 
-    <!-- ==================== VIEW 4: WIRELESS MULTIPLAYER GAMEPAD ==================== -->
+    <!-- ==================== VIEW 4: WIRELESS CUSTOMIZABLE GAMEPAD ==================== -->
     <main class="view-pane" id="view-gamepad">
-      <div class="gp-shoulders">
-        <button class="gp-shoulder-btn" data-gpbtn="l1">L1</button>
-        <div class="gp-meta-strip">
-          <span class="gp-player-pill" id="gp-player-badge">P1 手柄</span>
-          <button class="gp-mini-btn" data-gpbtn="select">SELECT</button>
-          <button class="gp-mini-btn" data-gpbtn="start">START</button>
-          <button class="gp-mini-btn" id="gp-btn-menu">菜单</button>
+      <div class="gp-topbar">
+        <div class="gp-topbar-left">
+          <span class="gp-player-pill" id="gp-player-badge">P1</span>
+          <span class="gp-game-name" id="gp-game-name">Game</span>
+          <span class="gp-save-badge" id="gp-save-badge">FPS</span>
         </div>
-        <button class="gp-shoulder-btn" data-gpbtn="r1">R1</button>
-      </div>
-
-      <div class="gp-arena">
-        <div class="gp-stick-zone">
-          <div class="gp-stick-base" id="gp-stick-base">
-            <div class="gp-stick-ring"></div>
-            <div class="gp-stick-knob" id="gp-stick-knob"></div>
-          </div>
-          <div class="gp-zone-hint">摇杆 / 方向</div>
-        </div>
-
-        <div class="gp-center-actions">
-          <button class="gp-mini-btn" data-cmd="back">返回</button>
-          <button class="gp-mini-btn" data-cmd="home">桌面</button>
-        </div>
-
-        <div class="gp-buttons-zone">
-          <div class="gp-diamond" id="gp-diamond">
-            <button class="gp-btn gp-y" data-gpbtn="y">Y</button>
-            <button class="gp-btn gp-x" data-gpbtn="x">X</button>
-            <button class="gp-btn gp-b" data-gpbtn="b">B</button>
-            <button class="gp-btn gp-a" data-gpbtn="a">A</button>
-          </div>
-          <div class="gp-zone-hint">动作按键（支持滑键双按）</div>
+        <div class="gp-topbar-actions">
+          <button class="gp-mini-btn hidden" id="gp-btn-add" data-i18n="gp.addBtn">+ 新增键</button>
+          <button class="gp-mini-btn" id="gp-btn-gyro" data-i18n="gp.gyroOff">陀螺仪:关</button>
+          <button class="gp-mini-btn" id="gp-btn-edit" data-i18n="gp.edit">自定义映射</button>
+          <button class="gp-mini-btn" id="gp-btn-presets" data-i18n="gp.presets">预设</button>
+          <button class="gp-mini-btn" id="gp-btn-menu" data-i18n="gp.menu">菜单</button>
+          <button class="gp-mini-btn" data-cmd="home" data-i18n="gp.home">桌面</button>
         </div>
       </div>
+
+      <div class="gp-hud-arena" id="gp-hud-arena"></div>
+      <div class="gp-editor-bar hidden" id="gp-editor-bar"></div>
     </main>
 
     <!-- ==================== VIEW 5: CORA AI AGENT & KEY CONFIG ==================== -->
     <main class="view-pane" id="view-ai">
       <div class="ai-remote-top">
-        <span class="ai-status-text" id="ai-remote-status">正在读取 Cora 状态…</span>
+        <span class="ai-status-text" id="ai-remote-status" data-i18n="ai.loading">正在读取 Cora 状态…</span>
         <div class="ai-top-btns">
-          <button class="chip-btn" id="btn-ai-toggle-hud">📺 电视浮层</button>
-          <button class="chip-btn" id="btn-ai-watch-along">🍿 陪看</button>
-          <button class="chip-btn" id="btn-ai-toggle-key">🔑 配置 Key</button>
+          <button class="chip-btn" id="btn-ai-toggle-hud" data-i18n="ai.tvHud">📺 电视浮层</button>
+          <button class="chip-btn" id="btn-ai-watch-along" data-i18n="ai.watchAlong">🍿 陪看</button>
+          <button class="chip-btn" id="btn-ai-toggle-key" data-i18n="ai.configKey">🔑 配置 Key</button>
         </div>
       </div>
 
@@ -233,21 +227,52 @@
       </section>
 
       <div class="ai-chat-feed" id="ai-chat-feed">
-        <div class="ai-empty-tip">直接在手机上输入或语音转文字，让 Cora 操作电视应用、找片、写游戏或执行 CLI 命令。</div>
+        <div class="ai-empty-tip" data-i18n="ai.empty">直接在手机上输入或语音转文字，让 Cora 操作电视应用、找片、控播或执行 CLI 命令。</div>
       </div>
 
       <div class="ai-quick-chips">
-        <button class="chip-btn" data-aiprompt="看看现在电视画面里是什么">👁️ 看当前画面</button>
-        <button class="chip-btn" data-aiprompt="看看电视上有哪些应用和电影">🎬 查片库与应用</button>
-        <button class="chip-btn" data-aiprompt="打开哔哩哔哩搜科技评测">📺 B站搜视频</button>
-        <button class="chip-btn" data-aiprompt="往 Cora 看板加一张周末观影清单">📋 记到看板</button>
+        <button class="chip-btn" data-aiprompt="看看现在电视画面里是什么">👁️ Screen</button>
+        <button class="chip-btn" data-aiprompt="看看电视上有哪些应用和电影">🎬 Library</button>
+        <button class="chip-btn" data-aiprompt="打开哔哩哔哩搜科技评测">📺 Bilibili</button>
+        <button class="chip-btn" data-aiprompt="往 Cora 看板加一张周末观影清单">📋 Board</button>
       </div>
 
       <form class="ai-composer" id="ai-chat-form">
-        <input type="text" id="ai-chat-input" placeholder="对 Cora 下达指令…" autocomplete="off" />
-        <button type="submit" class="primary-pill-btn">发送</button>
+        <button type="button" class="ai-mic-btn" id="btn-voice-ai" aria-label="Voice">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="9" y="3" width="6" height="11" rx="3"></rect>
+            <path d="M5.5 11a6.5 6.5 0 0 0 13 0"></path>
+            <line x1="12" y1="17.5" x2="12" y2="21"></line>
+          </svg>
+        </button>
+        <input type="text" id="ai-chat-input" data-i18n-placeholder="ai.placeholder" placeholder="对 Cora 下达指令…" autocomplete="off" />
+        <button type="submit" class="primary-pill-btn" data-i18n="ai.send">发送</button>
       </form>
     </main>
+  </div>
+
+  <!-- ==================== VOICE: LIVE LISTENING OVERLAY ==================== -->
+  <div class="voice-overlay hidden" id="voice-overlay" aria-live="polite">
+    <div class="voice-orb" id="voice-orb"><span></span><span></span></div>
+    <div class="voice-transcript" id="voice-transcript">正在聆听…</div>
+    <div class="voice-hint" id="voice-hint">松开发送 · 上滑取消</div>
+  </div>
+
+  <!-- ==================== VOICE: KEYBOARD DICTATION FALLBACK ==================== -->
+  <div class="sheet-backdrop hidden" id="dictation-sheet">
+    <div class="bottom-sheet">
+      <div class="sheet-header">
+        <span>对 Cora 说</span>
+        <button class="sheet-close" id="dictation-cancel" type="button">取消</button>
+      </div>
+      <form id="dictation-form" class="sheet-form">
+        <textarea id="dictation-input" rows="3" placeholder="点键盘上的 🎤 开始说话…" autocomplete="off"></textarea>
+        <div class="dictation-tip" id="dictation-tip">
+          文字会实时同步到电视。若键盘没有 🎤，请在「设置 › 通用 › 键盘」开启听写。
+        </div>
+        <button type="submit" class="primary-pill-btn">发送给 Cora</button>
+      </form>
+    </div>
   </div>
 
   <!-- ==================== MODAL: SEARCH / TEXT / URL ==================== -->
@@ -281,6 +306,20 @@
         <button class="sheet-close" data-close="power-sheet">取消</button>
       </div>
       <div class="power-actions-list">
+        <button class="power-item" data-cmd="multitask">
+          <span class="p-icon">❐</span>
+          <div class="p-text">
+            <strong>多任务后台与内存清理</strong>
+            <small>查看后台驻留应用 · 上滑卡片彻底退出释放内存</small>
+          </div>
+        </button>
+        <button class="power-item" data-cmd="kill_active">
+          <span class="p-icon">✕</span>
+          <div class="p-text">
+            <strong>强制退出当前应用</strong>
+            <small>彻底销毁当前前台应用并立即返回 CoraOS 桌面</small>
+          </div>
+        </button>
         <button class="power-item" data-cmd="home">
           <span class="p-icon">🏠</span>
           <div class="p-text">
@@ -352,6 +391,19 @@
     </div>
   </div>
 
+  <!-- ==================== MODAL: CUSTOM GAMEPAD SETTINGS ==================== -->
+  <div class="sheet-backdrop hidden" id="gp-settings-sheet">
+    <div class="bottom-sheet">
+      <div class="sheet-header">
+        <span>手柄与滑屏映射设置</span>
+        <button class="sheet-close" data-close="gp-settings-sheet">完成</button>
+      </div>
+      <div class="gp-settings-body" id="gp-settings-body"></div>
+    </div>
+  </div>
+
+  <script src="/i18n.js"></script>
+  <script src="/gameController.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

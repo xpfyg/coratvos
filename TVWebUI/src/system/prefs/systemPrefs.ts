@@ -1,5 +1,13 @@
 import { useCallback, useSyncExternalStore } from "react";
-import type { TVSystemPrefs, TVUserProfile } from "../bridge/types";
+import type { ScreensaverStyle, SystemLocaleSetting, TVSystemPrefs, TVUserProfile } from "../bridge/types";
+import {
+  getSoundPlaySeq,
+  playTvSound,
+  type PlayTvSoundOptions,
+  type TVSoundKind,
+} from "../sound/tvSoundEngine";
+
+export { getSoundPlaySeq, type PlayTvSoundOptions, type TVSoundKind, type ScreensaverStyle, type SystemLocaleSetting };
 
 export const SYSTEM_PREFS_STORAGE_KEY = "coraos_system_prefs_v1";
 const LEGACY_PREFS_STORAGE_KEY = "mactv_system_prefs_v1";
@@ -10,8 +18,10 @@ export const DEFAULT_PROFILES: TVUserProfile[] = [
 ];
 
 export const DEFAULT_SYSTEM_PREFS: TVSystemPrefs = {
+  language: "auto",
   overscanScale: 1,
   screensaverMinutes: 5,
+  screensaverStyle: "aerial",
   autoSleepMinutes: 0,
   uiSoundEnabled: true,
   reduceMotion: false,
@@ -31,7 +41,13 @@ export const DEFAULT_SYSTEM_PREFS: TVSystemPrefs = {
   profiles: DEFAULT_PROFILES,
   activeProfileId: "default",
   pinCode: "",
-  pinLockSettings: false
+  pinLockSettings: false,
+  licenseKey: "",
+  proTrialStartedAt: 0,
+  devProPreview: false,
+  uninstalledExternalAppIds: [],
+  dockAppOrder: [],
+  externalAppOrder: []
 };
 
 function clamp(n: number, min: number, max: number): number {
@@ -86,9 +102,42 @@ export function normalizeSystemPrefs(raw?: unknown): TVSystemPrefs {
   const rawPin = typeof r.pinCode === "string" ? r.pinCode.trim() : "";
   const pinCode = /^\d{4}$/.test(rawPin) ? rawPin : "";
 
+  const rawLanguage = r.language;
+  const language: SystemLocaleSetting =
+    rawLanguage === "auto" ||
+    rawLanguage === "zh-CN" ||
+    rawLanguage === "zh-TW" ||
+    rawLanguage === "en" ||
+    rawLanguage === "ja"
+      ? rawLanguage
+      : DEFAULT_SYSTEM_PREFS.language!;
+
+  const rawScreensaverStyle = r.screensaverStyle;
+  const screensaverStyle: ScreensaverStyle =
+    rawScreensaverStyle === "aerial" ||
+    rawScreensaverStyle === "gallery" ||
+    rawScreensaverStyle === "aurora" ||
+    rawScreensaverStyle === "minimal" ||
+    rawScreensaverStyle === "cosmos"
+      ? rawScreensaverStyle
+      : DEFAULT_SYSTEM_PREFS.screensaverStyle;
+
+  const normalizeIdList = (rawList: unknown): string[] =>
+    Array.isArray(rawList)
+      ? Array.from(
+          new Set(
+            rawList
+              .filter((x): x is string => typeof x === "string" && x.trim().length > 0)
+              .map((x) => x.trim())
+          )
+        )
+      : [];
+
   return {
+    language,
     overscanScale: Number(clamp(rawOverscan, 0.9, 1).toFixed(2)),
     screensaverMinutes: Math.max(0, Math.round(rawScreensaver)),
+    screensaverStyle,
     autoSleepMinutes: Math.max(0, Math.round(rawSleep)),
     uiSoundEnabled: typeof r.uiSoundEnabled === "boolean" ? r.uiSoundEnabled : DEFAULT_SYSTEM_PREFS.uiSoundEnabled,
     reduceMotion: typeof r.reduceMotion === "boolean" ? r.reduceMotion : DEFAULT_SYSTEM_PREFS.reduceMotion,
@@ -108,7 +157,16 @@ export function normalizeSystemPrefs(raw?: unknown): TVSystemPrefs {
     profiles,
     activeProfileId,
     pinCode,
-    pinLockSettings: typeof r.pinLockSettings === "boolean" ? r.pinLockSettings : DEFAULT_SYSTEM_PREFS.pinLockSettings
+    pinLockSettings: typeof r.pinLockSettings === "boolean" ? r.pinLockSettings : DEFAULT_SYSTEM_PREFS.pinLockSettings,
+    licenseKey: typeof r.licenseKey === "string" ? r.licenseKey.trim().toUpperCase() : "",
+    proTrialStartedAt:
+      typeof r.proTrialStartedAt === "number" && Number.isFinite(r.proTrialStartedAt) && r.proTrialStartedAt > 0
+        ? Math.floor(r.proTrialStartedAt)
+        : 0,
+    devProPreview: typeof r.devProPreview === "boolean" ? r.devProPreview : false,
+    uninstalledExternalAppIds: normalizeIdList(r.uninstalledExternalAppIds),
+    dockAppOrder: normalizeIdList(r.dockAppOrder),
+    externalAppOrder: normalizeIdList(r.externalAppOrder)
   };
 }
 
@@ -222,49 +280,8 @@ export function onScreensaverTrigger(fn: () => void): () => void {
   return () => screensaverListeners.delete(fn);
 }
 
-let sharedAudioCtx: AudioContext | null = null;
-
-/** 为跨平台宿主（Electron / Linux TVOS）提供轻柔的 tvOS 焦点与确认音效 */
-export function playWebUiSound(kind: "focus" | "select" | "back") {
+/** 为跨平台宿主（Electron / Linux TVOS）提供 Apple tvOS 物理建模触感音效 */
+export function playWebUiSound(kind: TVSoundKind = "focus", opts?: PlayTvSoundOptions) {
   if (!currentPrefs.uiSoundEnabled || typeof window === "undefined") return;
-  const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-  if (!Ctx) return;
-
-  try {
-    if (!sharedAudioCtx) sharedAudioCtx = new Ctx();
-    if (sharedAudioCtx.state === "suspended") void sharedAudioCtx.resume();
-
-    const now = sharedAudioCtx.currentTime;
-    const osc = sharedAudioCtx.createOscillator();
-    const gain = sharedAudioCtx.createGain();
-    osc.type = kind === "focus" ? "sine" : "triangle";
-
-    if (kind === "focus") {
-      osc.frequency.setValueAtTime(640, now);
-      osc.frequency.exponentialRampToValueAtTime(790, now + 0.02);
-      gain.gain.setValueAtTime(0.022, now);
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.026);
-      osc.connect(gain).connect(sharedAudioCtx.destination);
-      osc.start(now);
-      osc.stop(now + 0.028);
-    } else if (kind === "select") {
-      osc.frequency.setValueAtTime(520, now);
-      osc.frequency.exponentialRampToValueAtTime(840, now + 0.036);
-      gain.gain.setValueAtTime(0.036, now);
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.045);
-      osc.connect(gain).connect(sharedAudioCtx.destination);
-      osc.start(now);
-      osc.stop(now + 0.048);
-    } else {
-      osc.frequency.setValueAtTime(560, now);
-      osc.frequency.exponentialRampToValueAtTime(340, now + 0.038);
-      gain.gain.setValueAtTime(0.032, now);
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.046);
-      osc.connect(gain).connect(sharedAudioCtx.destination);
-      osc.start(now);
-      osc.stop(now + 0.05);
-    }
-  } catch {
-    /* ignore audio autoplay blocks */
-  }
+  playTvSound(kind, opts);
 }

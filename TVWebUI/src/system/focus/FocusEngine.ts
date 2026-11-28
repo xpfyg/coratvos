@@ -7,6 +7,8 @@
  * - Group：同组优先导航；rememberLast 的组从外部进入时恢复上次焦点
  */
 import { NativeBridge } from "../bridge/nativeBridge";
+import { getSoundPlaySeq } from "../prefs/systemPrefs";
+import { getCompensatedRect } from "./scroll";
 import { findNext, topLeftMost, type Candidate, type Direction } from "./spatial";
 
 export type { Direction } from "./spatial";
@@ -50,6 +52,7 @@ interface GroupRec {
   id: string;
   rememberLast: boolean;
   last?: string;
+  count: number;
 }
 
 interface ScopeRec {
@@ -59,6 +62,8 @@ interface ScopeRec {
 
 type Listener = () => void;
 type NudgeListener = (id: string, dir: Direction) => void;
+
+const warnedUnlabeledIds = new Set<string>();
 
 class FocusEngineImpl {
   private items = new Map<string, ItemRec>();
@@ -119,6 +124,13 @@ class FocusEngineImpl {
   // ---------------- 注册 ----------------
   register(rec: ItemRec) {
     this.items.set(rec.id, rec);
+    if (import.meta.env?.DEV && rec.el && !warnedUnlabeledIds.has(rec.id)) {
+      const label = this.labelOf(rec);
+      if (label === rec.id) {
+        warnedUnlabeledIds.add(rec.id);
+        console.warn(`[CoraOS FocusEngine] 焦点元素 "${rec.id}" 缺少文本与 aiLabel，AI 语义树将无法识别其用途。`);
+      }
+    }
     this.scheduleEnsure();
   }
 
@@ -129,6 +141,7 @@ class FocusEngineImpl {
 
   unregister(id: string) {
     this.items.delete(id);
+    warnedUnlabeledIds.delete(id);
     if (this.focusedId === id) {
       this.focusedId = null;
       this.emit();
@@ -138,12 +151,21 @@ class FocusEngineImpl {
 
   registerGroup(id: string, rememberLast: boolean) {
     const g = this.groups.get(id);
-    if (g) g.rememberLast = rememberLast;
-    else this.groups.set(id, { id, rememberLast });
+    if (g) {
+      g.rememberLast = rememberLast;
+      g.count += 1;
+    } else {
+      this.groups.set(id, { id, rememberLast, count: 1 });
+    }
   }
 
   unregisterGroup(id: string) {
-    this.groups.delete(id);
+    const g = this.groups.get(id);
+    if (!g) return;
+    g.count -= 1;
+    if (g.count <= 0) {
+      this.groups.delete(id);
+    }
   }
 
   // ---------------- 作用域 ----------------
@@ -182,11 +204,7 @@ class FocusEngineImpl {
   }
 
   private rectOf(it: ItemRec) {
-    if (!it.el || typeof it.el.getBoundingClientRect !== "function") {
-      return { left: 0, top: 0, width: 100, height: 40 };
-    }
-    const r = it.el.getBoundingClientRect();
-    return { left: r.left, top: r.top, width: r.width, height: r.height };
+    return getCompensatedRect(it.el);
   }
 
   private labelOf(it: ItemRec): string {
@@ -272,7 +290,7 @@ class FocusEngineImpl {
   }
 
   // ---------------- 焦点操作 ----------------
-  setFocus(id: string | null, opts: { silent?: boolean } = {}) {
+  setFocus(id: string | null, opts: { silent?: boolean; dir?: Direction } = {}) {
     if (id === this.focusedId) return;
     const prev = this.focusedId ? this.items.get(this.focusedId) : undefined;
     const next = id ? this.items.get(id) : undefined;
@@ -283,7 +301,7 @@ class FocusEngineImpl {
     }
     prev?.handlers.onBlur?.();
     next?.handlers.onFocus?.();
-    if (!opts.silent) NativeBridge.sound("focus");
+    if (!opts.silent) NativeBridge.sound("focus", opts.dir ? { dir: opts.dir } : undefined);
     this.emit();
   }
 
@@ -320,10 +338,11 @@ class FocusEngineImpl {
     }
 
     if (!next) {
+      NativeBridge.sound("boundary", { dir });
       for (const fn of this.nudgeListeners) fn(cur.id, dir);
       return false;
     }
-    this.setFocus(next);
+    this.setFocus(next, { dir });
     return true;
   }
 
@@ -331,7 +350,11 @@ class FocusEngineImpl {
     this.markInput();
     const cur = this.focusedId ? this.items.get(this.focusedId) : undefined;
     if (!cur?.handlers.onSelect) return false;
+    const beforeSeq = getSoundPlaySeq();
     cur.handlers.onSelect();
+    if (getSoundPlaySeq() === beforeSeq) {
+      NativeBridge.sound("select");
+    }
     return true;
   }
 

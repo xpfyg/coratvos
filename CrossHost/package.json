@@ -3,6 +3,8 @@
   "version": "3.0.0",
   "private": true,
   "description": "CoraOS cross-platform AI-native TVOS host (Windows / macOS / Linux) powered by Electron + mpv",
+  "author": "CoraOS Team <noreply@coraos.local>",
+  "homepage": "https://github.com/xpfyg/coratvos",
   "main": "dist/main.js",
   "bin": {
     "cora": "./dist/cli/cora.js"
@@ -10,7 +12,11 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "start": "electron dist/main.js",
-    "dev": "tsc -p tsconfig.json && electron dist/main.js"
+    "dev": "tsc -p tsconfig.json && electron dist/main.js",
+    "dist:dir": "npm run build && electron-builder --dir",
+    "dist:mac": "npm run build && electron-builder --mac",
+    "dist:win": "npm run build && electron-builder --win",
+    "dist:linux": "npm run build && electron-builder --linux"
   },
   "dependencies": {
     "bonjour-service": "^1.2.1",
@@ -20,6 +26,7 @@
     "@types/node": "^22.10.0",
     "@types/ws": "^8.5.13",
     "electron": "^33.2.0",
+    "electron-builder": "^26.18.0",
     "typescript": "^5.6.3"
   }
 }

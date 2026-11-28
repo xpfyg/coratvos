@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Bilibili Apple TV+ Streaming Adapter (Built on MacTVAdapterKit)
+   Bilibili CoraOS Streaming Adapter (Built on CoraAdapterKit)
    ========================================================================== */
 (function () {
   if (window.__MACTV_BILI_V2__) return;
@@ -11,18 +11,23 @@
 
   let danmakuEnabled = true;
   let danmakuHalfScreen = false;
+  let cinemaObserver = null;
 
   function isPlayPath(loc) {
     const p = loc.pathname || "";
     return p.startsWith("/video/") || p.startsWith("/bangumi/play/") || p.startsWith("/festival/");
   }
 
-  // Apply cinema class as early as possible on play routes to eliminate white flash
+  // Apply isolation classes immediately
+  document.documentElement.classList.add("cora-bili-isolated");
   if (isPlayPath(location)) {
     document.documentElement.classList.add("mactv-bili-cinema");
+    document.documentElement.classList.remove("cora-bili-browse", "cora-bili-booting");
+  } else {
+    document.documentElement.classList.add("cora-bili-browse");
+    document.documentElement.classList.remove("mactv-bili-cinema", "cora-bili-booting");
   }
 
-  // Image Helpers (HD Backdrop vs Retina Card Thumbnail)
   function normalizeHTTPS(url) {
     if (!url) return "";
     let u = url.trim();
@@ -124,7 +129,6 @@
     };
   }
 
-  // Fallback DOM scraper if any API is rate-limited before login
   function scrapeFallbackDOM() {
     const cards = Array.from(document.querySelectorAll(".bili-video-card, .feed-card"));
     return cards
@@ -150,16 +154,16 @@
   }
 
   // =========================================================================
-  // Register Bilibili Provider with MacTVAdapterKit
+  // Register Bilibili Provider with CoraAdapterKit
   // =========================================================================
   Kit.register({
     id: "bilibili",
-    homeURL: "https://www.bilibili.com",
+    homeURL: "https://www.bilibili.com/",
     browseSceneName: "bilibili.browse",
     playSceneName: "bilibili.play",
     brand: {
-      name: "bilibili",
-      badge: "TV+",
+      name: "哔哩哔哩",
+      badge: "",
       accent: "#FB7299"
     },
 
@@ -175,8 +179,52 @@
       return isPlayPath(loc) ? "play" : "browse";
     },
 
+    auth: {
+      async generateQR() {
+        if (window.coraChannelHost?.invoke) {
+          return window.coraChannelHost.invoke("bili.qrGenerate");
+        }
+        const res = await fetch("https://passport.bilibili.com/x/passport-login/web/qrcode/generate", {
+          credentials: "include"
+        });
+        const json = await res.json();
+        return json?.code === 0
+          ? { ok: true, url: json.data?.url, qrcodeKey: json.data?.qrcode_key }
+          : { ok: false, error: json?.message || "获取二维码失败" };
+      },
+
+      async pollQR(qrcodeKey) {
+        if (window.coraChannelHost?.invoke) {
+          return window.coraChannelHost.invoke("bili.qrPoll", { qrcodeKey });
+        }
+        const res = await fetch(
+          `https://passport.bilibili.com/x/passport-login/web/qrcode/poll?qrcode_key=${encodeURIComponent(qrcodeKey)}`,
+          { credentials: "include" }
+        );
+        const json = await res.json();
+        return {
+          ok: json?.code === 0,
+          code: json?.data?.code ?? -1,
+          message: json?.data?.message || ""
+        };
+      },
+
+      async logout() {
+        if (window.coraChannelHost?.invoke) {
+          return window.coraChannelHost.invoke("bili.logout");
+        }
+        return { ok: false };
+      }
+    },
+
     async getUserProfile() {
       try {
+        if (window.coraChannelHost?.invoke) {
+          const prof = await window.coraChannelHost.invoke("bili.userProfile");
+          if (prof && typeof prof.loggedIn === "boolean") {
+            return prof;
+          }
+        }
         const json = await fetchJSON("https://api.bilibili.com/x/web-interface/nav");
         if (json.code === 0 && json.data?.isLogin) {
           return {
@@ -188,11 +236,6 @@
         }
       } catch (_) {}
       return { loggedIn: false };
-    },
-
-    onTriggerLogin() {
-      const loginBtn = document.querySelector(".header-login-entry, .go-login-btn");
-      if (loginBtn) loginBtn.click();
     },
 
     // -----------------------------------------------------------------------
@@ -227,7 +270,6 @@
 
         let rcmdItems = dedupCards([...rawRcmdA, ...rawRcmdB], pageUsed, page > 1);
         if (rcmdItems.length < 6) {
-          // If strict session filter left too few items, allow fallback without session filter
           rcmdItems = dedupCards([...rcmdItems, ...rawRcmdA, ...rawRcmdB], new Set());
           rcmdItems.forEach((c) => pageUsed.add(c.id || c.url));
         }
@@ -276,7 +318,7 @@
           shelves.push({
             id: "rcmd",
             title: "为你推荐",
-            subtitle: "实时个性化高清精选 · 已自动去重",
+            subtitle: "个性精选 · 自动去重",
             cardAspect: "16:9",
             items: shelfRcmd
           });
@@ -296,7 +338,7 @@
           shelves.push({
             id: "bangumi",
             title: "热播番剧精选",
-            subtitle: "Apple TV+ 影院海报墙",
+            subtitle: "高分正版番剧海报墙",
             cardAspect: "2:3",
             items: pgcItems
           });
@@ -306,7 +348,7 @@
           shelves.push({
             id: "ranking",
             title: "全站必看排行榜",
-            subtitle: "高能口碑神作 TOP 榜",
+            subtitle: "高能口碑作品 TOP 榜",
             cardAspect: "16:9",
             items: rankItems
           });
@@ -364,7 +406,9 @@
           return {
             heading: "关注动态",
             gridItems: [],
-            emptyMessage: "尚未登录哔哩哔哩账号，请点右上角「扫码登录」解锁关注的 UP 主更新"
+            emptyAction: "login",
+            emptyActionLabel: "扫码登录哔哩哔哩",
+            emptyMessage: "尚未登录哔哩哔哩账号，扫码后即可同步关注的 UP 主最新视频更新。"
           };
         }
         const gridItems = (json.data?.items || [])
@@ -392,7 +436,9 @@
           return {
             heading: "观看历史",
             gridItems: [],
-            emptyMessage: "扫码登录哔哩哔哩账号后，自动同步多端观看进度与大会员画质"
+            emptyAction: "login",
+            emptyActionLabel: "扫码登录哔哩哔哩",
+            emptyMessage: "扫码登录哔哩哔哩账号后，自动同步多端观看进度与高码率画质。"
           };
         }
         const gridItems = (json.data?.list || []).map((it) => {
@@ -442,35 +488,100 @@
     // Pure Cinema Player Hook & Metadata / Episodes / Related Provider
     // -----------------------------------------------------------------------
     player: {
-      setupCinemaDOM() {
-        document.documentElement.classList.add("mactv-bili-cinema");
+      setupCinemaDOM(hooks = {}) {
+        document.documentElement.classList.add("cora-bili-isolated", "mactv-bili-cinema");
+        document.documentElement.classList.remove("cora-bili-browse", "cora-bili-booting");
+
+        let readySignaled = false;
+        const markReady = () => {
+          if (readySignaled) return;
+          readySignaled = true;
+          hooks.onReady?.();
+        };
+
+        const findMedia = () => Core.findPrimaryVideo() || document.querySelector("bwp-video");
+
+        if (cinemaObserver) {
+          cinemaObserver.disconnect();
+          cinemaObserver = null;
+        }
+
+        const dismissUnloggedMask = () => {
+          const closeMaskBtn = document.querySelector(".bili-mini-close-icon:not([data-cora-dismissed])");
+          if (closeMaskBtn) {
+            closeMaskBtn.setAttribute("data-cora-dismissed", "1");
+            closeMaskBtn.click();
+            const mask = closeMaskBtn.closest(".bili-mini-mask");
+            if (mask) mask.remove();
+            const v = findMedia();
+            if (v && v.paused && typeof v.play === "function") v.play().catch(() => {});
+          }
+        };
+
+        if (document.body) {
+          cinemaObserver = new MutationObserver(dismissUnloggedMask);
+          cinemaObserver.observe(document.body, { childList: true, subtree: true });
+        }
 
         let ticks = 0;
         const bootTimer = setInterval(() => {
           ticks++;
-          // Enter Bilibili Web Fullscreen internally so Danmaku canvas computes full viewport width
           const webFsBtn = document.querySelector(".bpx-player-ctrl-web:not(.bpx-state-entered)");
           if (webFsBtn) webFsBtn.click();
 
-          // Dismiss unlogged interrupt modal if Bilibili tries to pause playback
-          const closeMaskBtn = document.querySelector(".bili-mini-close-icon");
-          if (closeMaskBtn) closeMaskBtn.click();
+          dismissUnloggedMask();
 
-          const v = Core.findPrimaryVideo();
+          const v = findMedia();
           if (v) {
             v.muted = false;
-            if (v.paused && ticks < 10) {
+            if (!v.dataset.coraReadyHooked) {
+              v.dataset.coraReadyHooked = "1";
+              v.addEventListener("loadeddata", markReady, { once: true });
+              v.addEventListener("playing", markReady, { once: true });
+            }
+            if ((v.readyState ?? 0) >= 2) {
+              markReady();
+            }
+            if (v.paused && ticks < 10 && typeof v.play === "function") {
               v.play().catch(() => {});
             }
-            if (ticks >= 4) clearInterval(bootTimer);
+            if (ticks >= 6) clearInterval(bootTimer);
           }
           if (ticks > 25) clearInterval(bootTimer);
-        }, 350);
+        }, 240);
+
+        // Safety fallback so video layer is never stuck behind curtain
+        setTimeout(markReady, 1600);
       },
 
       async loadExtras(loc) {
         const bvMatch = loc.pathname.match(/(BV[0-9A-Za-z]+)/);
         if (!bvMatch) {
+          const epMatch = loc.pathname.match(/\/bangumi\/play\/(ep|ss)(\d+)/);
+          if (epMatch) {
+            const param = epMatch[1] === "ep" ? `ep_id=${epMatch[2]}` : `season_id=${epMatch[2]}`;
+            try {
+              const pgc = await fetchJSON(`https://api.bilibili.com/pgc/view/web/season?${param}`);
+              if (pgc?.code === 0 && pgc.result) {
+                const r = pgc.result;
+                const curEpId = epMatch[1] === "ep" ? Number(epMatch[2]) : 0;
+                const eps = (r.episodes || []).map((ep, idx) => ({
+                  id: `ep${ep.id}`,
+                  badge: ep.title ? `第 ${ep.title} 话` : `第 ${idx + 1} 话`,
+                  title: ep.long_title || ep.share_copy || `第 ${ep.title || idx + 1} 话`,
+                  url: `https://www.bilibili.com/bangumi/play/ep${ep.id}`,
+                  active: ep.id === curEpId
+                }));
+                return {
+                  title: r.season_title || r.title || document.title.replace("_哔哩哔哩_bilibili", "").trim(),
+                  subtitle: r.new_ep?.desc || "哔哩哔哩番剧",
+                  badges: [danmakuEnabled ? "弹幕开启" : "弹幕关闭"],
+                  episodes: eps,
+                  related: []
+                };
+              }
+            } catch (_) {}
+          }
           return {
             title: document.title.replace("_哔哩哔哩_bilibili", "").trim(),
             subtitle: "哔哩哔哩番剧影院",
@@ -497,7 +608,6 @@
           title = d.title || "";
           subtitle = d.owner?.name ? `UP · ${d.owner.name}` : "";
 
-          // 1. Multi-part P1..Pn episodes
           if (Array.isArray(d.pages) && d.pages.length > 1) {
             episodes = d.pages.map((p) => ({
               id: `p${p.page}`,
@@ -506,9 +616,7 @@
               url: `https://www.bilibili.com/video/${bvid}?p=${p.page}`,
               active: p.page === curPageParam
             }));
-          }
-          // 2. UGC Season Collection episodes (合集)
-          else if (d.ugc_season?.sections?.[0]?.episodes?.length > 1) {
+          } else if (d.ugc_season?.sections?.[0]?.episodes?.length > 1) {
             episodes = d.ugc_season.sections[0].episodes.map((ep, idx) => ({
               id: ep.bvid,
               badge: `合集 ${idx + 1} · ${formatDuration(ep.arc?.duration)}`,
@@ -558,7 +666,7 @@
         const match = items.find((el) => el.textContent.includes(target));
         if (match) {
           match.click();
-          Core.showOSD("🎞️", `画质切换：${match.textContent.trim()}`);
+          Core.showOSD("film", `画质切换：${match.textContent.trim()}`);
           return true;
         }
         return false;
@@ -575,14 +683,14 @@
       toggleDanmaku() {
         danmakuEnabled = !danmakuEnabled;
         document.documentElement.classList.toggle("mactv-dm-hidden", !danmakuEnabled);
-        Core.showOSD(danmakuEnabled ? "💬" : "🚫", danmakuEnabled ? "弹幕已开启" : "弹幕已关闭");
+        Core.showOSD(danmakuEnabled ? "danmaku" : "danmakuOff", danmakuEnabled ? "弹幕已开启" : "弹幕已关闭");
         return danmakuEnabled;
       },
 
       toggleDanmakuHalf() {
         danmakuHalfScreen = !danmakuHalfScreen;
         document.documentElement.classList.toggle("mactv-dm-half", danmakuHalfScreen);
-        Core.showOSD("📺", danmakuHalfScreen ? "已切换为半屏防挡弹幕" : "已恢复全屏弹幕");
+        Core.showOSD("screenHalf", danmakuHalfScreen ? "已切换为半屏防挡弹幕" : "已恢复全屏弹幕");
         return danmakuHalfScreen;
       },
 
@@ -590,7 +698,7 @@
         const btn = document.querySelector(".video-like, .toolbar-left .like");
         if (btn) {
           btn.click();
-          Core.showOSD("👍", "已点赞支持 UP 主");
+          Core.showOSD("thumbsUp", "已点赞支持 UP 主");
         }
       },
 
@@ -598,10 +706,10 @@
         const btn = document.querySelector(".video-like, .toolbar-left .like");
         if (!btn) return;
         btn.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 }));
-        Core.showOSD("✨", "正在触发一键三连…");
+        Core.showOSD("sparkles", "正在触发一键三连…");
         setTimeout(() => {
           btn.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true, button: 0 }));
-          Core.showOSD("🔥", "一键三连成功！");
+          Core.showOSD("flame", "一键三连成功");
         }, 1250);
       }
     }

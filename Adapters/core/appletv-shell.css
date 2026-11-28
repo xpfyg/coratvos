@@ -1,14 +1,14 @@
 /* ==========================================================================
-   Apple TV+ (tvOS 18) Streaming Web Adapter Design System (`MacTVAdapterKit`)
+   CoraAdapterKit — CoraOS Cinema Noir Glass Web Shell Design System
    ========================================================================== */
 
 #mactv-atv-shell {
   position: fixed;
   inset: 0;
   z-index: 2147483000;
-  background: #000000;
-  color: #f5f5f7;
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang SC", "Helvetica Neue", sans-serif;
+  background: var(--c-canvas, #050507);
+  color: var(--c-label-1, rgba(255, 255, 255, 0.96));
+  font-family: "SF Pro Display", "PingFang SC", -apple-system, BlinkMacSystemFont, sans-serif;
   overflow: hidden;
   user-select: none;
   -webkit-font-smoothing: antialiased;
@@ -22,23 +22,31 @@
   box-sizing: border-box;
 }
 
+.atv-btn-ico {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1em;
+  line-height: 1;
+}
+
 /* --------------------------------------------------------------------------
-   1. Full-Bleed Dynamic Hero Backdrop Canvas (Crossfading Cinema Artwork)
+   1. Full-Bleed Dynamic Hero Backdrop Canvas
    -------------------------------------------------------------------------- */
 .atv-backdrop-stage {
   position: fixed;
   top: 0;
   left: 0;
   width: 100vw;
-  height: 82vh;
+  height: 84vh;
   z-index: 0;
   pointer-events: none;
   overflow: hidden;
-  transition: opacity 0.45s ease;
+  transition: opacity 0.6s var(--ease-out, cubic-bezier(0.32, 0.72, 0, 1));
 }
 
 .atv-backdrop-stage.dimmed {
-  opacity: 0.22;
+  opacity: 0.24;
 }
 
 .atv-backdrop-img {
@@ -51,31 +59,31 @@
   opacity: 0;
   transform: scale(1.04);
   filter: saturate(1.08) contrast(1.04);
-  transition: opacity 0.65s ease, transform 5.5s cubic-bezier(0.16, 1, 0.3, 1);
+  transition: opacity 0.65s var(--ease-out, cubic-bezier(0.32, 0.72, 0, 1)),
+              transform 6s var(--ease-out, cubic-bezier(0.32, 0.72, 0, 1));
 }
 
 .atv-backdrop-img.active {
   opacity: 1;
-  transform: scale(1.0);
+  transform: scale(1);
 }
 
-/* Multi-stop Apple TV+ Editorial Scrim Gradients */
 .atv-backdrop-scrim {
   position: absolute;
   inset: 0;
   background:
-    linear-gradient(90deg, rgba(0, 0, 0, 0.88) 0%, rgba(0, 0, 0, 0.56) 38%, rgba(0, 0, 0, 0.12) 72%, rgba(0, 0, 0, 0.25) 100%),
-    linear-gradient(180deg, rgba(0, 0, 0, 0.52) 0%, rgba(0, 0, 0, 0.04) 26%, rgba(0, 0, 0, 0.35) 62%, #000000 96%);
+    linear-gradient(90deg, rgba(5, 5, 7, 0.9) 0%, rgba(5, 5, 7, 0.56) 38%, rgba(5, 5, 7, 0.14) 72%, rgba(5, 5, 7, 0.28) 100%),
+    linear-gradient(180deg, rgba(5, 5, 7, 0.54) 0%, rgba(5, 5, 7, 0.04) 28%, rgba(5, 5, 7, 0.38) 64%, #050507 96%);
 }
 
 /* --------------------------------------------------------------------------
-   2. tvOS Floating Translucent Pill Tab Bar (Top Center)
+   2. Top Bar (Brand + Floating Glass Nav Capsule + Account Pill)
    -------------------------------------------------------------------------- */
 .atv-top-bar {
   position: fixed;
-  top: 28px;
-  left: 64px;
-  right: 64px;
+  top: calc(40 * var(--u));
+  left: var(--safe-x, calc(90 * var(--u)));
+  right: var(--safe-x, calc(90 * var(--u)));
   z-index: 40;
   display: flex;
   align-items: center;
@@ -86,106 +94,115 @@
 .atv-brand-lockup {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 9px 18px;
+  gap: calc(12 * var(--u));
+  padding: calc(12 * var(--u)) calc(22 * var(--u));
   border-radius: 999px;
-  background: rgba(24, 26, 32, 0.55);
-  backdrop-filter: blur(36px) saturate(180%);
-  -webkit-backdrop-filter: blur(36px) saturate(180%);
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.07);
+  box-shadow: var(--glass-edge);
+}
+
+.atv-brand-dot {
+  width: calc(10 * var(--u));
+  height: calc(10 * var(--u));
+  border-radius: 50%;
+  background: var(--atv-accent, #fb7299);
 }
 
 .atv-brand-name {
-  font-size: 19px;
-  font-weight: 800;
-  letter-spacing: -0.4px;
-  color: #fff;
+  font-size: calc(25 * var(--u));
+  font-weight: 700;
+  color: var(--c-label-1, rgba(255, 255, 255, 0.96));
 }
 
 .atv-brand-plus {
-  font-size: 12px;
-  font-weight: 800;
-  padding: 2px 7px;
-  border-radius: 6px;
+  font-size: calc(20 * var(--u));
+  font-weight: 700;
+  padding: calc(2 * var(--u)) calc(10 * var(--u));
+  border-radius: 999px;
   background: var(--atv-accent, #fb7299);
   color: #fff;
-  letter-spacing: 0.3px;
 }
 
 .atv-nav-capsule {
   display: flex;
   align-items: center;
-  gap: 4px;
-  padding: 6px;
+  gap: calc(6 * var(--u));
+  padding: calc(7 * var(--u));
   border-radius: 999px;
-  background: rgba(30, 32, 38, 0.62);
-  backdrop-filter: blur(42px) saturate(190%);
-  -webkit-backdrop-filter: blur(42px) saturate(190%);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.45);
+  background: rgba(24, 26, 34, 0.62);
+  backdrop-filter: blur(42px) saturate(180%);
+  -webkit-backdrop-filter: blur(42px) saturate(180%);
+  box-shadow: var(--glass-edge), 0 calc(14 * var(--u)) calc(36 * var(--u)) rgba(0, 0, 0, 0.45);
 }
 
 .atv-nav-pill {
-  padding: 9px 24px;
+  padding: calc(11 * var(--u)) calc(28 * var(--u));
   border-radius: 999px;
   border: none;
   background: transparent;
-  color: rgba(245, 245, 247, 0.68);
-  font-size: 17px;
-  font-weight: 600;
-  letter-spacing: -0.1px;
-  transition: all 0.22s var(--atv-spring);
+  color: var(--c-label-2, rgba(255, 255, 255, 0.62));
+  font-size: calc(25 * var(--u));
+  font-weight: 500;
+  cursor: pointer;
+  transition: transform 0.24s var(--ease-spring), background-color 0.2s var(--ease-out), color 0.2s var(--ease-out);
 }
 
 .atv-nav-pill.active {
-  background: rgba(255, 255, 255, 0.18);
-  color: #ffffff;
+  background: rgba(255, 255, 255, 0.16);
+  color: var(--c-label-1, rgba(255, 255, 255, 0.96));
 }
 
 .atv-nav-pill.mactv-focused {
-  background: #f5f5f7 !important;
-  color: #000000 !important;
-  transform: scale(1.06);
-  box-shadow: 0 8px 24px rgba(255, 255, 255, 0.28);
+  background: var(--c-focus, #ffffff) !important;
+  color: var(--c-on-focus, #050507) !important;
+  transform: scale(1.07);
+  box-shadow: 0 calc(12 * var(--u)) calc(28 * var(--u)) rgba(0, 0, 0, 0.45);
 }
 
 .atv-account-pill {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 7px 16px 7px 9px;
+  gap: calc(10 * var(--u));
+  padding: calc(10 * var(--u)) calc(22 * var(--u));
   border-radius: 999px;
-  background: rgba(30, 32, 38, 0.62);
-  backdrop-filter: blur(36px) saturate(180%);
-  -webkit-backdrop-filter: blur(36px) saturate(180%);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  color: #f5f5f7;
-  font-size: 15px;
-  font-weight: 600;
-  transition: all 0.22s var(--atv-spring);
+  border: none;
+  background: rgba(255, 255, 255, 0.08);
+  box-shadow: var(--glass-edge);
+  color: var(--c-label-1, rgba(255, 255, 255, 0.96));
+  font-size: calc(23 * var(--u));
+  font-weight: 500;
+  cursor: pointer;
+  transition: transform 0.24s var(--ease-spring), background-color 0.2s var(--ease-out), color 0.2s var(--ease-out);
 }
 
 .atv-account-pill.mactv-focused {
-  background: #f5f5f7 !important;
-  color: #000 !important;
-  transform: scale(1.06);
+  background: var(--c-focus, #ffffff) !important;
+  color: var(--c-on-focus, #050507) !important;
+  transform: scale(1.07);
 }
 
 .atv-account-avatar {
-  width: 28px;
-  height: 28px;
+  width: calc(32 * var(--u));
+  height: calc(32 * var(--u));
   border-radius: 50%;
   object-fit: cover;
-  background: rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.16);
 }
 
 .atv-vip-tag {
-  font-size: 11px;
-  font-weight: 700;
-  padding: 2px 7px;
+  font-size: calc(20 * var(--u));
+  font-weight: 600;
+  padding: calc(3 * var(--u)) calc(10 * var(--u));
   border-radius: 999px;
-  background: linear-gradient(135deg, #fb7299, #ff9eb5);
-  color: #fff;
+  background: rgba(251, 114, 153, 0.25);
+  color: #ff9eb5;
+  border: 1px solid rgba(251, 114, 153, 0.45);
+}
+
+.atv-account-pill.mactv-focused .atv-vip-tag {
+  background: #fb7299;
+  color: #ffffff;
+  border-color: transparent;
 }
 
 /* --------------------------------------------------------------------------
@@ -199,7 +216,7 @@
   overflow-y: auto;
   overflow-x: hidden;
   scroll-behavior: smooth;
-  padding-bottom: 110px;
+  padding-bottom: calc(110 * var(--u));
 }
 
 .atv-main-scroller::-webkit-scrollbar {
@@ -208,46 +225,43 @@
 
 /* Hero Editorial Stage */
 .atv-hero-section {
-  min-height: 62vh;
+  min-height: 60vh;
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
-  padding: 110px 68px 34px;
+  padding: calc(130 * var(--u)) var(--safe-x, calc(90 * var(--u))) calc(40 * var(--u));
   position: relative;
 }
 
 .atv-hero-content {
-  max-width: 720px;
+  max-width: calc(860 * var(--u));
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: calc(16 * var(--u));
 }
 
 .atv-hero-eyebrow {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  font-size: 13px;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 1.1px;
-  color: rgba(245, 245, 247, 0.78);
+  gap: calc(10 * var(--u));
+  font-size: calc(23 * var(--u));
+  font-weight: 500;
+  color: var(--c-label-2, rgba(255, 255, 255, 0.62));
 }
 
 .atv-hero-eyebrow-dot {
-  width: 7px;
-  height: 7px;
+  width: calc(8 * var(--u));
+  height: calc(8 * var(--u));
   border-radius: 50%;
   background: var(--atv-accent, #fb7299);
 }
 
 .atv-hero-title {
-  font-size: 46px;
-  font-weight: 800;
-  line-height: 1.14;
-  letter-spacing: -0.8px;
-  color: #ffffff;
-  text-shadow: 0 6px 28px rgba(0, 0, 0, 0.65);
+  font-size: calc(60 * var(--u));
+  font-weight: 700;
+  line-height: 1.12;
+  color: var(--c-label-1, rgba(255, 255, 255, 0.96));
+  text-shadow: 0 calc(8 * var(--u)) calc(32 * var(--u)) rgba(0, 0, 0, 0.65);
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
@@ -259,27 +273,26 @@
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 10px;
-  font-size: 15px;
-  font-weight: 600;
-  color: rgba(245, 245, 247, 0.82);
+  gap: calc(12 * var(--u));
+  font-size: calc(25 * var(--u));
+  font-weight: 500;
+  color: var(--c-label-2, rgba(255, 255, 255, 0.62));
 }
 
 .atv-meta-badge {
-  padding: 3px 8px;
-  border-radius: 5px;
-  border: 1px solid rgba(255, 255, 255, 0.36);
-  font-size: 11.5px;
-  font-weight: 700;
-  letter-spacing: 0.3px;
-  color: #fff;
+  padding: calc(4 * var(--u)) calc(12 * var(--u));
+  border-radius: calc(8 * var(--u));
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  font-size: calc(23 * var(--u));
+  font-weight: 500;
+  color: var(--c-label-1, rgba(255, 255, 255, 0.96));
 }
 
 .atv-hero-desc {
-  font-size: 17px;
-  line-height: 1.48;
-  font-weight: 450;
-  color: rgba(245, 245, 247, 0.72);
+  font-size: calc(29 * var(--u));
+  line-height: 1.44;
+  font-weight: 400;
+  color: var(--c-label-2, rgba(255, 255, 255, 0.62));
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
@@ -291,108 +304,105 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-top: 8px;
+  margin-top: calc(16 * var(--u));
 }
 
 .atv-hero-buttons {
   display: flex;
   align-items: center;
-  gap: 16px;
+  gap: calc(18 * var(--u));
 }
 
 .atv-cta-btn {
   display: inline-flex;
   align-items: center;
-  gap: 10px;
-  padding: 14px 32px;
+  gap: calc(12 * var(--u));
+  padding: calc(16 * var(--u)) calc(34 * var(--u));
   border-radius: 999px;
   border: none;
-  font-size: 18px;
-  font-weight: 700;
-  letter-spacing: -0.2px;
-  background: rgba(255, 255, 255, 0.16);
-  backdrop-filter: blur(28px);
-  -webkit-backdrop-filter: blur(28px);
-  color: #ffffff;
-  transition: all 0.24s var(--atv-spring);
+  font-size: calc(27 * var(--u));
+  font-weight: 600;
+  background: rgba(255, 255, 255, 0.14);
+  box-shadow: var(--glass-edge);
+  color: var(--c-label-1, rgba(255, 255, 255, 0.96));
+  cursor: pointer;
+  transition: transform 0.24s var(--ease-spring), background-color 0.2s var(--ease-out), color 0.2s var(--ease-out), box-shadow 0.24s var(--ease-out);
 }
 
 .atv-cta-btn.primary {
-  background: rgba(245, 245, 247, 0.88);
-  color: #000000;
+  background: rgba(255, 255, 255, 0.88);
+  color: var(--c-on-focus, #050507);
 }
 
 .atv-cta-btn.mactv-focused {
-  transform: scale(1.07);
-  background: #ffffff !important;
-  color: #000000 !important;
-  box-shadow: 0 14px 38px rgba(255, 255, 255, 0.34);
+  transform: scale(1.08);
+  background: var(--c-focus, #ffffff) !important;
+  color: var(--c-on-focus, #050507) !important;
+  box-shadow: 0 calc(20 * var(--u)) calc(44 * var(--u)) rgba(0, 0, 0, 0.6),
+              0 0 0 calc(2 * var(--u)) rgba(255, 255, 255, 0.95);
 }
 
 .atv-hero-dots {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: calc(10 * var(--u));
 }
 
 .atv-hero-dot {
-  width: 8px;
-  height: 8px;
+  width: calc(9 * var(--u));
+  height: calc(9 * var(--u));
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.28);
-  border: none;
-  padding: 0;
-  transition: all 0.25s ease;
+  transition: width 0.28s var(--ease-spring), background-color 0.24s var(--ease-out);
 }
 
 .atv-hero-dot.active {
-  width: 24px;
+  width: calc(28 * var(--u));
   background: #ffffff;
 }
 
 /* --------------------------------------------------------------------------
-   4. Apple TV+ Horizontal Shelves & Specular Parallax Cards
+   4. Horizontal Shelves & Quiet Focus Cards (No Card Backdrop Blur)
    -------------------------------------------------------------------------- */
 .atv-shelves-wrap {
   display: flex;
   flex-direction: column;
-  gap: 38px;
-  padding-top: 8px;
+  gap: calc(44 * var(--u));
+  padding-top: calc(12 * var(--u));
 }
 
 .atv-shelf {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: calc(16 * var(--u));
 }
 
 .atv-shelf-header {
-  padding: 0 68px;
+  padding: 0 var(--safe-x, calc(90 * var(--u)));
   display: flex;
   align-items: baseline;
-  gap: 12px;
+  gap: calc(16 * var(--u));
 }
 
 .atv-shelf-title {
-  font-size: 23px;
-  font-weight: 700;
-  letter-spacing: -0.3px;
-  color: #f5f5f7;
+  font-size: calc(38 * var(--u));
+  font-weight: 600;
+  color: var(--c-label-1, rgba(255, 255, 255, 0.96));
   margin: 0;
 }
 
 .atv-shelf-sub {
-  font-size: 14px;
+  font-size: calc(23 * var(--u));
   font-weight: 500;
-  color: rgba(245, 245, 247, 0.48);
+  color: var(--c-label-3, rgba(255, 255, 255, 0.38));
 }
 
 .atv-shelf-track {
   display: flex;
-  gap: 26px;
+  gap: calc(28 * var(--u));
   overflow-x: auto;
   overflow-y: visible;
-  padding: 18px 68px 28px;
+  padding: calc(20 * var(--u)) var(--safe-x, calc(90 * var(--u))) calc(30 * var(--u));
   scroll-behavior: smooth;
 }
 
@@ -400,37 +410,40 @@
   display: none;
 }
 
-/* Universal Apple TV+ Card (16:9 Widescreen & 2:3 Cinema Poster) */
 .atv-card {
   flex: 0 0 auto;
-  width: 332px;
+  width: calc(360 * var(--u));
   display: flex;
   flex-direction: column;
-  gap: 11px;
+  gap: calc(14 * var(--u));
   position: relative;
-  opacity: 0.86;
-  transition: opacity 0.24s ease, transform 0.28s var(--atv-spring);
+  opacity: 0.84;
+  cursor: pointer;
+  transition: opacity 0.24s var(--ease-out), transform 0.26s var(--ease-spring);
 }
 
 .atv-card.poster-card {
-  width: 224px;
+  width: calc(246 * var(--u));
+}
+
+.atv-card.atv-drawer-card {
+  width: calc(310 * var(--u));
 }
 
 .atv-card-artwork {
   position: relative;
   width: 100%;
   aspect-ratio: 16 / 9;
-  border-radius: 16px;
+  border-radius: calc(20 * var(--u));
   overflow: hidden;
-  background: #161820;
-  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.5);
-  transition: transform 0.28s var(--atv-spring),
-              box-shadow 0.28s var(--atv-spring);
+  background: #14161e;
+  box-shadow: 0 calc(8 * var(--u)) calc(20 * var(--u)) rgba(0, 0, 0, 0.35);
+  transition: transform 0.26s var(--ease-spring), box-shadow 0.26s var(--ease-out);
 }
 
 .atv-card.poster-card .atv-card-artwork {
   aspect-ratio: 2 / 3;
-  border-radius: 18px;
+  border-radius: calc(16 * var(--u));
 }
 
 .atv-card-artwork img {
@@ -438,19 +451,17 @@
   height: 100%;
   object-fit: cover;
   display: block;
-  transition: transform 0.38s var(--atv-spring);
 }
 
-/* Subtle Apple TV+ Specular Glass Sheen on Focus */
 .atv-card-artwork::after {
   content: "";
   position: absolute;
   inset: 0;
   border-radius: inherit;
-  background: linear-gradient(135deg, rgba(255, 255, 255, 0.24) 0%, rgba(255, 255, 255, 0.04) 36%, transparent 56%);
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.24) 0%, rgba(255, 255, 255, 0.04) 36%, transparent 58%);
   opacity: 0;
   pointer-events: none;
-  transition: opacity 0.26s ease;
+  transition: opacity 0.24s var(--ease-out);
 }
 
 .atv-card.mactv-focused {
@@ -459,9 +470,10 @@
 }
 
 .atv-card.mactv-focused .atv-card-artwork {
-  transform: scale(1.075) translateY(-6px);
-  box-shadow: 0 28px 56px -8px rgba(0, 0, 0, 0.88),
-              0 0 0 3px rgba(255, 255, 255, 0.96);
+  transform: scale(1.08) translateY(calc(-6 * var(--u)));
+  box-shadow: 0 calc(34 * var(--u)) calc(64 * var(--u)) rgba(0, 0, 0, 0.55),
+              0 calc(10 * var(--u)) calc(22 * var(--u)) rgba(0, 0, 0, 0.35),
+              0 0 0 calc(3 * var(--u)) rgba(255, 255, 255, 0.96);
 }
 
 .atv-card.mactv-focused .atv-card-artwork::after {
@@ -470,49 +482,46 @@
 
 .atv-card-badge-br {
   position: absolute;
-  right: 10px;
-  bottom: 9px;
-  padding: 3px 8px;
-  border-radius: 6px;
-  background: rgba(0, 0, 0, 0.72);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  color: rgba(255, 255, 255, 0.95);
-  font-size: 12.5px;
-  font-weight: 600;
+  right: calc(12 * var(--u));
+  bottom: calc(10 * var(--u));
+  padding: calc(4 * var(--u)) calc(10 * var(--u));
+  border-radius: calc(8 * var(--u));
+  background: rgba(5, 5, 7, 0.78);
+  color: var(--c-label-1, rgba(255, 255, 255, 0.96));
+  font-size: calc(23 * var(--u));
+  font-weight: 500;
   font-variant-numeric: tabular-nums;
 }
 
 .atv-card-badge-tl {
   position: absolute;
-  left: 10px;
-  top: 10px;
-  padding: 3px 8px;
-  border-radius: 6px;
-  background: rgba(0, 0, 0, 0.68);
-  backdrop-filter: blur(12px);
-  color: #fff;
-  font-size: 11.5px;
-  font-weight: 700;
+  left: calc(12 * var(--u));
+  top: calc(12 * var(--u));
+  padding: calc(4 * var(--u)) calc(10 * var(--u));
+  border-radius: calc(8 * var(--u));
+  background: rgba(5, 5, 7, 0.76);
+  color: var(--c-label-1, rgba(255, 255, 255, 0.96));
+  font-size: calc(23 * var(--u));
+  font-weight: 500;
 }
 
 .atv-card-info {
-  padding: 2px 4px 0;
+  padding: calc(2 * var(--u)) calc(4 * var(--u)) 0;
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  transition: transform 0.28s var(--atv-spring);
+  gap: calc(4 * var(--u));
+  transition: transform 0.26s var(--ease-spring);
 }
 
 .atv-card.mactv-focused .atv-card-info {
-  transform: translateY(2px);
+  transform: translateY(calc(4 * var(--u)));
 }
 
 .atv-card-title {
-  font-size: 16.5px;
-  font-weight: 600;
-  line-height: 1.34;
-  color: rgba(245, 245, 247, 0.85);
+  font-size: calc(25 * var(--u));
+  font-weight: 500;
+  line-height: 1.32;
+  color: var(--c-label-2, rgba(255, 255, 255, 0.62));
   display: -webkit-box;
   -webkit-line-clamp: 1;
   -webkit-box-orient: vertical;
@@ -520,25 +529,25 @@
 }
 
 .atv-card.mactv-focused .atv-card-title {
-  color: #ffffff;
+  color: var(--c-label-1, rgba(255, 255, 255, 0.96));
   -webkit-line-clamp: 2;
 }
 
 .atv-card-sub {
-  font-size: 13.5px;
-  font-weight: 500;
-  color: rgba(245, 245, 247, 0.48);
+  font-size: calc(23 * var(--u));
+  font-weight: 400;
+  color: var(--c-label-3, rgba(255, 255, 255, 0.38));
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-/* Non-Home Grid Layout (Popular / Dynamic / History / Search) */
+/* Non-Home Grid Layout */
 .atv-grid-page {
-  padding: 118px 68px 80px;
+  padding: calc(136 * var(--u)) var(--safe-x, calc(90 * var(--u))) calc(80 * var(--u));
   display: flex;
   flex-direction: column;
-  gap: 26px;
+  gap: calc(32 * var(--u));
 }
 
 .atv-grid-header {
@@ -548,16 +557,15 @@
 }
 
 .atv-grid-heading {
-  font-size: 34px;
-  font-weight: 800;
-  letter-spacing: -0.6px;
+  font-size: calc(48 * var(--u));
+  font-weight: 600;
   margin: 0;
 }
 
 .atv-bento-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 34px 28px;
+  gap: calc(36 * var(--u)) calc(32 * var(--u));
 }
 
 .atv-bento-grid .atv-card {
@@ -572,23 +580,41 @@
 
 .atv-empty-state {
   grid-column: 1 / -1;
-  padding: 110px 24px;
+  padding: calc(110 * var(--u)) calc(24 * var(--u));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: calc(28 * var(--u));
   text-align: center;
-  font-size: 21px;
-  font-weight: 500;
-  color: rgba(245, 245, 247, 0.55);
+  font-size: calc(29 * var(--u));
+  font-weight: 400;
+  color: var(--c-label-2, rgba(255, 255, 255, 0.62));
 }
 
-/* Search Input Bar on Search Tab */
+.atv-empty-state p {
+  margin: 0;
+  max-width: calc(780 * var(--u));
+  line-height: 1.5;
+}
+
+.atv-search-tip {
+  align-items: flex-start;
+  text-align: left;
+  padding: calc(32 * var(--u)) 0;
+  font-size: calc(25 * var(--u));
+}
+
+/* Search Input Bar */
 .atv-search-bar {
   display: flex;
   align-items: center;
-  gap: 14px;
-  max-width: 740px;
-  padding: 14px 24px;
-  border-radius: 18px;
-  background: rgba(255, 255, 255, 0.09);
-  border: 1px solid rgba(255, 255, 255, 0.16);
+  gap: calc(16 * var(--u));
+  max-width: calc(820 * var(--u));
+  padding: calc(18 * var(--u)) calc(28 * var(--u));
+  border-radius: calc(14 * var(--u));
+  background: rgba(255, 255, 255, 0.08);
+  box-shadow: var(--glass-edge);
+  font-size: calc(29 * var(--u));
 }
 
 .atv-search-input {
@@ -596,21 +622,288 @@
   background: transparent;
   border: none;
   outline: none;
-  color: #fff;
-  font-size: 22px;
-  font-weight: 600;
+  color: var(--c-label-1, rgba(255, 255, 255, 0.96));
+  font-size: calc(29 * var(--u));
+  font-weight: 500;
 }
 
 /* ==========================================================================
-   5. Apple TV+ Native-Style Cinema Player HUD & Up-Next / Episodes Drawer
+   5. Native QR Login & Account Sheet Modal (No Raw Webpage!)
+   ========================================================================== */
+.atv-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483400;
+  background: rgba(5, 5, 7, 0.72);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--safe-y, calc(60 * var(--u))) var(--safe-x, calc(90 * var(--u)));
+  font-family: "SF Pro Display", "PingFang SC", -apple-system, BlinkMacSystemFont, sans-serif;
+  color: var(--c-label-1, rgba(255, 255, 255, 0.96));
+}
+
+.atv-modal-backdrop.hidden {
+  display: none !important;
+}
+
+.atv-login-sheet {
+  display: flex;
+  align-items: center;
+  gap: calc(56 * var(--u));
+  max-width: calc(1140 * var(--u));
+  width: 100%;
+  padding: calc(56 * var(--u));
+  border-radius: calc(40 * var(--u));
+  background: rgba(16, 18, 24, 0.84);
+  backdrop-filter: blur(64px) saturate(170%);
+  -webkit-backdrop-filter: blur(64px) saturate(170%);
+  box-shadow: var(--glass-edge), 0 calc(34 * var(--u)) calc(80 * var(--u)) rgba(0, 0, 0, 0.7);
+}
+
+.atv-qr-panel {
+  position: relative;
+  flex: 0 0 auto;
+  width: calc(360 * var(--u));
+  height: calc(360 * var(--u));
+  border-radius: calc(24 * var(--u));
+  overflow: hidden;
+  background: #ffffff;
+  padding: calc(18 * var(--u));
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 calc(20 * var(--u)) calc(48 * var(--u)) rgba(0, 0, 0, 0.45);
+}
+
+.atv-qr-box {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.atv-qr-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.atv-qr-loading {
+  font-size: calc(25 * var(--u));
+  font-weight: 500;
+  color: #050507;
+  text-align: center;
+}
+
+.atv-qr-expired {
+  position: absolute;
+  inset: 0;
+  background: rgba(5, 5, 7, 0.86);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #ffffff;
+  font-size: calc(27 * var(--u));
+  font-weight: 600;
+}
+
+.atv-qr-expired.hidden {
+  display: none !important;
+}
+
+.atv-account-card {
+  flex: 0 0 auto;
+  width: calc(320 * var(--u));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: calc(16 * var(--u));
+  padding: calc(36 * var(--u)) calc(24 * var(--u));
+  border-radius: calc(24 * var(--u));
+  background: rgba(255, 255, 255, 0.06);
+  box-shadow: var(--glass-edge);
+}
+
+.atv-account-card-avatar {
+  width: calc(120 * var(--u));
+  height: calc(120 * var(--u));
+  border-radius: 50%;
+  object-fit: cover;
+}
+
+.atv-account-card-fallback {
+  width: calc(120 * var(--u));
+  height: calc(120 * var(--u));
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.12);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: calc(48 * var(--u));
+}
+
+.atv-account-card-name {
+  font-size: calc(31 * var(--u));
+  font-weight: 600;
+}
+
+.atv-login-info {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: calc(18 * var(--u));
+}
+
+.atv-login-eyebrow {
+  font-size: calc(23 * var(--u));
+  font-weight: 500;
+  color: var(--c-label-2, rgba(255, 255, 255, 0.62));
+}
+
+.atv-login-title {
+  margin: 0;
+  font-size: calc(48 * var(--u));
+  font-weight: 600;
+  color: var(--c-label-1, rgba(255, 255, 255, 0.96));
+}
+
+.atv-login-desc {
+  margin: 0;
+  font-size: calc(29 * var(--u));
+  line-height: 1.45;
+  color: var(--c-label-2, rgba(255, 255, 255, 0.62));
+}
+
+.atv-login-status {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(12 * var(--u));
+  align-self: flex-start;
+  padding: calc(10 * var(--u)) calc(20 * var(--u));
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  font-size: calc(25 * var(--u));
+  font-weight: 500;
+  color: var(--c-label-1, rgba(255, 255, 255, 0.96));
+}
+
+.atv-status-dot {
+  width: calc(10 * var(--u));
+  height: calc(10 * var(--u));
+  border-radius: 50%;
+  background: #30d158;
+}
+
+.atv-login-status.is-scanned .atv-status-dot {
+  background: #ffd60a;
+}
+
+.atv-login-status.is-error .atv-status-dot {
+  background: #ff453a;
+}
+
+.atv-login-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: calc(18 * var(--u));
+  margin-top: calc(12 * var(--u));
+}
+
+/* ==========================================================================
+   6. Seamless Transition Curtain (Eliminates Raw Webpage Flash)
+   ========================================================================== */
+#cora-bili-curtain {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483450;
+  background: var(--c-canvas, #050507);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 1;
+  pointer-events: auto;
+  transition: opacity 0.32s var(--ease-out, cubic-bezier(0.32, 0.72, 0, 1));
+  font-family: "SF Pro Display", "PingFang SC", -apple-system, BlinkMacSystemFont, sans-serif;
+}
+
+#cora-bili-curtain.fade-out {
+  opacity: 0;
+  pointer-events: none;
+}
+
+#cora-bili-curtain.hidden {
+  display: none !important;
+}
+
+.atv-curtain-bg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0;
+  filter: blur(28px) saturate(1.2);
+  transform: scale(1.06);
+}
+
+.atv-curtain-bg.has-img {
+  opacity: 0.42;
+}
+
+.atv-curtain-scrim {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(circle at center, rgba(5, 5, 7, 0.45) 0%, rgba(5, 5, 7, 0.92) 85%);
+}
+
+.atv-curtain-center {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: calc(16 * var(--u));
+  text-align: center;
+  max-width: calc(900 * var(--u));
+  padding: 0 var(--safe-x, calc(90 * var(--u)));
+}
+
+.atv-curtain-spinner {
+  width: calc(44 * var(--u));
+  height: calc(44 * var(--u));
+  border-radius: 50%;
+  border: calc(3 * var(--u)) solid rgba(255, 255, 255, 0.16);
+  border-top-color: #ffffff;
+  animation: coraCurtainSpin 0.85s var(--ease-out) infinite;
+}
+
+@keyframes coraCurtainSpin {
+  to { transform: rotate(360deg); }
+}
+
+.atv-curtain-title {
+  font-size: calc(38 * var(--u));
+  font-weight: 600;
+  color: var(--c-label-1, rgba(255, 255, 255, 0.96));
+}
+
+.atv-curtain-sub {
+  font-size: calc(25 * var(--u));
+  color: var(--c-label-2, rgba(255, 255, 255, 0.62));
+}
+
+/* ==========================================================================
+   7. Cinema Player HUD & Up-Next / Episodes Drawer
    ========================================================================== */
 #mactv-cinema-hud {
   position: fixed;
   inset: 0;
   z-index: 2147483500;
   pointer-events: none;
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang SC", sans-serif;
-  color: #f5f5f7;
+  font-family: "SF Pro Display", "PingFang SC", -apple-system, BlinkMacSystemFont, sans-serif;
+  color: var(--c-label-1, rgba(255, 255, 255, 0.96));
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
@@ -623,9 +916,9 @@
 .atv-player-scrim {
   position: absolute;
   inset: 0;
-  background: linear-gradient(180deg, rgba(0, 0, 0, 0.42) 0%, transparent 24%, transparent 52%, rgba(0, 0, 0, 0.86) 100%);
+  background: linear-gradient(180deg, rgba(5, 5, 7, 0.42) 0%, transparent 24%, transparent 52%, rgba(5, 5, 7, 0.88) 100%);
   opacity: 0;
-  transition: opacity 0.32s ease;
+  transition: opacity 0.32s var(--ease-out);
 }
 
 #mactv-cinema-hud.osd-visible .atv-player-scrim,
@@ -633,17 +926,16 @@
   opacity: 1;
 }
 
-/* Standard Scrubber Bar (Apple TV+ Minimalist Frosted Timeline) */
 .atv-player-osd {
   position: relative;
   z-index: 2;
-  padding: 0 76px 52px;
+  padding: 0 var(--safe-x, calc(90 * var(--u))) var(--safe-y, calc(60 * var(--u)));
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: calc(16 * var(--u));
   opacity: 0;
-  transform: translateY(16px);
-  transition: opacity 0.28s ease, transform 0.32s var(--atv-spring);
+  transform: translateY(calc(16 * var(--u)));
+  transition: opacity 0.28s var(--ease-out), transform 0.32s var(--ease-spring);
 }
 
 #mactv-cinema-hud.osd-visible:not(.drawer-open) .atv-player-osd {
@@ -655,26 +947,25 @@
   display: flex;
   align-items: flex-end;
   justify-content: space-between;
-  gap: 24px;
+  gap: calc(24 * var(--u));
 }
 
 .atv-osd-titles {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: calc(6 * var(--u));
   max-width: 75%;
 }
 
 .atv-osd-sub {
-  font-size: 15px;
-  font-weight: 600;
-  color: rgba(245, 245, 247, 0.68);
+  font-size: calc(25 * var(--u));
+  font-weight: 500;
+  color: var(--c-label-2, rgba(255, 255, 255, 0.62));
 }
 
 .atv-osd-main-title {
-  font-size: 28px;
-  font-weight: 700;
-  letter-spacing: -0.4px;
+  font-size: calc(48 * var(--u));
+  font-weight: 600;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -683,21 +974,20 @@
 .atv-osd-badges {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: calc(12 * var(--u));
 }
 
 .atv-osd-pill {
-  padding: 5px 12px;
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.16);
-  backdrop-filter: blur(20px);
-  font-size: 13px;
-  font-weight: 700;
+  padding: calc(6 * var(--u)) calc(14 * var(--u));
+  border-radius: calc(10 * var(--u));
+  background: rgba(255, 255, 255, 0.14);
+  font-size: calc(23 * var(--u));
+  font-weight: 500;
 }
 
 .atv-timeline-track {
   width: 100%;
-  height: 8px;
+  height: calc(10 * var(--u));
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.24);
   overflow: hidden;
@@ -709,43 +999,45 @@
   width: 0%;
   border-radius: 999px;
   background: #ffffff;
-  transition: width 0.2s linear;
+  transition: width 0.24s var(--ease-out);
 }
 
 .atv-osd-time-row {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  font-size: 14px;
-  font-weight: 600;
+  font-size: calc(25 * var(--u));
+  font-weight: 500;
   font-variant-numeric: tabular-nums;
-  color: rgba(245, 245, 247, 0.72);
+  color: var(--c-label-2, rgba(255, 255, 255, 0.62));
 }
 
 .atv-osd-hint {
-  font-size: 13px;
-  color: rgba(245, 245, 247, 0.52);
+  font-size: calc(23 * var(--u));
+  color: var(--c-label-3, rgba(255, 255, 255, 0.38));
 }
 
-/* Swipe-Down / Press-Down Translucent Cinema Drawer (Episodes / Related / Controls) */
+/* Swipe-Down / Press-Down Translucent Cinema Drawer */
 .atv-player-drawer {
   position: absolute;
   left: 0;
   right: 0;
   bottom: 0;
   z-index: 5;
-  padding: 28px 68px 44px;
-  background: rgba(16, 18, 24, 0.84);
-  backdrop-filter: blur(46px) saturate(190%);
-  -webkit-backdrop-filter: blur(46px) saturate(190%);
-  border-top: 1px solid rgba(255, 255, 255, 0.14);
+  padding: calc(32 * var(--u)) var(--safe-x, calc(90 * var(--u))) var(--safe-y, calc(60 * var(--u)));
+  background: rgba(14, 15, 20, 0.84);
+  backdrop-filter: blur(50px) saturate(180%);
+  -webkit-backdrop-filter: blur(50px) saturate(180%);
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+  border-top-left-radius: calc(40 * var(--u));
+  border-top-right-radius: calc(40 * var(--u));
   transform: translateY(104%);
   opacity: 0;
   pointer-events: none;
-  transition: transform 0.34s var(--atv-spring), opacity 0.26s ease;
+  transition: transform 0.34s var(--ease-spring), opacity 0.26s var(--ease-out);
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: calc(22 * var(--u));
 }
 
 #mactv-cinema-hud.drawer-open .atv-player-drawer {
@@ -762,35 +1054,37 @@
 
 .atv-drawer-tab-group {
   display: flex;
-  gap: 10px;
+  gap: calc(12 * var(--u));
 }
 
 .atv-drawer-tab {
-  padding: 8px 20px;
+  padding: calc(10 * var(--u)) calc(24 * var(--u));
   border-radius: 999px;
   border: 1px solid rgba(255, 255, 255, 0.12);
-  background: rgba(255, 255, 255, 0.07);
-  color: rgba(245, 245, 247, 0.75);
-  font-size: 15px;
-  font-weight: 600;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--c-label-2, rgba(255, 255, 255, 0.62));
+  font-size: calc(25 * var(--u));
+  font-weight: 500;
+  cursor: pointer;
+  transition: transform 0.24s var(--ease-spring), background-color 0.2s var(--ease-out), color 0.2s var(--ease-out);
 }
 
 .atv-drawer-tab.active {
-  background: rgba(255, 255, 255, 0.22);
-  color: #fff;
+  background: rgba(255, 255, 255, 0.2);
+  color: var(--c-label-1, rgba(255, 255, 255, 0.96));
 }
 
 .atv-drawer-tab.mactv-focused {
-  background: #ffffff !important;
-  color: #000000 !important;
-  transform: scale(1.06);
+  background: var(--c-focus, #ffffff) !important;
+  color: var(--c-on-focus, #050507) !important;
+  transform: scale(1.07);
 }
 
 .atv-drawer-track {
   display: flex;
-  gap: 20px;
+  gap: calc(22 * var(--u));
   overflow-x: auto;
-  padding: 12px 6px 14px;
+  padding: calc(14 * var(--u)) calc(8 * var(--u)) calc(18 * var(--u));
   scroll-behavior: smooth;
 }
 
@@ -798,20 +1092,31 @@
   display: none;
 }
 
+.atv-drawer-empty {
+  padding: calc(28 * var(--u));
+  font-size: calc(25 * var(--u));
+  color: var(--c-label-2, rgba(255, 255, 255, 0.62));
+}
+
 .atv-ep-chip {
   flex: 0 0 auto;
-  min-width: 210px;
-  max-width: 280px;
-  padding: 16px 20px;
-  border-radius: 16px;
+  min-width: calc(240 * var(--u));
+  max-width: calc(320 * var(--u));
+  padding: calc(18 * var(--u)) calc(22 * var(--u));
+  border-radius: calc(16 * var(--u));
   background: rgba(255, 255, 255, 0.08);
   border: 1px solid rgba(255, 255, 255, 0.12);
-  color: #f5f5f7;
+  color: var(--c-label-1, rgba(255, 255, 255, 0.96));
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: calc(8 * var(--u));
   text-align: left;
-  transition: all 0.22s var(--atv-spring);
+  cursor: pointer;
+  transition: transform 0.24s var(--ease-spring), background-color 0.2s var(--ease-out), color 0.2s var(--ease-out);
+}
+
+.atv-ctrl-chip {
+  min-width: calc(220 * var(--u));
 }
 
 .atv-ep-chip.current {
@@ -820,20 +1125,35 @@
 }
 
 .atv-ep-chip.mactv-focused {
-  background: #ffffff !important;
-  color: #000000 !important;
-  transform: scale(1.06);
+  background: var(--c-focus, #ffffff) !important;
+  color: var(--c-on-focus, #050507) !important;
+  transform: scale(1.07);
 }
 
 .atv-ep-chip small {
-  font-size: 12px;
+  font-size: calc(23 * var(--u));
   opacity: 0.65;
 }
 
 .atv-ep-chip strong {
-  font-size: 15px;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
+  font-size: calc(25 * var(--u));
+  display: flex;
+  align-items: center;
+  gap: calc(8 * var(--u));
+  line-height: 1.3;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .atv-nav-pill,
+  .atv-account-pill,
+  .atv-cta-btn,
+  .atv-card,
+  .atv-card-artwork,
+  .atv-drawer-tab,
+  .atv-ep-chip {
+    transition-duration: 120ms !important;
+  }
+  .atv-curtain-spinner {
+    animation: none !important;
+  }
 }

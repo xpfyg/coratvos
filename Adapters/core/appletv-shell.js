@@ -1,15 +1,5 @@
 /* ==========================================================================
-   MacTVAdapterKit — Universal Apple TV+ Streaming Web Adapter Framework
-   ==========================================================================
-   Any streaming website (Bilibili, iQiyi, Tencent Video, YouTube, etc.) can
-   register a declarative SiteAdapter spec via `MacTVAdapterKit.register(spec)`
-   and automatically receive:
-     1. tvOS 18 Floating Pill Tab Bar + Account Status Pill
-     2. Full-Bleed Crossfading Hero Stage + Carousel Auto-Rotation
-     3. Multi-Shelf Horizontal Rows (16:9 Widescreen & 2:3 Cinema Posters)
-     4. Row-Memory 10-Foot Spatial Navigation + Session Focus Restoration
-     5. Apple TV+ Native-Style Cinema Player OSD + Down-Swipe Episode/Related Drawer
-     6. Automatic Bidirectional Telemetry Sync with Mac & iPhone Remote
+   CoraAdapterKit — CoraOS Cinema Noir Glass Web Adapter Framework
    ========================================================================== */
 (function () {
   if (window.CoraAdapterKit) return;
@@ -35,7 +25,13 @@
       this.heroIndex = 0;
       this.heroTimer = null;
       this.rowColMemory = new Map();
-      this.passthroughMode = false;
+      this.currentProfile = { loggedIn: false };
+
+      // Login / Account modal state
+      this.loginModalOpen = false;
+      this.loginPollTimer = null;
+      this.activeQRCodeKey = "";
+      this.lastFocusBeforeModal = null;
 
       // Cinema Player state
       this.osdHideTimer = null;
@@ -44,9 +40,11 @@
       this.playerExtras = { title: "", subtitle: "", badges: [], episodes: [], related: [] };
       this.currentRenderedItems = [];
       this.lastPathname = "";
+      this.curtainHideTimer = null;
     }
 
     start() {
+      Core.setManageOwnHistory(true);
       document.documentElement.style.setProperty("--atv-accent", this.spec.brand?.accent || "#fb7299");
       this.bindFocusBackdropSync();
       this.bindRemoteCommands();
@@ -54,13 +52,13 @@
       this.bindKeyboardFallback();
       this.evaluateCurrentRoute();
 
-      // Watch SPA URL transitions (history.pushState / popstate)
+      // Watch SPA URL transitions (history.pushState / replaceState / popstate)
       setInterval(() => {
         const cur = location.pathname + location.search;
         if (cur !== this.lastPathname) {
           this.evaluateCurrentRoute();
         }
-      }, 450);
+      }, 320);
 
       // Periodic player & browse telemetry sync to Mac & iPhone
       setInterval(() => this.reportTelemetry(), 600);
@@ -68,6 +66,14 @@
 
     get storageKey() {
       return `mactv_state_${this.spec.id}`;
+    }
+
+    get browseCacheKey() {
+      return `cora_browse_cache_${this.spec.id}`;
+    }
+
+    get transitionStorageKey() {
+      return `cora_transition_payload_${this.spec.id}`;
     }
 
     saveNavigationSnapshot() {
@@ -78,6 +84,7 @@
           JSON.stringify({
             activeTab: this.activeTab,
             searchKeyword: this.searchKeyword,
+            page: this.page,
             row: focused?.dataset?.tvRow ? Number(focused.dataset.tvRow) : 1,
             col: focused?.dataset?.tvCol ? Number(focused.dataset.tvCol) : 0
           })
@@ -95,27 +102,121 @@
       }
     }
 
+    saveBrowseCache(tabId, keyword, page, data) {
+      try {
+        sessionStorage.setItem(
+          this.browseCacheKey,
+          JSON.stringify({
+            activeTab: tabId,
+            searchKeyword: keyword,
+            page,
+            data,
+            ts: Date.now()
+          })
+        );
+      } catch (_) {}
+    }
+
+    readBrowseCache(tabId, keyword) {
+      try {
+        const raw = sessionStorage.getItem(this.browseCacheKey);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        if (!parsed || parsed.activeTab !== tabId || (parsed.searchKeyword || "") !== (keyword || "")) return null;
+        if (Date.now() - (parsed.ts || 0) > 5 * 60 * 1000) return null;
+        return parsed;
+      } catch (_) {
+        return null;
+      }
+    }
+
+    clearBrowseCache() {
+      try {
+        sessionStorage.removeItem(this.browseCacheKey);
+      } catch (_) {}
+    }
+
+    showTransitionCurtain(payload = {}) {
+      let curtain = document.getElementById("cora-bili-curtain");
+      if (!curtain && document.body) {
+        curtain = document.createElement("div");
+        curtain.id = "cora-bili-curtain";
+        curtain.innerHTML = `
+          <img class="atv-curtain-bg" referrerpolicy="no-referrer" alt="" />
+          <div class="atv-curtain-scrim"></div>
+          <div class="atv-curtain-center">
+            <div class="atv-curtain-spinner"></div>
+            <div class="atv-curtain-title" id="cora-curtain-title"></div>
+            <div class="atv-curtain-sub" id="cora-curtain-sub"></div>
+          </div>
+        `;
+        document.body.appendChild(curtain);
+      }
+      if (!curtain) return;
+      const bg = curtain.querySelector(".atv-curtain-bg");
+      const tit = curtain.querySelector("#cora-curtain-title");
+      const sub = curtain.querySelector("#cora-curtain-sub");
+      if (bg && payload.backdrop) {
+        bg.src = payload.backdrop;
+        bg.classList.add("has-img");
+      } else if (bg) {
+        bg.classList.remove("has-img");
+      }
+      if (tit) tit.textContent = payload.title || "正在进入影院播放";
+      if (sub) sub.textContent = payload.subtitle || (this.spec.brand?.name || "");
+      curtain.classList.remove("hidden", "fade-out");
+      clearTimeout(this.curtainHideTimer);
+    }
+
+    hideTransitionCurtain(delayMs = 80) {
+      const curtain = document.getElementById("cora-bili-curtain");
+      if (!curtain) return;
+      clearTimeout(this.curtainHideTimer);
+      this.curtainHideTimer = setTimeout(() => {
+        curtain.classList.add("fade-out");
+        setTimeout(() => {
+          curtain.classList.add("hidden");
+        }, 320);
+      }, delayMs);
+    }
+
     evaluateCurrentRoute() {
       this.lastPathname = location.pathname + location.search;
       const route = this.spec.detectRoute ? this.spec.detectRoute(location) : "browse";
 
       if (route === "play") {
+        document.documentElement.classList.add("cora-bili-isolated", "mactv-bili-cinema");
+        document.documentElement.classList.remove("cora-bili-browse");
+        let payload = null;
+        try {
+          const raw = sessionStorage.getItem(this.transitionStorageKey);
+          if (raw) {
+            payload = JSON.parse(raw);
+            sessionStorage.removeItem(this.transitionStorageKey);
+          }
+        } catch (_) {}
+        if (payload) {
+          this.showTransitionCurtain(payload);
+        }
+        this.closeLoginModal(false);
         this.unmountBrowseShell();
         this.mountCinemaPlayer();
-      } else if (route === "browse" && !this.passthroughMode) {
+      } else {
+        document.documentElement.classList.add("cora-bili-isolated", "cora-bili-browse");
+        document.documentElement.classList.remove("mactv-bili-cinema");
+        this.hideTransitionCurtain(0);
         this.unmountCinemaPlayer();
         this.mountBrowseShell();
-      } else {
-        this.unmountBrowseShell();
-        this.unmountCinemaPlayer();
       }
     }
 
     // ========================================================================
-    // PART A: APPLE TV+ BROWSE SHELL (Hero + Shelves + Bento Grid + Search)
+    // PART A: BROWSE SHELL (Hero + Shelves + Grid + Search + QR Login Modal)
     // ========================================================================
     mountBrowseShell() {
-      Core.setFocusScope("#mactv-atv-shell");
+      if (!this.loginModalOpen) {
+        Core.setFocusScope("#mactv-atv-shell");
+      }
       let shell = document.getElementById("mactv-atv-shell");
       const isFirstMount = !shell;
 
@@ -129,6 +230,8 @@
           .map(
             (t, idx) => `
             <button class="atv-nav-pill atv-focus-custom"
+                    type="button"
+                    aria-label="${escapeHTML(t.label)}"
                     data-tv-focusable="true"
                     data-tv-row="0"
                     data-tv-col="${idx}"
@@ -139,6 +242,10 @@
           )
           .join("");
 
+        const brandBadge = this.spec.brand?.badge
+          ? `<span class="atv-brand-plus">${escapeHTML(this.spec.brand.badge)}</span>`
+          : "";
+
         shell.innerHTML = `
           <div class="atv-backdrop-stage" id="atv-backdrop-stage">
             <img class="atv-backdrop-img active" id="atv-bg-a" referrerpolicy="no-referrer" alt="" />
@@ -148,8 +255,9 @@
 
           <header class="atv-top-bar">
             <div class="atv-brand-lockup">
+              <span class="atv-brand-dot"></span>
               <span class="atv-brand-name">${escapeHTML(this.spec.brand?.name || "CoraOS")}</span>
-              <span class="atv-brand-plus">${escapeHTML(this.spec.brand?.badge || "TV+")}</span>
+              ${brandBadge}
             </div>
 
             <nav class="atv-nav-capsule" id="atv-nav-capsule">
@@ -157,11 +265,14 @@
             </nav>
 
             <button class="atv-account-pill atv-focus-custom"
+                    type="button"
                     id="atv-account-btn"
+                    aria-label="扫码登录账号"
                     data-tv-focusable="true"
                     data-tv-row="0"
                     data-tv-col="99">
-              <span id="atv-account-label">账号登录</span>
+              <span class="atv-btn-ico">${Core.icon("qr")}</span>
+              <span id="atv-account-label">扫码登录</span>
             </button>
           </header>
 
@@ -183,7 +294,11 @@
         });
 
         shell.querySelector("#atv-account-btn").addEventListener("click", () => {
-          this.enterPassthroughLogin();
+          if (this.currentProfile?.loggedIn) {
+            this.openAccountModal();
+          } else {
+            this.openLoginModal();
+          }
         });
 
         this.refreshUserProfile();
@@ -203,7 +318,21 @@
           sessionStorage.removeItem(`mactv_pending_tab_${this.spec.id}`);
           this.switchTab(pendingTab, "");
         } else if (saved && saved.activeTab) {
-          this.switchTab(saved.activeTab, saved.searchKeyword || "", saved);
+          const cached = this.readBrowseCache(saved.activeTab, saved.searchKeyword || "");
+          if (cached && cached.data) {
+            this.activeTab = saved.activeTab;
+            this.searchKeyword = saved.searchKeyword || "";
+            this.page = cached.page || saved.page || 1;
+            document.querySelectorAll("#atv-nav-capsule .atv-nav-pill").forEach((b) => {
+              b.classList.toggle("active", b.dataset.tabId === this.activeTab);
+            });
+            const body = document.getElementById("atv-stage-body");
+            if (body) {
+              this.renderBrowseData(body, cached.data, saved);
+            }
+          } else {
+            this.switchTab(saved.activeTab, saved.searchKeyword || "", saved);
+          }
         } else {
           this.switchTab(this.activeTab, "");
         }
@@ -216,30 +345,279 @@
       if (shell) shell.classList.add("hidden");
     }
 
-    enterPassthroughLogin() {
-      this.passthroughMode = true;
-      this.unmountBrowseShell();
-      Core.setFocusScope(null);
-      Core.showOSD("📱", "已切换至原版网页登录", "扫码完成后按遥控器「返回」回到 Apple TV+ 界面");
-      if (typeof this.spec.onTriggerLogin === "function") {
-        this.spec.onTriggerLogin();
+    // -----------------------------------------------------------------------
+    // Native TV QR Code Login & Account Management Sheet (No Raw Webpage!)
+    // -----------------------------------------------------------------------
+    ensureLoginModalEl() {
+      let modal = document.getElementById("atv-login-modal");
+      if (!modal) {
+        modal = document.createElement("div");
+        modal.id = "atv-login-modal";
+        modal.className = "atv-modal-backdrop hidden";
+        document.body.appendChild(modal);
       }
+      return modal;
+    }
+
+    openLoginModal() {
+      if (!this.spec.auth?.generateQR) {
+        Core.showOSD("user", "当前频道暂不支持内置扫码登录");
+        return;
+      }
+      this.lastFocusBeforeModal = Core.getCurrentFocused();
+      this.loginModalOpen = true;
+      clearInterval(this.loginPollTimer);
+
+      const modal = this.ensureLoginModalEl();
+      modal.classList.remove("hidden");
+      modal.innerHTML = `
+        <div class="atv-login-sheet" role="dialog" aria-modal="true" aria-label="扫码登录">
+          <div class="atv-qr-panel">
+            <div class="atv-qr-box" id="atv-qr-box">
+              <div class="atv-qr-loading">正在生成二维码…</div>
+            </div>
+            <div class="atv-qr-expired hidden" id="atv-qr-expired">
+              <span>二维码已失效</span>
+            </div>
+          </div>
+
+          <div class="atv-login-info">
+            <div class="atv-login-eyebrow">${escapeHTML(this.spec.brand?.name || "")} 账号授权</div>
+            <h2 class="atv-login-title">手机扫码登录</h2>
+            <p class="atv-login-desc">打开手机端 App，扫描左侧二维码即可同步关注动态、观看历史与高码率画质，全程保留大屏影院体验。</p>
+            <div class="atv-login-status" id="atv-login-status">
+              <span class="atv-status-dot"></span>
+              <span id="atv-login-status-text">正在获取安全登录码…</span>
+            </div>
+            <div class="atv-login-actions">
+              <button class="atv-cta-btn primary atv-focus-custom"
+                      type="button"
+                      id="atv-qr-refresh-btn"
+                      aria-label="刷新二维码"
+                      data-tv-focusable="true"
+                      data-tv-default="true">
+                <span class="atv-btn-ico">${Core.icon("refresh")}</span>
+                <span>刷新二维码</span>
+              </button>
+              <button class="atv-cta-btn atv-focus-custom"
+                      type="button"
+                      id="atv-qr-close-btn"
+                      aria-label="关闭扫码登录"
+                      data-tv-focusable="true">
+                <span>返回</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      `;
+
+      modal.addEventListener("click", (e) => {
+        if (e.target === modal) this.closeLoginModal();
+      });
+      modal.querySelector("#atv-qr-refresh-btn")?.addEventListener("click", () => {
+        void this.loadLoginQR();
+      });
+      modal.querySelector("#atv-qr-close-btn")?.addEventListener("click", () => {
+        this.closeLoginModal();
+      });
+
+      Core.setFocusScope("#atv-login-modal");
+      setTimeout(() => {
+        const btn = modal.querySelector("#atv-qr-close-btn") || modal.querySelector("#atv-qr-refresh-btn");
+        if (btn) Core.setFocus(btn, false);
+      }, 40);
+
+      void this.loadLoginQR();
+    }
+
+    async loadLoginQR() {
+      clearInterval(this.loginPollTimer);
+      const box = document.getElementById("atv-qr-box");
+      const expiredMask = document.getElementById("atv-qr-expired");
+      const statusText = document.getElementById("atv-login-status-text");
+      const statusPill = document.getElementById("atv-login-status");
+
+      if (expiredMask) expiredMask.classList.add("hidden");
+      if (statusPill) statusPill.classList.remove("is-scanned", "is-error");
+      if (statusText) statusText.textContent = "正在获取二维码…";
+      if (box) box.innerHTML = `<div class="atv-qr-loading">正在获取二维码…</div>`;
+
+      try {
+        const res = await this.spec.auth.generateQR();
+        if (!this.loginModalOpen) return;
+        if (!res?.ok || !res.url || !res.qrcodeKey) {
+          if (statusPill) statusPill.classList.add("is-error");
+          if (statusText) statusText.textContent = res?.error || "二维码获取失败，请点击刷新重试";
+          if (box) box.innerHTML = `<div class="atv-qr-loading">获取失败</div>`;
+          return;
+        }
+        this.activeQRCodeKey = res.qrcodeKey;
+        if (box) box.innerHTML = Core.renderQRCodeSVG(res.url, "atv-qr-svg");
+        if (statusText) statusText.textContent = "请使用手机端扫码登录";
+        this.startQRPolling(res.qrcodeKey);
+      } catch (err) {
+        if (!this.loginModalOpen) return;
+        if (statusPill) statusPill.classList.add("is-error");
+        if (statusText) statusText.textContent = "网络异常，请点击刷新重试";
+      }
+    }
+
+    startQRPolling(qrcodeKey) {
+      clearInterval(this.loginPollTimer);
+      this.loginPollTimer = setInterval(async () => {
+        if (!this.loginModalOpen || this.activeQRCodeKey !== qrcodeKey) {
+          clearInterval(this.loginPollTimer);
+          return;
+        }
+        try {
+          const poll = await this.spec.auth.pollQR(qrcodeKey);
+          if (!this.loginModalOpen || this.activeQRCodeKey !== qrcodeKey) return;
+          const statusText = document.getElementById("atv-login-status-text");
+          const statusPill = document.getElementById("atv-login-status");
+          const expiredMask = document.getElementById("atv-qr-expired");
+
+          if (poll?.code === 0) {
+            clearInterval(this.loginPollTimer);
+            this.clearBrowseCache();
+            this.closeLoginModal();
+            await this.refreshUserProfile();
+            Core.showOSD("check", "登录成功", "已同步关注动态与观看记录");
+            await this.reloadCurrentTabContent();
+          } else if (poll?.code === 86090) {
+            if (statusPill) statusPill.classList.add("is-scanned");
+            if (statusText) statusText.textContent = "已扫码，请在手机端点击确认登录";
+          } else if (poll?.code === 86038) {
+            clearInterval(this.loginPollTimer);
+            if (statusPill) statusPill.classList.add("is-error");
+            if (statusText) statusText.textContent = "二维码已过期，请刷新后重扫";
+            if (expiredMask) expiredMask.classList.remove("hidden");
+            const refreshBtn = document.getElementById("atv-qr-refresh-btn");
+            if (refreshBtn) Core.setFocus(refreshBtn, false);
+          } else if (poll?.code === 86101) {
+            if (statusText) statusText.textContent = "等待手机扫码…";
+          }
+        } catch (_) {}
+      }, 1800);
+    }
+
+    openAccountModal() {
+      this.lastFocusBeforeModal = Core.getCurrentFocused();
+      this.loginModalOpen = true;
+      clearInterval(this.loginPollTimer);
+
+      const p = this.currentProfile || { name: "已登录用户" };
+      const modal = this.ensureLoginModalEl();
+      modal.classList.remove("hidden");
+      modal.innerHTML = `
+        <div class="atv-login-sheet is-account" role="dialog" aria-modal="true" aria-label="账号管理">
+          <div class="atv-account-card">
+            ${
+              p.avatar
+                ? `<img class="atv-account-card-avatar" src="${escapeHTML(p.avatar)}" referrerpolicy="no-referrer" alt="" />`
+                : `<div class="atv-account-card-fallback">${Core.icon("user")}</div>`
+            }
+            <div class="atv-account-card-name">${escapeHTML(p.name || "已登录")}</div>
+            ${p.vipLabel ? `<span class="atv-vip-tag">${escapeHTML(p.vipLabel)}</span>` : `<span class="atv-login-eyebrow">已同步当前账号</span>`}
+          </div>
+
+          <div class="atv-login-info">
+            <div class="atv-login-eyebrow">账号与登录状态</div>
+            <h2 class="atv-login-title">当前已登录 ${escapeHTML(p.name || "")}</h2>
+            <p class="atv-login-desc">可直接切换其他账号扫码登录，或退出当前账号登录态。</p>
+            <div class="atv-login-actions">
+              <button class="atv-cta-btn primary atv-focus-custom"
+                      type="button"
+                      id="atv-acc-switch-btn"
+                      aria-label="重新扫码切换账号"
+                      data-tv-focusable="true">
+                <span class="atv-btn-ico">${Core.icon("qr")}</span>
+                <span>切换账号</span>
+              </button>
+              <button class="atv-cta-btn atv-focus-custom"
+                      type="button"
+                      id="atv-acc-logout-btn"
+                      aria-label="退出登录"
+                      data-tv-focusable="true">
+                <span class="atv-btn-ico">${Core.icon("logout")}</span>
+                <span>退出登录</span>
+              </button>
+              <button class="atv-cta-btn atv-focus-custom"
+                      type="button"
+                      id="atv-acc-close-btn"
+                      aria-label="返回"
+                      data-tv-focusable="true"
+                      data-tv-default="true">
+                <span>返回</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      `;
+
+      modal.querySelector("#atv-acc-switch-btn")?.addEventListener("click", () => {
+        this.openLoginModal();
+      });
+      modal.querySelector("#atv-acc-logout-btn")?.addEventListener("click", async () => {
+        try {
+          await this.spec.auth?.logout?.();
+        } catch (_) {}
+        this.clearBrowseCache();
+        this.closeLoginModal();
+        await this.refreshUserProfile();
+        Core.showOSD("logout", "已退出当前账号");
+        await this.reloadCurrentTabContent();
+      });
+      modal.querySelector("#atv-acc-close-btn")?.addEventListener("click", () => {
+        this.closeLoginModal();
+      });
+
+      Core.setFocusScope("#atv-login-modal");
+      setTimeout(() => {
+        const btn = modal.querySelector("#atv-acc-close-btn");
+        if (btn) Core.setFocus(btn, false);
+      }, 40);
+    }
+
+    closeLoginModal(restoreFocus = true) {
+      clearInterval(this.loginPollTimer);
+      this.activeQRCodeKey = "";
+      if (!this.loginModalOpen) return;
+      this.loginModalOpen = false;
+      const modal = document.getElementById("atv-login-modal");
+      if (modal) modal.classList.add("hidden");
+
+      const route = this.spec.detectRoute ? this.spec.detectRoute(location) : "browse";
+      if (route === "browse") {
+        Core.setFocusScope("#mactv-atv-shell");
+        if (restoreFocus) {
+          const fallback = document.getElementById("atv-account-btn");
+          const target =
+            this.lastFocusBeforeModal && document.body.contains(this.lastFocusBeforeModal)
+              ? this.lastFocusBeforeModal
+              : fallback;
+          if (target) setTimeout(() => Core.setFocus(target, false), 30);
+        }
+      }
+      this.lastFocusBeforeModal = null;
     }
 
     async refreshUserProfile() {
       if (typeof this.spec.getUserProfile !== "function") return;
       try {
         const profile = await this.spec.getUserProfile();
+        this.currentProfile = profile || { loggedIn: false };
         const btn = document.getElementById("atv-account-btn");
         if (!btn || !profile) return;
         if (profile.loggedIn) {
+          btn.setAttribute("aria-label", `账号 ${profile.name || "已登录"}`);
           btn.innerHTML = `
             ${profile.avatar ? `<img class="atv-account-avatar" src="${escapeHTML(profile.avatar)}" referrerpolicy="no-referrer" alt="" />` : ""}
             <span>${escapeHTML(profile.name || "已登录")}</span>
             ${profile.vipLabel ? `<span class="atv-vip-tag">${escapeHTML(profile.vipLabel)}</span>` : ""}
           `;
         } else {
-          btn.innerHTML = `<span>扫码登录</span>`;
+          btn.setAttribute("aria-label", "扫码登录");
+          btn.innerHTML = `<span class="atv-btn-ico">${Core.icon("qr")}</span><span>扫码登录</span>`;
         }
       } catch (_) {}
     }
@@ -304,7 +682,7 @@
         return;
       }
 
-      body.innerHTML = `<div class="atv-grid-page"><div class="atv-empty-state">正在加载精选内容…</div></div>`;
+      body.innerHTML = `<div class="atv-grid-page"><div class="atv-empty-state">正在加载内容…</div></div>`;
 
       try {
         let data;
@@ -314,6 +692,7 @@
         } else {
           data = await this.spec.loadTab(tabId, { page: this.page });
         }
+        this.saveBrowseCache(tabId, keyword, this.page, data);
         this.renderBrowseData(body, data, restorePos);
       } catch (err) {
         body.innerHTML = `<div class="atv-grid-page"><div class="atv-empty-state">内容加载失败，请稍后重试</div></div>`;
@@ -326,17 +705,18 @@
         <div class="atv-grid-page">
           <h1 class="atv-grid-heading">搜索 ${escapeHTML(this.spec.brand?.name || "")}</h1>
           <div class="atv-search-bar">
-            <span>🔍</span>
+            <span class="atv-btn-ico">${Core.icon("search")}</span>
             <input class="atv-search-input"
                    id="atv-inline-search-input"
+                   aria-label="搜索关键词"
                    data-tv-focusable="true"
                    data-tv-row="1"
                    data-tv-col="0"
                    data-tv-default="true"
-                   placeholder="在 iPhone 遥控器输入关键词，或直接在此打字回车…" />
+                   placeholder="输入视频、UP主或番剧关键词回车…" />
           </div>
-          <div class="atv-empty-state" style="padding-top:48px;text-align:left;">
-            💡 提示：点击 iPhone 遥控器右上角的「🔍 搜索」按钮，直接用手机输入法或语音输入即可秒出结果。
+          <div class="atv-empty-state atv-search-tip">
+            可使用手机遥控器语音/键盘搜索，或直接在此输入并按回车。
           </div>
         </div>
       `;
@@ -381,26 +761,35 @@
               <div class="atv-hero-actions-row">
                 <div class="atv-hero-buttons">
                   <button class="atv-cta-btn primary atv-focus-custom"
+                          type="button"
                           id="atv-hero-play-btn"
+                          aria-label="立即播放焦点视频"
                           data-tv-focusable="true"
                           data-tv-default="true"
                           data-tv-row="1"
                           data-tv-col="0">
-                    ▶ 立即播放
+                    <span class="atv-btn-ico">${Core.icon("play")}</span>
+                    <span>立即播放</span>
                   </button>
                   <button class="atv-cta-btn atv-focus-custom"
+                          type="button"
                           id="atv-hero-next-btn"
+                          aria-label="切换焦点海报"
                           data-tv-focusable="true"
                           data-tv-row="1"
                           data-tv-col="1">
-                    ✦ 切换焦点海报
+                    <span class="atv-btn-ico">${Core.icon("sparkles")}</span>
+                    <span>下一张焦点</span>
                   </button>
                   <button class="atv-cta-btn atv-focus-custom"
+                          type="button"
                           id="atv-hero-refresh-btn"
+                          aria-label="换一批推荐"
                           data-tv-focusable="true"
                           data-tv-row="1"
                           data-tv-col="2">
-                    ↻ 换一批推荐
+                    <span class="atv-btn-ico">${Core.icon("refresh")}</span>
+                    <span>换一批推荐</span>
                   </button>
                 </div>
                 <div class="atv-hero-dots" id="atv-hero-dots"></div>
@@ -447,13 +836,13 @@
           });
           document.getElementById("atv-hero-refresh-btn")?.addEventListener("click", () => {
             this.page += 1;
-            Core.showOSD("↻", "正在刷新 Apple TV+ 精选片单");
+            Core.showOSD("refresh", "正在刷新精选内容");
             this.reloadCurrentTabContent();
           });
 
           this.heroTimer = setInterval(() => {
             const f = Core.getCurrentFocused();
-            if (f && Number(f.dataset.tvRow || 0) <= 1 && this.heroItems.length > 1) {
+            if (!this.loginModalOpen && f && Number(f.dataset.tvRow || 0) <= 1 && this.heroItems.length > 1) {
               this.updateHeroSpotlight((this.heroIndex + 1) % this.heroItems.length);
             }
           }, 8000);
@@ -462,32 +851,56 @@
         this.bindCardClicks(container);
         this.restoreOrDefaultFocus(container, restorePos);
       } else {
-        // Spacious Bento Grid Page (Popular / Dynamic / History / Search)
         const items = data.gridItems || [];
         if (items[0]?.cover) {
           this.crossfadeBackdrop(items[0].backdrop || items[0].cover, true);
         }
         const cols = window.innerWidth <= 1440 ? 3 : 4;
-        const cardsHTML = items.length
-          ? items
-              .map((item, i) => {
-                const r = Math.floor(i / cols) + 1;
-                const c = i % cols;
-                return this.buildCardHTML(item, r, c, item.cardAspect === "2:3", i === 0);
-              })
-              .join("")
-          : `<div class="atv-empty-state">${escapeHTML(data.emptyMessage || "暂无内容")}</div>`;
+        let cardsHTML = "";
+        if (items.length) {
+          cardsHTML = items
+            .map((item, i) => {
+              const r = Math.floor(i / cols) + 1;
+              const c = i % cols;
+              return this.buildCardHTML(item, r, c, item.cardAspect === "2:3", i === 0);
+            })
+            .join("");
+        } else {
+          const actionBtn =
+            data.emptyAction === "login"
+              ? `<button class="atv-cta-btn primary atv-focus-custom"
+                         type="button"
+                         id="atv-empty-login-btn"
+                         aria-label="${escapeHTML(data.emptyActionLabel || "扫码登录")}"
+                         data-tv-focusable="true"
+                         data-tv-default="true"
+                         data-tv-row="1"
+                         data-tv-col="0">
+                   <span class="atv-btn-ico">${Core.icon("qr")}</span>
+                   <span>${escapeHTML(data.emptyActionLabel || "扫码登录")}</span>
+                 </button>`
+              : "";
+          cardsHTML = `
+            <div class="atv-empty-state">
+              <p>${escapeHTML(data.emptyMessage || "暂无内容")}</p>
+              ${actionBtn}
+            </div>
+          `;
+        }
 
         container.innerHTML = `
           <div class="atv-grid-page">
             <div class="atv-grid-header">
               <h1 class="atv-grid-heading">${escapeHTML(data.heading || this.getTabTitle(this.activeTab))}</h1>
               <button class="atv-cta-btn atv-focus-custom"
+                      type="button"
                       id="atv-grid-refresh"
+                      aria-label="换一批"
                       data-tv-focusable="true"
                       data-tv-row="0"
                       data-tv-col="50">
-                ↻ 换一批
+                <span class="atv-btn-ico">${Core.icon("refresh")}</span>
+                <span>换一批</span>
               </button>
             </div>
             <div class="atv-bento-grid">${cardsHTML}</div>
@@ -496,8 +909,11 @@
 
         document.getElementById("atv-grid-refresh")?.addEventListener("click", () => {
           this.page += 1;
-          Core.showOSD("↻", "正在加载更多内容");
+          Core.showOSD("refresh", "正在加载更多内容");
           this.reloadCurrentTabContent();
+        });
+        document.getElementById("atv-empty-login-btn")?.addEventListener("click", () => {
+          this.openLoginModal();
         });
 
         this.bindCardClicks(container);
@@ -508,12 +924,14 @@
     async reloadCurrentTabContent() {
       const body = document.getElementById("atv-stage-body");
       if (!body) return;
+      if (this.activeTab === "search" && !this.searchKeyword) return;
       try {
         const data =
           this.activeTab === "search"
             ? await this.spec.search(this.searchKeyword, { page: this.page })
             : await this.spec.loadTab(this.activeTab, { page: this.page });
         if (this.activeTab === "search") data.heading = `“${this.searchKeyword}” 的搜索结果`;
+        this.saveBrowseCache(this.activeTab, this.searchKeyword, this.page, data);
         this.renderBrowseData(body, data, null);
       } catch (_) {}
     }
@@ -560,11 +978,14 @@
     buildCardHTML(item, row, col, isPoster = false, isDefault = false) {
       return `
         <article class="atv-card atv-focus-custom ${isPoster ? "poster-card" : ""}"
+                 aria-label="${escapeHTML(item.title || "")}"
                  data-tv-focusable="true"
                  ${isDefault ? 'data-tv-default="true"' : ""}
                  data-tv-row="${row}"
                  data-tv-col="${col}"
                  data-url="${escapeHTML(item.url || "")}"
+                 data-title="${escapeHTML(item.title || "")}"
+                 data-subtitle="${escapeHTML(item.subtitle || item.author || "")}"
                  data-backdrop="${escapeHTML(item.backdrop || item.cover || "")}"
                  tabindex="0">
           <div class="atv-card-artwork">
@@ -585,19 +1006,36 @@
         card.addEventListener("click", () => {
           const url = card.dataset.url;
           if (!url) return;
-          this.openVideoItem({ url });
+          this.openVideoItem({
+            url,
+            title: card.dataset.title || "",
+            subtitle: card.dataset.subtitle || "",
+            backdrop: card.dataset.backdrop || ""
+          });
         });
       });
     }
 
     openVideoItem(item) {
+      if (!item?.url) return;
       this.saveNavigationSnapshot();
-      Core.showOSD("▶", "正在进入影院模式…");
-      location.href = item.url;
+      const payload = {
+        title: item.title || "",
+        subtitle: item.subtitle || item.author || "",
+        backdrop: item.backdrop || item.cover || ""
+      };
+      try {
+        sessionStorage.setItem(this.transitionStorageKey, JSON.stringify(payload));
+      } catch (_) {}
+      this.showTransitionCurtain(payload);
+      requestAnimationFrame(() => {
+        location.replace(item.url);
+      });
     }
 
     restoreOrDefaultFocus(container, restorePos) {
       setTimeout(() => {
+        if (this.loginModalOpen) return;
         if (restorePos && restorePos.row !== undefined) {
           const exact = container.querySelector(
             `[data-tv-row="${restorePos.row}"][data-tv-col="${restorePos.col || 0}"]`
@@ -609,7 +1047,7 @@
         }
         const def = container.querySelector('[data-tv-default="true"]') || container.querySelector(".atv-card, .atv-cta-btn");
         if (def) Core.setFocus(def, false);
-      }, 60);
+      }, 45);
     }
 
     getTabTitle(tabId) {
@@ -637,7 +1075,7 @@
         if (nextIdx >= 0 && nextIdx < sameRow.length) {
           return Core.setFocus(sameRow[nextIdx], true);
         }
-        return true; // Clamp cleanly at shelf boundary without jumping rows
+        return true;
       }
 
       if (dir === "up" || dir === "down") {
@@ -652,13 +1090,11 @@
           .sort((a, b) => Number(a.dataset.tvCol) - Number(b.dataset.tvCol));
         if (!candidates.length) return false;
 
-        // If moving into Top Nav Bar (row 0), prefer active tab pill
         if (targetRow === 0) {
           const activePill = candidates.find((c) => c.classList.contains("active")) || candidates[0];
           return Core.setFocus(activePill, true);
         }
 
-        // In Bento Grid (same grid container), maintain column alignment; in Shelves, restore remembered column!
         const inBento = cur.closest(".atv-bento-grid") && candidates[0]?.closest(".atv-bento-grid");
         const desiredCol = inBento
           ? curCol
@@ -677,11 +1113,15 @@
     }
 
     // ========================================================================
-    // PART B: APPLE TV+ PURE CINEMA PLAYER & EPISODE / UP-NEXT DRAWER
+    // PART B: CINEMA PLAYER & EPISODE / RELATED / CONTROLS DRAWER
     // ========================================================================
     async mountCinemaPlayer() {
       if (this.spec.player?.setupCinemaDOM) {
-        this.spec.player.setupCinemaDOM();
+        this.spec.player.setupCinemaDOM({
+          onReady: () => this.hideTransitionCurtain(60)
+        });
+      } else {
+        this.hideTransitionCurtain(200);
       }
 
       let hud = document.getElementById("mactv-cinema-hud");
@@ -704,7 +1144,7 @@
             </div>
             <div class="atv-osd-time-row">
               <span id="atv-time-elapsed">00:00</span>
-              <span class="atv-osd-hint">▼ 下滑选集与相关推荐 · 左右快进 · 长按 2× 倍速</span>
+              <span class="atv-osd-hint">下键选集与推荐 · 左右快进 · 长按 2× 倍速 · 返回首页</span>
               <span id="atv-time-remain">-00:00</span>
             </div>
           </div>
@@ -816,6 +1256,46 @@
       this.revealPlayerOSD(2200);
     }
 
+    navigatePlayerDrawer(dir) {
+      const drawer = document.getElementById("atv-player-drawer");
+      if (!drawer) return false;
+      const cur = Core.ensureValidFocus();
+      if (!cur) return false;
+      const curRow = Number(cur.dataset.drawerRow ?? 1);
+      const curCol = Number(cur.dataset.drawerCol ?? 0);
+
+      if (dir === "left" || dir === "right") {
+        const rowNodes = Array.from(drawer.querySelectorAll(`[data-tv-focusable][data-drawer-row="${curRow}"]`)).sort(
+          (a, b) => Number(a.dataset.drawerCol) - Number(b.dataset.drawerCol)
+        );
+        const idx = rowNodes.indexOf(cur);
+        const nextIdx = dir === "right" ? idx + 1 : idx - 1;
+        if (nextIdx >= 0 && nextIdx < rowNodes.length) {
+          return Core.setFocus(rowNodes[nextIdx], true);
+        }
+        return true;
+      }
+
+      if (dir === "up" && curRow === 1) {
+        const tabs = Array.from(drawer.querySelectorAll(`[data-tv-focusable][data-drawer-row="0"]`));
+        const activeTab = tabs.find((t) => t.classList.contains("active")) || tabs[0];
+        if (activeTab) return Core.setFocus(activeTab, true);
+      }
+
+      if (dir === "down" && curRow === 0) {
+        const items = Array.from(drawer.querySelectorAll(`[data-tv-focusable][data-drawer-row="1"]`)).sort(
+          (a, b) => Number(a.dataset.drawerCol) - Number(b.dataset.drawerCol)
+        );
+        const picked =
+          items.find((it) => it.classList.contains("current")) ||
+          items[Math.min(curCol, items.length - 1)] ||
+          items[0];
+        if (picked) return Core.setFocus(picked, true);
+      }
+
+      return false;
+    }
+
     renderPlayerDrawer() {
       const tabsWrap = document.getElementById("atv-drawer-tabs");
       const track = document.getElementById("atv-drawer-track");
@@ -836,6 +1316,8 @@
         .map(
           (t, i) => `
           <button class="atv-drawer-tab atv-focus-custom ${t.id === this.drawerTab ? "active" : ""}"
+                  type="button"
+                  aria-label="${escapeHTML(t.label)}"
                   data-tv-focusable="true"
                   data-drawer-row="0"
                   data-drawer-col="${i}"
@@ -858,12 +1340,15 @@
           .map(
             (ep, idx) => `
             <button class="atv-ep-chip atv-focus-custom ${ep.active ? "current" : ""}"
+                    type="button"
+                    aria-label="${escapeHTML(ep.title || "")}"
                     data-tv-focusable="true"
                     ${ep.active || idx === 0 ? 'data-tv-default="true"' : ""}
                     data-drawer-row="1"
                     data-drawer-col="${idx}"
-                    data-ep-url="${escapeHTML(ep.url)}">
-              <small>${escapeHTML(ep.badge || `第 ${idx + 1} 话`)}</small>
+                    data-ep-url="${escapeHTML(ep.url)}"
+                    data-ep-title="${escapeHTML(ep.title || "")}">
+              <small>${escapeHTML(ep.badge || `第 ${idx + 1} 集`)}</small>
               <strong>${escapeHTML(ep.title)}</strong>
             </button>
           `
@@ -872,7 +1357,7 @@
         track.querySelectorAll("[data-ep-url]").forEach((b) => {
           b.addEventListener("click", () => {
             this.closePlayerDrawer();
-            location.href = b.dataset.epUrl;
+            this.openVideoItem({ url: b.dataset.epUrl, title: b.dataset.epTitle || "" });
           });
         });
       } else if (this.drawerTab === "related") {
@@ -881,13 +1366,16 @@
           ? items
               .map(
                 (it, idx) => `
-                <article class="atv-card atv-focus-custom"
-                         style="width:276px"
+                <article class="atv-card atv-drawer-card atv-focus-custom"
+                         aria-label="${escapeHTML(it.title || "")}"
                          data-tv-focusable="true"
                          ${idx === 0 ? 'data-tv-default="true"' : ""}
                          data-drawer-row="1"
                          data-drawer-col="${idx}"
-                         data-rel-url="${escapeHTML(it.url)}">
+                         data-rel-url="${escapeHTML(it.url)}"
+                         data-rel-title="${escapeHTML(it.title || "")}"
+                         data-rel-sub="${escapeHTML(it.subtitle || "")}"
+                         data-rel-cover="${escapeHTML(it.cover || "")}">
                   <div class="atv-card-artwork">
                     <img src="${escapeHTML(it.cover)}" referrerpolicy="no-referrer" loading="lazy" alt="" />
                     ${it.duration ? `<span class="atv-card-badge-br">${escapeHTML(it.duration)}</span>` : ""}
@@ -900,38 +1388,43 @@
               `
               )
               .join("")
-          : `<div style="padding:24px;opacity:0.6;">暂无相关视频推荐</div>`;
+          : `<div class="atv-drawer-empty">暂无相关视频推荐</div>`;
         track.querySelectorAll("[data-rel-url]").forEach((c) => {
           c.addEventListener("click", () => {
             this.closePlayerDrawer();
-            location.href = c.dataset.relUrl;
+            this.openVideoItem({
+              url: c.dataset.relUrl,
+              title: c.dataset.relTitle || "",
+              subtitle: c.dataset.relSub || "",
+              backdrop: c.dataset.relCover || ""
+            });
           });
         });
       } else {
-        // Controls chip shelf (Danmaku, Half-Screen, Qualities, Speed, Triple)
         const state = this.spec.player?.getControlState?.() || {};
         const qualities = this.spec.player?.getQualities?.() || [];
         const chips = [
-          { act: "dm_toggle", sub: "弹幕开关", label: state.danmakuEnabled !== false ? "💬 弹幕：开启" : "🚫 弹幕：关闭" },
-          { act: "dm_half", sub: "防遮挡画面", label: state.danmakuHalfScreen ? "📺 弹幕区域：半屏" : "🖥️ 弹幕区域：全屏" },
-          { act: "like", sub: "互动支持", label: state.liked ? "❤️ 已点赞" : "👍 点赞视频" },
-          { act: "triple", sub: "长按等效", label: "🔥 一键三连" },
-          ...[1.0, 1.25, 1.5, 2.0].map((r) => ({ act: `rate:${r}`, sub: "播放倍速", label: `⚡ ${r}× 速度` })),
-          ...qualities.map((q) => ({ act: `quality:${q}`, sub: "切换清晰度", label: `🎞️ ${q}` }))
+          { act: "dm_toggle", sub: "弹幕开关", label: state.danmakuEnabled !== false ? "弹幕：开启" : "弹幕：关闭", icon: state.danmakuEnabled !== false ? "danmaku" : "danmakuOff" },
+          { act: "dm_half", sub: "防遮挡画面", label: state.danmakuHalfScreen ? "弹幕区域：半屏" : "弹幕区域：全屏", icon: "screenHalf" },
+          { act: "like", sub: "互动支持", label: state.liked ? "已点赞" : "点赞视频", icon: "thumbsUp" },
+          { act: "triple", sub: "长按等效", label: "一键三连", icon: "flame" },
+          ...[1.0, 1.25, 1.5, 2.0].map((r) => ({ act: `rate:${r}`, sub: "播放倍速", label: `${r}× 速度`, icon: "gauge" })),
+          ...qualities.map((q) => ({ act: `quality:${q}`, sub: "切换清晰度", label: q, icon: "film" }))
         ];
 
         track.innerHTML = chips
           .map(
             (ch, idx) => `
-            <button class="atv-ep-chip atv-focus-custom"
-                    style="min-width:175px"
+            <button class="atv-ep-chip atv-ctrl-chip atv-focus-custom"
+                    type="button"
+                    aria-label="${escapeHTML(ch.label)}"
                     data-tv-focusable="true"
                     ${idx === 0 ? 'data-tv-default="true"' : ""}
                     data-drawer-row="1"
                     data-drawer-col="${idx}"
                     data-ctrl-act="${escapeHTML(ch.act)}">
               <small>${escapeHTML(ch.sub)}</small>
-              <strong>${escapeHTML(ch.label)}</strong>
+              <strong><span class="atv-btn-ico">${Core.icon(ch.icon)}</span><span>${escapeHTML(ch.label)}</span></strong>
             </button>
           `
           )
@@ -961,8 +1454,66 @@
     }
 
     // ========================================================================
-    // PART C: REMOTE COMMAND ROUTER & TELEMETRY SYNC
+    // PART C: DETERMINISTIC BACK HANDLER, REMOTE COMMANDS & AI HANDLER
     // ========================================================================
+    handleBackCommand() {
+      const route = this.spec.detectRoute ? this.spec.detectRoute(location) : "browse";
+
+      if (this.loginModalOpen) {
+        this.closeLoginModal();
+        return true;
+      }
+
+      if (route === "play") {
+        if (this.drawerOpen) {
+          this.closePlayerDrawer();
+          return true;
+        }
+        const v = Core.findPrimaryVideo();
+        if (v && !v.paused) {
+          try { v.pause(); } catch (_) {}
+        }
+        Core.showOSD("back", `返回 ${this.spec.brand?.name || "首页"}`);
+        this.showTransitionCurtain({ title: "正在返回精选首页", subtitle: this.spec.brand?.name || "" });
+        requestAnimationFrame(() => {
+          location.replace(this.spec.homeURL || location.origin);
+        });
+        return true;
+      }
+
+      const cur = Core.getCurrentFocused();
+      const curRow = cur && cur.dataset.tvRow !== undefined ? Number(cur.dataset.tvRow) : 0;
+
+      if (this.activeTab === "search" && this.searchKeyword) {
+        if (curRow > 1) {
+          const topPill =
+            document.querySelector("#atv-nav-capsule .atv-nav-pill.active") ||
+            document.querySelector("#atv-nav-capsule .atv-nav-pill");
+          if (topPill) {
+            Core.setFocus(topPill, true);
+            return true;
+          }
+        }
+        this.switchTab("search", "");
+        return true;
+      }
+
+      if (cur && curRow > 0) {
+        const scroller = document.getElementById("atv-main-scroller");
+        if (scroller) scroller.scrollTo({ top: 0, behavior: "smooth" });
+        const topPill =
+          document.querySelector("#atv-nav-capsule .atv-nav-pill.active") ||
+          document.querySelector("#atv-nav-capsule .atv-nav-pill");
+        if (topPill) {
+          Core.setFocus(topPill, true);
+          return true;
+        }
+      }
+
+      Core.postToNative("exitToLauncher", {});
+      return true;
+    }
+
     bindAIHandler() {
       if (typeof Core.registerAIHandler !== "function") return;
       Core.registerAIHandler(async (tool, args = {}) => {
@@ -990,6 +1541,7 @@
             route: "browse",
             activeTab: this.activeTab,
             searchKeyword: this.searchKeyword,
+            loggedIn: !!this.currentProfile?.loggedIn,
             items: this.currentRenderedItems.slice(0, 24).map((it, index) => ({ index, ...it }))
           };
         }
@@ -998,10 +1550,10 @@
           const tabId = String(args.tabId || "home");
           if (route === "play") {
             sessionStorage.setItem(`mactv_pending_tab_${this.spec.id}`, tabId);
-            location.href = this.spec.homeURL || location.origin;
+            location.replace(this.spec.homeURL || location.origin);
             return { ok: true, tabId, navigating: true };
           }
-          this.passthroughMode = false;
+          this.closeLoginModal(false);
           this.mountBrowseShell();
           await this.switchTab(tabId, "");
           return {
@@ -1016,10 +1568,10 @@
           if (!kw) return { ok: false, error: "keyword 不能为空" };
           if (route === "play") {
             sessionStorage.setItem(`mactv_pending_search_${this.spec.id}`, kw);
-            location.href = this.spec.homeURL || location.origin;
+            location.replace(this.spec.homeURL || location.origin);
             return { ok: true, keyword: kw, navigating: true };
           }
-          this.passthroughMode = false;
+          this.closeLoginModal(false);
           this.mountBrowseShell();
           await this.switchTab("search", kw);
           return {
@@ -1052,6 +1604,18 @@
           return { ok: true, opened: picked.title, url: picked.url };
         }
 
+        if (tool === "open_login_qr") {
+          if (route === "play") {
+            return { ok: false, error: "当前处于视频播放页，请先返回首页后再扫码登录" };
+          }
+          this.openLoginModal();
+          return { ok: true, opened: true };
+        }
+
+        if (tool === "go_back") {
+          return { ok: this.handleBackCommand() };
+        }
+
         if (tool === "player_control") {
           const act = String(args.action || "");
           if (act === "toggle_danmaku") return { ok: true, danmakuEnabled: this.spec.player?.toggleDanmaku?.() };
@@ -1073,28 +1637,28 @@
 
         // 1. Instant Search from iPhone Keyboard
         if (cmd.type === "search" && cmd.text) {
+          this.closeLoginModal(false);
           if (route === "play") {
             sessionStorage.setItem(`mactv_pending_search_${this.spec.id}`, cmd.text);
-            location.href = this.spec.homeURL || location.origin;
+            location.replace(this.spec.homeURL || location.origin);
           } else {
-            this.passthroughMode = false;
             this.mountBrowseShell();
             this.switchTab("search", cmd.text);
           }
-          Core.showOSD("🔍", `搜索 “${cmd.text}”`);
+          Core.showOSD("search", `搜索 “${cmd.text}”`);
           return true;
         }
 
-        // 2. Site-specific / Bilibili controls from iPhone Smart Deck
+        // 2. Site-specific controls from iPhone Smart Deck
         if (cmd.type === "bili") {
           switch (cmd.action) {
             case "tab": {
               const targetTab = cmd.stringValue === "recommend" ? "home" : (cmd.stringValue || "home");
+              this.closeLoginModal(false);
               if (route === "play") {
                 sessionStorage.setItem(`mactv_pending_tab_${this.spec.id}`, targetTab);
-                location.href = this.spec.homeURL || location.origin;
+                location.replace(this.spec.homeURL || location.origin);
               } else {
-                this.passthroughMode = false;
                 this.mountBrowseShell();
                 this.switchTab(targetTab, "");
               }
@@ -1103,7 +1667,7 @@
             case "refresh":
               this.page += 1;
               this.reloadCurrentTabContent();
-              Core.showOSD("↻", "已换一批片单");
+              Core.showOSD("refresh", "已换一批片单");
               return true;
             case "drawer":
               if (route === "play") {
@@ -1129,7 +1693,22 @@
           }
         }
 
-        // 3. Navigation inside Cinema Player
+        // 3. Modal intercepts all nav when open
+        if (this.loginModalOpen && cmd.type === "nav") {
+          if (cmd.key === "back") {
+            this.closeLoginModal();
+            return true;
+          }
+          if (cmd.key === "select") {
+            return Core.activateFocused();
+          }
+          if (["up", "down", "left", "right"].includes(cmd.key)) {
+            return Core.navigateSpatial(cmd.key);
+          }
+          return true;
+        }
+
+        // 4. Navigation inside Cinema Player
         if (route === "play" && cmd.type === "nav") {
           if (this.drawerOpen) {
             if (cmd.key === "back") {
@@ -1140,7 +1719,7 @@
               return Core.activateFocused();
             }
             if (["up", "down", "left", "right"].includes(cmd.key)) {
-              return Core.navigateSpatial(cmd.key);
+              return this.navigatePlayerDrawer(cmd.key);
             }
           } else {
             if (cmd.key === "down") {
@@ -1167,24 +1746,13 @@
               return true;
             }
             if (cmd.key === "back") {
-              Core.showOSD("↩", `返回 ${this.spec.brand?.name || ""} 精选`);
-              location.href = this.spec.homeURL || location.origin;
-              return true;
+              return this.handleBackCommand();
             }
           }
         }
 
-        // 4. Navigation inside Passthrough Login Mode
-        if (route === "browse" && this.passthroughMode && cmd.type === "nav" && cmd.key === "back") {
-          this.passthroughMode = false;
-          this.mountBrowseShell();
-          this.refreshUserProfile();
-          Core.showOSD("✨", "已回到 Apple TV+ 界面");
-          return true;
-        }
-
-        // 5. Navigation inside Apple TV+ Browse Shell
-        if (route === "browse" && !this.passthroughMode && cmd.type === "nav") {
+        // 5. Navigation inside Browse Shell
+        if (route === "browse" && cmd.type === "nav") {
           if (["up", "down", "left", "right"].includes(cmd.key)) {
             return this.navigateBrowseShell(cmd.key);
           }
@@ -1192,16 +1760,7 @@
             return Core.activateFocused();
           }
           if (cmd.key === "back") {
-            const cur = Core.getCurrentFocused();
-            if (cur && Number(cur.dataset.tvRow || 0) > 1) {
-              // Pressing Back deep down in shelves smoothly scrolls back to top Hero / Tab Bar first (authentic Apple TV+ behavior!)
-              const topPill = document.querySelector("#atv-nav-capsule .atv-nav-pill.active") || document.querySelector("#atv-nav-capsule .atv-nav-pill");
-              if (topPill) {
-                Core.setFocus(topPill, true);
-                return true;
-              }
-            }
-            return false; // Let MacTVApp exit back to Launcher if already at top!
+            return this.handleBackCommand();
           }
         }
 
@@ -1210,30 +1769,70 @@
     }
 
     bindKeyboardFallback() {
-      // Allow physical Mac keyboard arrows / Enter / Esc to drive the exact same Apple TV+ experience!
+      let escDownAt = 0;
+      let escLongTimer = null;
+      let escLongFired = false;
+
+      const isInputTarget = (t) =>
+        t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable);
+
       window.addEventListener("keydown", (e) => {
-        if (e.target && (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA")) {
+        if (isInputTarget(e.target)) {
           if (e.key === "ArrowDown") {
             e.preventDefault();
+            e.target.blur();
             this.navigateBrowseShell("down");
+          } else if (e.key === "Escape") {
+            e.preventDefault();
+            e.target.blur();
+            const topPill =
+              document.querySelector("#atv-nav-capsule .atv-nav-pill.active") ||
+              document.querySelector("#atv-nav-capsule .atv-nav-pill");
+            if (topPill) Core.setFocus(topPill, true);
           }
           return;
         }
+
+        if (e.key === "Escape" && !e.metaKey && !e.ctrlKey && !e.shiftKey) {
+          e.preventDefault();
+          if (!e.repeat && !escDownAt) {
+            escDownAt = performance.now();
+            escLongFired = false;
+            escLongTimer = setTimeout(() => {
+              escLongFired = true;
+              Core.postToNative("exitToLauncher", {});
+            }, 580);
+          }
+          return;
+        }
+
         const map = {
           ArrowUp: "up",
           ArrowDown: "down",
           ArrowLeft: "left",
           ArrowRight: "right",
           Enter: "select",
-          Escape: "back"
+          " ": "select",
+          Backspace: "back"
         };
         if (map[e.key]) {
           const handled = Core.dispatchRemoteCommand({ type: "nav", key: map[e.key] });
-          if (handled) {
-            e.preventDefault();
-          } else if (e.key === "Escape") {
-            e.preventDefault();
-            Core.postToNative("exitToLauncher", {});
+          if (handled) e.preventDefault();
+        }
+      });
+
+      window.addEventListener("keyup", (e) => {
+        if (e.key === "Escape" && escDownAt) {
+          escDownAt = 0;
+          if (escLongTimer) {
+            clearTimeout(escLongTimer);
+            escLongTimer = null;
+          }
+          if (!escLongFired && !isInputTarget(e.target)) {
+            const handled = Core.dispatchRemoteCommand({ type: "nav", key: "back" });
+            if (!handled) {
+              Core.postToNative("exitToLauncher", {});
+            }
           }
         }
       });

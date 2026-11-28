@@ -10,9 +10,11 @@ import { CompanionConfigStore, type TTSProvider } from "./ai/companionConfig";
 import { CompanionMemory } from "./ai/companionMemory";
 import { synthesizeSpeech } from "./ai/tts";
 import { ChannelViewManager } from "./channelViewManager";
+import { DrmKernelEngine } from "./player/drmKernelEngine";
 import { PlayerCoordinator } from "./player/playerCoordinator";
 import { LocalControlServer } from "./server/controlServer";
 import { CecBridge } from "./system/cecBridge";
+import { DepsManager } from "./system/depsManager";
 import { DisplayBridge } from "./system/displayBridge";
 import { OSBridge } from "./system/osBridge";
 import { sysLog } from "./system/systemLogger";
@@ -35,6 +37,9 @@ function locateProjectRoot(): string {
   if (envRoot && fs.existsSync(path.join(envRoot, "TVWebUI"))) {
     return envRoot;
   }
+  if (app.isPackaged && process.resourcesPath && fs.existsSync(path.join(process.resourcesPath, "RemoteWeb"))) {
+    return process.resourcesPath;
+  }
   const candidates = [
     path.resolve(__dirname, "..", ".."),
     path.resolve(process.cwd(), ".."),
@@ -47,6 +52,32 @@ function locateProjectRoot(): string {
   }
   return path.resolve(__dirname, "..", "..");
 }
+
+function loadLocalDotEnv(rootDir: string): void {
+  const envFile = path.join(rootDir, ".env");
+  if (!fs.existsSync(envFile)) return;
+  try {
+    const lines = fs.readFileSync(envFile, "utf8").split(/\r?\n/);
+    for (const rawLine of lines) {
+      const line = rawLine.trim();
+      if (!line || line.startsWith("#")) continue;
+      const eq = line.indexOf("=");
+      if (eq <= 0) continue;
+      const key = line.slice(0, eq).trim().replace(/^export\s+/, "");
+      let val = line.slice(eq + 1).trim();
+      if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+        val = val.slice(1, -1);
+      }
+      if (key && process.env[key] === undefined) {
+        process.env[key] = val;
+      }
+    }
+  } catch {
+    /* ignore unreadable .env */
+  }
+}
+
+loadLocalDotEnv(locateProjectRoot());
 
 class CrossHostApp {
   private readonly projectRoot = locateProjectRoot();
@@ -61,11 +92,15 @@ class CrossHostApp {
   private aiHudVisible = false;
   private uiRpcPending = new Map<string, { resolve: (v: unknown) => void; reject: (e: Error) => void; timer: NodeJS.Timeout }>();
   private player = new PlayerCoordinator(this.projectRoot);
+  private drmPlayer = new DrmKernelEngine(path.join(__dirname, "preload-drm-kernel.js"));
   private osBridge = new OSBridge();
   private cecBridge = new CecBridge();
   private displayBridge!: DisplayBridge;
+  private depsManager!: DepsManager;
 
   private scene: TVSceneMode = "launcher";
+  private gamepadLayout: "classic" | "fps" = "classic";
+  private activeGameId: string | null = null;
   private activeAppName = "CoraOS 桌面";
   private channels: StreamingChannel[] = DEFAULT_CHANNELS;
   private playerTelemetry: PlayerTelemetry = createEmptyPlayerTelemetry();
@@ -74,6 +109,8 @@ class CrossHostApp {
   private volume = 50;
   private isMuted = false;
   private systemPrefs: Record<string, unknown> = {};
+  private memoryWatchdogTimer: ReturnType<typeof setInterval> | null = null;
+  private lastLowMemNotifyAt = 0;
 
   public async bootstrap() {
     const userDataDir = path.join(app.getPath("userData"), "CoraOS");
@@ -88,6 +125,11 @@ class CrossHostApp {
     }
 
     this.displayBridge = new DisplayBridge(path.join(userDataDir, "bin"));
+    this.depsManager = new DepsManager(this.projectRoot, () => {
+      this.player.refreshBinaries();
+      if (!this.cecBridge.supported) this.cecBridge.start();
+    });
+    this.depsManager.autoBootstrapOnFirstRun(userDataDir);
     sysLog.info("Boot", `CoraOS 跨平台宿主启动 (${process.platform}/${process.arch})`);
     const audioSettingsFile = path.join(userDataDir, "audio_settings.json");
     const systemPrefsFile = path.join(userDataDir, "system_prefs.json");
@@ -103,11 +145,18 @@ class CrossHostApp {
     this.companionConfig = new CompanionConfigStore(userDataDir);
     this.companionMemory = new CompanionMemory(userDataDir);
 
+    const userGamesDir = path.join(userDataDir, "Games");
+    const userAppsDir = path.join(userDataDir, "Apps");
+    fs.mkdirSync(userGamesDir, { recursive: true });
+    fs.mkdirSync(userAppsDir, { recursive: true });
+
     this.controlServer = new LocalControlServer({
       remoteWebRoot: path.join(this.projectRoot, "RemoteWeb"),
       tvWebUIRoot: path.join(this.projectRoot, "TVWebUI", "dist"),
       gamesRoot: path.join(this.projectRoot, "Games"),
       appsRoot: path.join(this.projectRoot, "Apps"),
+      extraGamesRoot: userGamesDir,
+      extraAppsRoot: userAppsDir,
       userDataDir
     });
 
@@ -122,6 +171,7 @@ class CrossHostApp {
       captureScreen: (opts) => this.captureActiveScreen(opts),
       getMemorySummary: () => this.companionMemory.summary(this.activeProfile().id),
       remember: (text) => this.companionMemory.addNote(this.activeProfile().id, text),
+      getLocale: () => this.resolveHostLocale(),
       controlPlayer: (action, value) => this.controlAnyPlayer(action, value),
       controlSystem: (action, value) => this.controlHostSystem(action, value),
       onEvent: (ev) => {
@@ -167,6 +217,7 @@ class CrossHostApp {
         }
       }),
       getProfile: () => this.activeProfile(),
+      getLocale: () => this.resolveHostLocale(),
       isNativeVideoPlaying: () => this.player.mpv.isActive,
       captureScreen: () => this.captureActiveScreen(),
       isBusy: () => this.aiHudVisible || this.coraAgent.getHistory().running,
@@ -234,7 +285,10 @@ class CrossHostApp {
         mpvAvailable: this.player.mpv.available,
         mpvVersion: this.player.mpv.version,
         ffmpegAvailable: this.player.fallback.available,
-        hdrEnabled: isTVOS && process.platform === "linux",
+        hdrEnabled:
+          (isTVOS && process.platform === "linux") ||
+          (screen.getPrimaryDisplay().colorDepth ?? 24) >= 30 ||
+          this.player.mpv.available,
         audioPassthrough: this.osBridge.audioPassthrough,
         audioDevice: this.player.mpv.audioDevice,
         passthroughDetail: this.player.mpv.passthroughCapabilitySummary,
@@ -267,6 +321,7 @@ class CrossHostApp {
       scanWifi: () => this.osBridge.scanWifi(),
       connectWifi: (ssid, password) => this.osBridge.connectWifi(ssid, password),
       scanBluetooth: () => this.osBridge.scanBluetooth(),
+      setBluetoothPower: (enabled) => this.osBridge.setBluetoothPower(enabled),
       pairBluetooth: (mac, action) => this.osBridge.pairBluetooth(mac, action),
       powerAction: async (action) => {
         if (action === "fullscreen") {
@@ -300,9 +355,10 @@ class CrossHostApp {
         this.applyPlaybackPrefsToPlayer();
         this.cecBridge.enabled = this.systemPrefs.cecEnabled !== false;
         if (typeof patch.openAtLogin === "boolean" && patch.openAtLogin !== prevLogin) {
-          this.osBridge.setOpenAtLogin(patch.openAtLogin, path.join(__dirname, "main.js"));
+          this.osBridge.setOpenAtLogin(patch.openAtLogin, app.isPackaged ? undefined : path.join(__dirname, "main.js"));
         }
         await this.applyProxyFromPrefs();
+        this.pushState();
         return { ok: true, prefs: this.systemPrefs };
       },
       clearCache: (target) => this.controlServer.clearCache(target),
@@ -323,7 +379,11 @@ class CrossHostApp {
         }),
       getNetworkInfo: () => this.osBridge.getNetworkDiagnostics() as unknown as Record<string, unknown>,
       checkUpdate: () => this.osBridge.checkGitUpdate(this.projectRoot),
-      applyUpdate: () => this.osBridge.applyGitUpdate(this.projectRoot)
+      applyUpdate: () => this.osBridge.applyGitUpdate(this.projectRoot),
+      getLifecycle: () => this.getLifecycleSnapshot(),
+      lifecycleAction: (spec) => this.handleLifecycleAction(spec.action, spec.id),
+      listDeps: () => this.depsManager.listDeps(),
+      installDep: (id) => this.depsManager.installDep(id)
     };
 
     const port = await this.controlServer.start(8765);
@@ -343,16 +403,22 @@ class CrossHostApp {
       this.mainWindow?.webContents.send("cora:fallback-video", dir);
     };
 
-    this.player.onWindowModeChange = (mpvPlaying) => {
-      if (!this.mainWindow) return;
-      if (mpvPlaying) {
-        // `mpv` 使用 `--ontop` 处于 floating 层（高于普通桌面应用），Electron HUD 使用 `status` 层严格叠在 `mpv` 之上
-        this.mainWindow.setAlwaysOnTop(true, "status");
-        this.player.syncBounds(this.mainWindow.getContentBounds());
-        this.mainWindow.focus();
-      } else {
-        this.mainWindow.setAlwaysOnTop(false);
+    this.player.onWindowModeChange = () => this.syncUnderlayWindowMode();
+
+    this.drmPlayer.onTick = (tick) => {
+      this.mainWindow?.webContents.send("cora:drm-tick", tick);
+      if (tick.isActive) {
+        this.playerTelemetry.currentTime = tick.currentTime;
+        this.playerTelemetry.duration = tick.duration;
+        this.playerTelemetry.paused = !tick.isPlaying;
+        this.playerTelemetry.playbackRate = tick.playbackRate;
       }
+    };
+
+    this.drmPlayer.onWindowStateNeeded = () => this.syncUnderlayWindowMode();
+
+    this.drmPlayer.onAuthChanged = (status) => {
+      this.mainWindow?.webContents.send("cora:drm-auth", status);
     };
 
     this.player.onVideoFormatDetected = (info) => {
@@ -377,6 +443,7 @@ class CrossHostApp {
 
     this.createWindow(port);
     this.registerIPC();
+    this.startMemoryWatchdog();
   }
 
   private activeProfile(): { id: string; name: string; isKids: boolean } {
@@ -388,7 +455,40 @@ class CrossHostApp {
     return { id: p?.id || "default", name: p?.name || "主人", isKids: !!p?.isKids };
   }
 
+  private syncUnderlayWindowMode() {
+    if (!this.mainWindow || this.mainWindow.isDestroyed()) return;
+    const underlayActive = this.player.mpv.isActive || this.drmPlayer.isActive;
+    if (underlayActive) {
+      // 确保窗口透明背景色未被 Chromium 重置，并用 `status` 层严格叠在底层视频 (`floating` 层) 之上
+      this.mainWindow.setBackgroundColor("#00000000");
+      this.mainWindow.setAlwaysOnTop(true, "status");
+      const b = this.computePlayerBounds();
+      if (b) {
+        if (this.player.mpv.isActive) this.player.syncBounds(b);
+        if (this.drmPlayer.isActive) {
+          this.drmPlayer.syncBounds({ x: b.x, y: b.y, width: b.width, height: b.height });
+        }
+      }
+      if (!this.drmPlayer.isAuthOpen) {
+        this.mainWindow.focus();
+      }
+    } else {
+      this.mainWindow.setAlwaysOnTop(false);
+    }
+  }
+
   private async captureActiveScreen(opts?: { includeSubtitles?: boolean }): Promise<ScreenCaptureResult> {
+    if (this.drmPlayer.isActive) {
+      const frame = await this.drmPlayer.captureFrame(1280, 78);
+      if (frame) {
+        return {
+          ok: true,
+          source: "channel",
+          channelId: this.drmPlayer.activeRequest?.provider || "drm",
+          ...frame
+        };
+      }
+    }
     if (this.player.mpv.isActive) {
       const tmpPath = path.join(os.tmpdir(), `cora-shot-${Date.now()}-${Math.random().toString(36).slice(2, 6)}.jpg`);
       try {
@@ -467,6 +567,39 @@ class CrossHostApp {
     return { ok: false, error: "当前无可用画面源" };
   }
 
+  private computePlayerBounds() {
+    if (!this.mainWindow || this.mainWindow.isDestroyed()) return undefined;
+    const raw = this.mainWindow.getContentBounds();
+    const disp = screen.getDisplayMatching(raw);
+    const displays = screen.getAllDisplays();
+    let screenIndex = Math.max(0, displays.findIndex((d) => d.id === disp.id));
+    let scaleFactor = disp.scaleFactor || 1;
+
+    if (process.platform === "darwin") {
+      // 对齐 AppKit `NSScreen.screens` 顺序（主屏 (0,0) 恒为 0），修复外接拓展显示器时 mpv 投错屏幕
+      const exact = this.displayBridge?.resolveDarwinScreen(disp.id);
+      if (exact) {
+        screenIndex = exact.index;
+        if (exact.scale && exact.scale > 0) scaleFactor = exact.scale;
+      } else {
+        const sorted = [...displays].sort((a, b) => {
+          const aPrimary = a.bounds.x === 0 && a.bounds.y === 0 ? 0 : 1;
+          const bPrimary = b.bounds.x === 0 && b.bounds.y === 0 ? 0 : 1;
+          return aPrimary - bPrimary;
+        });
+        screenIndex = Math.max(0, sorted.findIndex((d) => d.id === disp.id));
+      }
+    }
+
+    return {
+      ...raw,
+      scaleFactor,
+      screenIndex,
+      relX: raw.x - disp.bounds.x,
+      relY: raw.y - disp.bounds.y
+    };
+  }
+
   private toggleHostFullscreen() {
     if (!this.mainWindow) return;
     if (process.platform === "darwin") {
@@ -480,12 +613,16 @@ class CrossHostApp {
   private createWindow(port: number) {
     const display = screen.getPrimaryDisplay();
     const { width, height } = isTVOS ? display.bounds : display.workAreaSize;
+    const winIcon = path.join(this.projectRoot, "resources", "icon.png");
 
     const win = new BrowserWindow({
       width: isTVOS ? width : Math.min(1600, width),
       height: isTVOS ? height : Math.min(960, height),
+      ...(process.platform !== "darwin" && fs.existsSync(winIcon) ? { icon: winIcon } : {}),
       fullscreen: isTVOS && process.platform !== "darwin",
       simpleFullscreen: isTVOS && process.platform === "darwin",
+      // 禁用 macOS 绿灯原生独立 Space 全屏（独立 Space 会把 accessory 模式的外部 mpv 隔离在原桌面导致黑屏），统一走 simpleFullScreen
+      fullscreenable: process.platform !== "darwin",
       // Electron 在 `frame: true` 下会强制关闭窗口透明通道导致完全遮挡底层 `mpv`；
       // macOS 采用 `frame: false` + `titleBarStyle: "hiddenInset"` 既保留红黄绿按钮，又保持 100% 硬件透明穿透！
       frame: false,
@@ -510,12 +647,23 @@ class CrossHostApp {
       path.join(__dirname, "preload-channel.js"),
       (msg) => {
         if (msg.type === "exitToLauncher") {
-          this.returnToLauncher();
+          void this.returnToLauncher();
+        } else if (msg.type === "openAppSwitcher") {
+          void this.returnToLauncher({ openSwitcher: true });
+        } else if (msg.type === "killActiveChannel") {
+          void this.returnToLauncher({ forceKill: true });
+        } else if (msg.type === "closeOverlayChannel") {
+          void this.closeOverlayChannel();
         } else if (msg.type === "toggleAiHud") {
           this.mainWindow?.webContents.send("cora:remote-cmd", { type: "ai", action: "toggle" });
-          this.mainWindow?.webContents.focus();
+          if (!this.channelMgr?.activeChannel) {
+            this.mainWindow?.webContents.focus();
+          }
         } else if (msg.type === "sceneChange" || msg.type === "telemetry") {
-          if (msg.scene) this.scene = msg.scene;
+          if (msg.scene) {
+            this.scene = msg.scene;
+            this.channelMgr?.updateActiveScene(msg.scene);
+          }
           if (msg.telemetry) Object.assign(this.playerTelemetry, msg.telemetry);
           this.pushState();
         }
@@ -525,20 +673,47 @@ class CrossHostApp {
     const syncChildBounds = () => {
       this.channelMgr?.syncBounds();
       if (this.player.isActive) {
-        this.player.syncBounds(win.getContentBounds());
+        const b = this.computePlayerBounds();
+        if (b) this.player.syncBounds(b);
       }
+      if ((this.drmPlayer.isActive || this.drmPlayer.isAuthOpen) && !win.isDestroyed()) {
+        this.drmPlayer.syncBounds(win.getContentBounds());
+      }
+    };
+    const onDisplayTopologyChange = () => {
+      this.displayBridge?.refreshDarwinScreenMap();
+      setTimeout(syncChildBounds, 120);
     };
     win.on("resize", syncChildBounds);
     win.on("move", syncChildBounds);
+    screen.on("display-added", onDisplayTopologyChange);
+    screen.on("display-removed", onDisplayTopologyChange);
+    screen.on("display-metrics-changed", onDisplayTopologyChange);
     win.on("closed", () => {
+      if (this.memoryWatchdogTimer) {
+        clearInterval(this.memoryWatchdogTimer);
+        this.memoryWatchdogTimer = null;
+      }
+      screen.off("display-added", onDisplayTopologyChange);
+      screen.off("display-removed", onDisplayTopologyChange);
+      screen.off("display-metrics-changed", onDisplayTopologyChange);
       void this.displayBridge.restoreDesktopMode();
       this.player.dispose();
+      this.drmPlayer.dispose();
       this.cecBridge.stop();
       this.controlServer.stop();
       this.mainWindow = null;
     });
 
     const entryURL = process.env.CORA_VITE_URL || process.env.MACTV_VITE_URL || `http://127.0.0.1:${port}/tv/index.html`;
+    win.webContents.on("render-process-gone", (_ev, details) => {
+      sysLog.error("CrashGuard", `桌面渲染进程退出 (${details.reason})，正在自动恢复…`);
+      if (!win.isDestroyed()) {
+        setTimeout(() => {
+          if (!win.isDestroyed()) void win.loadURL(entryURL);
+        }, 250);
+      }
+    });
     void win.loadURL(entryURL);
   }
 
@@ -560,21 +735,33 @@ class CrossHostApp {
           const captureInput = Boolean(msg.captureInput ?? msg.open);
           const visible = Boolean(msg.visible ?? msg.open);
           this.aiHudVisible = captureInput;
-          this.channelMgr?.setAIEdgeGlow(visible, captureInput);
+          const phase = typeof msg.phase === "string" ? msg.phase : visible ? "listening" : "idle";
+          this.channelMgr?.syncAIHud({
+            visible,
+            captureInput,
+            phase,
+            echo: typeof msg.echo === "string" ? msg.echo : "",
+            lineText: typeof msg.lineText === "string" ? msg.lineText : "",
+            showInput: Boolean(msg.showInput),
+            needsKey: Boolean(msg.needsKey),
+            remoteVoice: typeof msg.remoteVoice === "string" ? msg.remoteVoice : msg.remoteVoice === null ? null : undefined
+          });
           break;
         }
         case "openExternalChannel": {
           const channelId = String(msg.channelId || "");
+          const targetUrl = typeof msg.targetUrl === "string" && msg.targetUrl.trim() ? msg.targetUrl.trim() : undefined;
           const ch = this.channels.find((c) => c.id === channelId);
-          if (ch) this.openExternalWebChannel(ch);
+          if (ch) this.openExternalWebChannel(ch, targetUrl);
           break;
         }
         case "nativePlayer.open": {
           const url = String(msg.url || "");
           const authHeader = String(msg.authHeader || "");
           const startSeconds = Number(msg.startSeconds || 0);
+          this.drmPlayer.stop();
           this.osBridge.keepDisplayAwake(true);
-          void this.player.open(url, authHeader || undefined, startSeconds, this.mainWindow?.getContentBounds());
+          void this.player.open(url, authHeader || undefined, startSeconds, this.computePlayerBounds());
           break;
         }
         case "nativePlayer.togglePlay":
@@ -599,6 +786,47 @@ class CrossHostApp {
           this.player.stop();
           this.osBridge.keepDisplayAwake(false);
           break;
+        case "drmPlayer.open": {
+          const provider = String(msg.provider || "").trim();
+          const mediaId = String(msg.mediaId || "").trim();
+          if (!provider || !mediaId) break;
+          this.player.stop();
+          this.osBridge.keepDisplayAwake(true);
+          const bounds = this.mainWindow && !this.mainWindow.isDestroyed() ? this.mainWindow.getContentBounds() : undefined;
+          void this.drmPlayer.open(
+            {
+              provider,
+              mediaId,
+              collectionId: typeof msg.collectionId === "string" ? msg.collectionId : undefined,
+              quality: typeof msg.quality === "string" ? msg.quality : undefined,
+              startSeconds: Number(msg.startSeconds || 0)
+            },
+            bounds
+          );
+          break;
+        }
+        case "drmPlayer.togglePlay":
+          this.drmPlayer.togglePlay();
+          break;
+        case "drmPlayer.seek":
+          this.drmPlayer.seek(Number(msg.time || 0));
+          break;
+        case "drmPlayer.seekDelta":
+          this.drmPlayer.seekDelta(Number(msg.delta || 0));
+          break;
+        case "drmPlayer.setRate":
+          this.drmPlayer.setRate(Number(msg.rate || 1));
+          break;
+        case "drmPlayer.setQuality":
+          this.drmPlayer.setQuality(String(msg.quality || "fhd"));
+          break;
+        case "drmPlayer.stop":
+          this.drmPlayer.stop();
+          this.osBridge.keepDisplayAwake(false);
+          break;
+        case "drmPlayer.closeAuth":
+          this.drmPlayer.closeAuth();
+          break;
         case "fallbackPlayer.telemetry":
           this.player.fallback.updateTelemetry(msg as Parameters<typeof this.player.fallback.updateTelemetry>[0]);
           break;
@@ -621,13 +849,17 @@ class CrossHostApp {
           break;
         }
         case "openGamesFolder": {
-          const gamesDir = path.join(this.projectRoot, "Games");
+          const gamesDir = app.isPackaged
+            ? path.join(app.getPath("userData"), "CoraOS", "Games")
+            : path.join(this.projectRoot, "Games");
           fs.mkdirSync(gamesDir, { recursive: true });
           void shell.openPath(gamesDir);
           break;
         }
         case "openAppsFolder": {
-          const appsDir = path.join(this.projectRoot, "Apps");
+          const appsDir = app.isPackaged
+            ? path.join(app.getPath("userData"), "CoraOS", "Apps")
+            : path.join(this.projectRoot, "Apps");
           fs.mkdirSync(appsDir, { recursive: true });
           void shell.openPath(appsDir);
           break;
@@ -643,8 +875,30 @@ class CrossHostApp {
         case "toggleFullscreen":
           this.toggleHostFullscreen();
           break;
+        case "lifecycle.killChannel": {
+          const channelId = String(msg.channelId || "");
+          if (channelId) this.channelMgr?.killChannel(channelId);
+          break;
+        }
+        case "lifecycle.killAll":
+          this.channelMgr?.killAllChannels();
+          break;
         case "syncState": {
-          if (typeof msg.scene === "string") this.scene = msg.scene as TVSceneMode;
+          if (typeof msg.scene === "string") {
+            this.scene = msg.scene as TVSceneMode;
+            if (msg.scene !== "game.play" && msg.gamepadLayout === undefined) {
+              this.gamepadLayout = "classic";
+            }
+            if (msg.scene !== "game.play" && msg.activeGameId === undefined) {
+              this.activeGameId = null;
+            }
+          }
+          if (msg.gamepadLayout === "classic" || msg.gamepadLayout === "fps") {
+            this.gamepadLayout = msg.gamepadLayout;
+          }
+          if (typeof msg.activeGameId === "string" || msg.activeGameId === null) {
+            this.activeGameId = msg.activeGameId;
+          }
           if (typeof msg.activeAppName === "string") this.activeAppName = msg.activeAppName;
           if (msg.player && typeof msg.player === "object") {
             Object.assign(this.playerTelemetry, msg.player);
@@ -658,12 +912,175 @@ class CrossHostApp {
       }
     });
 
+    ipcMain.handle("cora:channel-rpc", async (_ev, payload: Record<string, unknown>) => {
+      const action = String(payload?.action || "");
+      const BILI_UA =
+        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36";
+      const biliHeaders = {
+        "User-Agent": BILI_UA,
+        Referer: "https://www.bilibili.com/"
+      };
+      try {
+        if (action === "bili.qrGenerate") {
+          const res = await session.defaultSession.fetch(
+            "https://passport.bilibili.com/x/passport-login/web/qrcode/generate",
+            { headers: biliHeaders }
+          );
+          const json = (await res.json()) as { code?: number; message?: string; data?: { url?: string; qrcode_key?: string } };
+          if (json?.code === 0 && json.data?.url && json.data?.qrcode_key) {
+            return { ok: true, url: json.data.url, qrcodeKey: json.data.qrcode_key };
+          }
+          return { ok: false, error: json?.message || "生成登录二维码失败" };
+        }
+
+        if (action === "bili.qrPoll") {
+          const qrcodeKey = String(payload.qrcodeKey || "").trim();
+          if (!qrcodeKey) return { ok: false, error: "缺少 qrcodeKey" };
+          const res = await session.defaultSession.fetch(
+            `https://passport.bilibili.com/x/passport-login/web/qrcode/poll?qrcode_key=${encodeURIComponent(qrcodeKey)}`,
+            { headers: biliHeaders }
+          );
+          const json = (await res.json()) as {
+            code?: number;
+            message?: string;
+            data?: { code?: number; message?: string; url?: string };
+          };
+          const d = json?.data || {};
+          if (json?.code === 0 && d.code === 0) {
+            if (d.url) {
+              try {
+                const parsed = new URL(d.url);
+                const expParam = Number(parsed.searchParams.get("Expires") || "0");
+                const expirationDate =
+                  Number.isFinite(expParam) && expParam > Date.now() / 1000
+                    ? expParam
+                    : Math.floor(Date.now() / 1000) + 86400 * 150;
+                for (const name of ["SESSDATA", "bili_jct", "DedeUserID", "DedeUserID__ckMd5", "sid"]) {
+                  const value = parsed.searchParams.get(name);
+                  if (!value) continue;
+                  await session.defaultSession.cookies.set({
+                    url: "https://www.bilibili.com",
+                    name,
+                    value,
+                    domain: ".bilibili.com",
+                    path: "/",
+                    secure: true,
+                    httpOnly: name === "SESSDATA",
+                    sameSite: "lax",
+                    expirationDate
+                  });
+                }
+              } catch {
+                /* rely on Chromium Set-Cookie jar */
+              }
+            }
+            await session.defaultSession.cookies.flushStore();
+          }
+          return {
+            ok: json?.code === 0,
+            code: typeof d.code === "number" ? d.code : -1,
+            message: String(d.message || json?.message || "")
+          };
+        }
+
+        if (action === "bili.userProfile") {
+          const res = await session.defaultSession.fetch("https://api.bilibili.com/x/web-interface/nav", {
+            headers: biliHeaders
+          });
+          const json = (await res.json()) as {
+            code?: number;
+            data?: { isLogin?: boolean; uname?: string; face?: string; vipStatus?: number };
+          };
+          if (json?.code === 0 && json.data?.isLogin) {
+            const rawFace = String(json.data.face || "").trim();
+            const avatar = rawFace.startsWith("//")
+              ? `https:${rawFace}`
+              : rawFace.replace(/^http:\/\//, "https://");
+            return {
+              ok: true,
+              loggedIn: true,
+              name: json.data.uname || "B站用户",
+              avatar,
+              vipLabel: json.data.vipStatus === 1 ? "大会员" : ""
+            };
+          }
+          return { ok: true, loggedIn: false };
+        }
+
+        if (action === "bili.logout") {
+          const cookies = await session.defaultSession.cookies.get({ domain: "bilibili.com" });
+          const authNames = new Set(["SESSDATA", "bili_jct", "DedeUserID", "DedeUserID__ckMd5", "sid"]);
+          for (const c of cookies) {
+            if (!authNames.has(c.name)) continue;
+            const proto = c.secure ? "https" : "http";
+            const host = (c.domain || ".bilibili.com").replace(/^\./, "");
+            await session.defaultSession.cookies.remove(`${proto}://${host}${c.path || "/"}`, c.name).catch(() => {});
+          }
+          await session.defaultSession.cookies.flushStore();
+          return { ok: true };
+        }
+
+        if (action === "drm.authStatus") {
+          const provider = String(payload.provider || "qqvideo").trim();
+          return { ok: true, ...(await this.drmPlayer.getAuthStatus(provider)) };
+        }
+
+        if (action === "drm.openAuth") {
+          const provider = String(payload.provider || "qqvideo").trim();
+          return await this.drmPlayer.openAuth(provider, this.mainWindow);
+        }
+
+        if (action === "drm.logout") {
+          const provider = String(payload.provider || "qqvideo").trim();
+          return { ok: true, ...(await this.drmPlayer.logout(provider)) };
+        }
+
+        return { ok: false, error: `未知频道 RPC: ${action}` };
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) };
+      }
+    });
+
+    ipcMain.on("cora:drm-kernel-tick", (_ev, payload: Record<string, unknown>) => {
+      if (payload && typeof payload === "object") {
+        this.drmPlayer.handleKernelTick(payload);
+      }
+    });
+
+    ipcMain.on("cora:drm-kernel-auth", (_ev, payload: Record<string, unknown>) => {
+      if (payload && typeof payload === "object") {
+        this.drmPlayer.handleAuthEvent(payload);
+      }
+    });
+
     ipcMain.on("cora:channel-msg", (_ev, msg: Record<string, unknown>) => {
       const type = String(msg.type || "");
       if (type === "exitToLauncher") {
-        this.returnToLauncher();
+        void this.returnToLauncher();
+      } else if (type === "openAppSwitcher") {
+        void this.returnToLauncher({ openSwitcher: true });
+      } else if (type === "killActiveChannel") {
+        void this.returnToLauncher({ forceKill: true });
+      } else if (type === "closeOverlayChannel") {
+        void this.closeOverlayChannel();
+      } else if (type === "aiHudClose") {
+        this.mainWindow?.webContents.send("cora:remote-cmd", { type: "ai", action: "close" });
+      } else if (type === "aiHudSubmit") {
+        const text = String(msg.text || "").trim();
+        if (text) {
+          this.mainWindow?.webContents.send("cora:remote-cmd", { type: "ai", action: "submit", text });
+        }
+      } else if (type === "uiSound") {
+        this.mainWindow?.webContents.send("cora:remote-cmd", {
+          type: "ui_sound",
+          kind: msg.kind,
+          dir: msg.dir,
+        });
       } else if (type === "sceneChange" || type === "telemetry") {
-        if (typeof msg.scene === "string") this.scene = msg.scene as TVSceneMode;
+        if (typeof msg.scene === "string") {
+          this.scene = msg.scene as TVSceneMode;
+          this.channelMgr?.updateActiveScene(this.scene);
+        }
         if (msg.telemetry && typeof msg.telemetry === "object") {
           Object.assign(this.playerTelemetry, msg.telemetry);
         }
@@ -689,10 +1106,10 @@ class CrossHostApp {
 
   private async launchAnyApp(appId: string, route?: string, params?: Record<string, unknown>): Promise<unknown> {
     if (appId === "home") {
-      this.returnToLauncher();
+      await this.returnToLauncher();
       return { ok: true, appId: "home" };
     }
-    this.channelMgr?.close();
+    await this.channelMgr?.suspendActive();
     return await this.callUIRpc("launchApp", { appId, route, params });
   }
 
@@ -707,6 +1124,14 @@ class CrossHostApp {
   }
 
   private async controlAnyPlayer(action: string, value?: number): Promise<unknown> {
+    if (this.drmPlayer.isActive) {
+      if (action === "togglePlay") this.drmPlayer.togglePlay();
+      else if (action === "seekTo" && typeof value === "number") this.drmPlayer.seek(value);
+      else if (action === "seekDelta" && typeof value === "number") this.drmPlayer.seekDelta(value);
+      else if (action === "setRate" && typeof value === "number") this.drmPlayer.setRate(value);
+      else if (action === "stop") this.drmPlayer.stop();
+      return { ok: true, engine: "drm", action };
+    }
     if (this.player.isActive) {
       if (action === "togglePlay") this.player.togglePlay();
       else if (action === "seekTo" && typeof value === "number") this.player.seek(value);
@@ -719,6 +1144,13 @@ class CrossHostApp {
     if (this.channelMgr?.activeChannel) {
       const handled = await this.channelMgr.dispatchCommand({ type: "player", action, value });
       return { ok: handled, engine: "channel", action };
+    }
+    const audioRes = (await this.callUIRpc("controlAudio", { action, value }).catch(() => null)) as {
+      ok?: boolean;
+      track?: unknown;
+    } | null;
+    if (audioRes?.ok && audioRes.track) {
+      return { ok: true, engine: "audio_session", action, track: audioRes.track };
     }
     this.mainWindow?.webContents.send("cora:remote-cmd", { type: "player", action, value });
     return { ok: true, engine: "ui", action };
@@ -750,41 +1182,150 @@ class CrossHostApp {
     }
   }
 
-  private openExternalWebChannel(channel: StreamingChannel) {
+  private openExternalWebChannel(channel: StreamingChannel, targetUrl?: string) {
     this.player.stop();
+    this.drmPlayer.stop();
+    this.drmPlayer.closeAuth();
     this.osBridge.keepDisplayAwake(true);
     this.playerTelemetry = createEmptyPlayerTelemetry();
     this.activeAppName = channel.title;
+    const isPlayTarget =
+      channel.adapterId === "bilibili" &&
+      !!targetUrl &&
+      (targetUrl.includes("/video/") || targetUrl.includes("/bangumi/play/") || targetUrl.includes("/festival/"));
     this.scene =
       channel.adapterId === "bilibili"
-        ? "bilibili.browse"
+        ? isPlayTarget
+          ? "bilibili.play"
+          : "bilibili.browse"
         : channel.adapterId === "youtube-tv"
           ? "youtube.tv"
           : "web.generic";
-    this.channelMgr?.open(channel);
+    this.channelMgr?.open(channel, this.scene, targetUrl);
     this.pushState();
   }
 
-  private returnToLauncher() {
-    this.player.stop();
+  private async closeOverlayChannel() {
     this.osBridge.keepDisplayAwake(false);
-    this.channelMgr?.close();
+    await this.channelMgr?.suspendActive();
+    this.playerTelemetry = createEmptyPlayerTelemetry();
+    this.mainWindow?.focus();
+    this.mainWindow?.webContents.focus();
+    this.pushState();
+  }
+
+  private async returnToLauncher(opts?: { forceKill?: boolean; openSwitcher?: boolean }) {
+    this.player.stop();
+    this.drmPlayer.stop();
+    this.drmPlayer.closeAuth();
+    this.osBridge.keepDisplayAwake(false);
+    let killedId: string | null = null;
+    if (opts?.forceKill) {
+      killedId = this.channelMgr?.killActive() ?? null;
+    } else {
+      await this.channelMgr?.suspendActive();
+    }
     this.playerTelemetry = createEmptyPlayerTelemetry();
     this.scene = "launcher";
     this.activeAppName = "CoraOS 桌面";
-    this.mainWindow?.webContents.send("cora:remote-cmd", { type: "home" });
+    this.mainWindow?.webContents.send("cora:remote-cmd", {
+      type: opts?.openSwitcher ? "multitask" : "home",
+      action: opts?.openSwitcher ? "open" : opts?.forceKill ? "force_quit" : "home",
+      channelId: killedId ?? undefined
+    });
     this.mainWindow?.focus();
     this.pushState();
+  }
+
+  private getLifecycleSnapshot(): Record<string, unknown> {
+    const metrics = app.getAppMetrics();
+    const pidMemMB = new Map<number, number>();
+    let hostMemKB = 0;
+    for (const m of metrics) {
+      const mem = m.memory as { workingSetSize?: number; privateBytes?: number } | undefined;
+      const kb =
+        typeof mem?.privateBytes === "number" && mem.privateBytes > 0
+          ? mem.privateBytes
+          : (mem?.workingSetSize ?? 0);
+      hostMemKB += kb;
+      pidMemMB.set(m.pid, Math.round(kb / 1024));
+    }
+    const channels = this.channelMgr?.sampleMemory(pidMemMB) ?? [];
+    const memStats = this.osBridge.getMemoryStats();
+    return {
+      channels,
+      hostMemoryMB: Math.round(hostMemKB / 1024),
+      systemFreeMB: memStats.availableMB,
+      systemTotalMB: memStats.totalMB,
+      lowMemory: memStats.pressureCritical
+    };
+  }
+
+  private handleLifecycleAction(action: string, id?: string): Record<string, unknown> {
+    if (action === "kill" && id) {
+      const ok = this.channelMgr?.killChannel(id) ?? false;
+      this.mainWindow?.webContents.send("cora:remote-cmd", { type: "multitask", action: "killed", channelId: id });
+      return { ok, channelId: id };
+    }
+    if (action === "kill_all") {
+      const count = this.channelMgr?.killAllChannels() ?? 0;
+      this.mainWindow?.webContents.send("cora:remote-cmd", { type: "multitask", action: "kill_all" });
+      return { ok: true, count };
+    }
+    if (action === "switcher") {
+      void this.returnToLauncher({ openSwitcher: true });
+      return { ok: true };
+    }
+    return { ok: false, error: `未知生命周期动作: ${action}` };
+  }
+
+  private startMemoryWatchdog() {
+    if (this.memoryWatchdogTimer) clearInterval(this.memoryWatchdogTimer);
+    this.memoryWatchdogTimer = setInterval(() => {
+      const snap = this.getLifecycleSnapshot();
+      if (snap.lowMemory) {
+        const evicted = this.channelMgr?.evictOldestSuspended() ?? null;
+        if (evicted || Date.now() - this.lastLowMemNotifyAt > 30_000) {
+          this.lastLowMemNotifyAt = Date.now();
+          sysLog.warn("Memory", `系统可用内存偏低 (${snap.systemFreeMB}MB)，触发后台应用 LRU 回收${evicted ? `: ${evicted}` : ""}`);
+          this.mainWindow?.webContents.send("cora:remote-cmd", {
+            type: "multitask",
+            action: "memory_pressure",
+            channelId: evicted ?? undefined
+          });
+        }
+      }
+    }, 8000);
   }
 
   private handleRemoteCommand(cmd: RemoteCommand) {
     switch (cmd.type) {
       case "home":
-        this.returnToLauncher();
+        if (cmd.action === "force_quit" || cmd.action === "force_home") {
+          if (this.channelMgr?.activeChannel) {
+            void this.returnToLauncher({ forceKill: true });
+          } else {
+            this.player.stop();
+            this.mainWindow?.webContents.send("cora:remote-cmd", cmd);
+            this.mainWindow?.focus();
+          }
+          return;
+        }
+        void this.returnToLauncher();
+        return;
+      case "multitask":
+        if (this.channelMgr?.activeChannel) {
+          void this.returnToLauncher({ openSwitcher: true });
+        } else {
+          this.mainWindow?.webContents.send("cora:remote-cmd", cmd);
+          this.mainWindow?.focus();
+        }
         return;
       case "ai":
         this.mainWindow?.webContents.send("cora:remote-cmd", cmd);
-        this.mainWindow?.webContents.focus();
+        if (!this.channelMgr?.activeChannel) {
+          this.mainWindow?.webContents.focus();
+        }
         return;
       case "open_channel": {
         if (cmd.url) {
@@ -807,7 +1348,7 @@ class CrossHostApp {
         if (ch) {
           this.openExternalWebChannel(ch);
         } else {
-          this.channelMgr?.close();
+          void this.channelMgr?.suspendActive();
           this.mainWindow?.webContents.send("cora:remote-cmd", cmd);
         }
         return;
@@ -849,16 +1390,22 @@ class CrossHostApp {
         return;
       }
       default: {
+        if (this.drmPlayer.isAuthOpen) {
+          if (cmd.type === "nav" && cmd.key === "back") {
+            this.drmPlayer.closeAuth();
+          }
+          return;
+        }
         if (this.channelMgr?.activeChannel) {
           if (cmd.type === "nas") {
-            this.channelMgr.close();
+            void this.channelMgr.suspendActive();
             this.mainWindow?.webContents.send("cora:remote-cmd", cmd);
             return;
           }
           void this.channelMgr.dispatchCommand(cmd).then((handled) => {
             if (!handled && cmd.type === "nav" && cmd.key === "back") {
               if (!this.channelMgr?.goBackOrExit()) {
-                this.returnToLauncher();
+                void this.returnToLauncher();
               }
             }
           });
@@ -867,6 +1414,49 @@ class CrossHostApp {
         }
       }
     }
+  }
+
+  private resolveHostLocale(): "zh-CN" | "zh-TW" | "en" | "ja" {
+    const setting = typeof this.systemPrefs.language === "string" ? this.systemPrefs.language : "auto";
+    if (setting === "zh-CN" || setting === "zh-TW" || setting === "en" || setting === "ja") {
+      return setting;
+    }
+    const osLoc = String(app.getLocale?.() || "zh-CN").toLowerCase();
+    if (osLoc.startsWith("zh-tw") || osLoc.startsWith("zh-hk") || osLoc.startsWith("zh-mo") || osLoc.includes("hant")) {
+      return "zh-TW";
+    }
+    if (osLoc.startsWith("zh")) return "zh-CN";
+    if (osLoc.startsWith("ja")) return "ja";
+    return "en";
+  }
+
+  private resolveHostEdition(): "community" | "pro" {
+    if (this.systemPrefs.devProPreview === true) return "pro";
+    const key = typeof this.systemPrefs.licenseKey === "string" ? this.systemPrefs.licenseKey.trim().toUpperCase() : "";
+    if (key === "CORA-PRO-DEV0-2026-OPEN") return "pro";
+    const m = key.match(/^CORA-PRO-(LIFE|YEAR|OEM0|DEV0)-([A-Z0-9]{4})-([A-Z0-9]{4})$/);
+    if (m) {
+      const body = `CORA-PRO-${m[1]}-${m[2]}`;
+      let hash = 0x811c9dc5;
+      const salt = `CORAOS-COMMERCIAL-SALT:${body}`;
+      for (let i = 0; i < salt.length; i += 1) {
+        hash ^= salt.charCodeAt(i);
+        hash = Math.imul(hash, 0x01000193) >>> 0;
+      }
+      const alphabet = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+      let chk = "";
+      let v = hash;
+      for (let i = 0; i < 4; i += 1) {
+        chk = alphabet[v % 36] + chk;
+        v = Math.floor(v / 36);
+      }
+      if (chk === m[3]) return "pro";
+    }
+    const trialStart = typeof this.systemPrefs.proTrialStartedAt === "number" ? this.systemPrefs.proTrialStartedAt : 0;
+    if (trialStart > 0 && Date.now() - trialStart < 14 * 24 * 60 * 60 * 1000) {
+      return "pro";
+    }
+    return "community";
   }
 
   private makeSnapshot(): ServerStateSnapshot {
@@ -878,7 +1468,11 @@ class CrossHostApp {
       mdnsURL: this.controlServer.mdnsURLString,
       qrURL: this.controlServer.qrURLString,
       lanIPs: this.controlServer.lanIPs,
+      locale: this.resolveHostLocale(),
+      edition: this.resolveHostEdition(),
       scene: this.scene,
+      gamepadLayout: this.gamepadLayout,
+      activeGameId: this.activeGameId,
       activeChannelId:
         this.channelMgr?.activeChannel?.id ??
         (this.scene === "nas.browse" || this.scene === "nas.play"
@@ -998,10 +1592,19 @@ class CrossHostApp {
   }
 }
 
+process.on("uncaughtException", (err) => {
+  sysLog.error("CrashGuard", `主进程未捕获异常: ${err.stack || err.message}`);
+});
+
+process.on("unhandledRejection", (reason) => {
+  sysLog.error("CrashGuard", `未处理 Promise 拒绝: ${reason instanceof Error ? reason.stack || reason.message : String(reason)}`);
+});
+
 const host = new CrossHostApp();
 
 app.commandLine.appendSwitch("enable-unsafe-webgpu");
 app.commandLine.appendSwitch("ignore-gpu-blocklist");
+app.commandLine.appendSwitch("force-gpu-mem-available-mb", "1024");
 if (process.platform === "linux") {
   app.commandLine.appendSwitch("ozone-platform-hint", "auto");
   app.commandLine.appendSwitch("enable-features", "UseOzonePlatform,WaylandWindowDecorations,Vulkan");

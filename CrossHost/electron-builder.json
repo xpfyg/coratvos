@@ -1,0 +1,114 @@
+{
+  "$schema": "https://raw.githubusercontent.com/electron-userland/electron-builder/master/packages/app-builder-lib/scheme.json",
+  "appId": "com.coraos.tv",
+  "productName": "CoraOS",
+  "copyright": "Copyright © 2026 CoraOS",
+  "directories": {
+    "output": "../release",
+    "buildResources": "resources"
+  },
+  "files": [
+    "dist/**/*",
+    "package.json"
+  ],
+  "extraResources": [
+    {
+      "from": "../TVWebUI/dist",
+      "to": "TVWebUI/dist",
+      "filter": ["**/*"]
+    },
+    {
+      "from": "../RemoteWeb",
+      "to": "RemoteWeb",
+      "filter": ["**/*", "!.DS_Store"]
+    },
+    {
+      "from": "../Adapters",
+      "to": "Adapters",
+      "filter": ["**/*", "!.DS_Store"]
+    },
+    {
+      "from": "../Games",
+      "to": "Games",
+      "filter": ["**/*", "!.DS_Store"]
+    },
+    {
+      "from": "../Apps",
+      "to": "Apps",
+      "filter": ["**/*", "!.DS_Store"]
+    },
+    {
+      "from": "../scripts",
+      "to": "scripts",
+      "filter": ["setup-deps.sh", "setup-deps.ps1"]
+    },
+    {
+      "from": "resources/icon.png",
+      "to": "resources/icon.png"
+    }
+  ],
+  "mac": {
+    "category": "public.app-category.entertainment",
+    "icon": "resources/icon.icns",
+    "hardenedRuntime": true,
+    "gatekeeperAssess": false,
+    "entitlements": "resources/entitlements.mac.plist",
+    "entitlementsInherit": "resources/entitlements.mac.plist",
+    "target": [
+      {
+        "target": "dmg",
+        "arch": ["universal"]
+      },
+      {
+        "target": "zip",
+        "arch": ["universal"]
+      }
+    ],
+    "extendInfo": {
+      "NSLocalNetworkUsageDescription": "CoraOS needs local network access to discover NAS media servers and mobile remote controllers.",
+      "NSBonjourServices": ["_coraos._tcp", "_mactv._tcp"],
+      "NSBluetoothAlwaysUsageDescription": "CoraOS needs Bluetooth access to scan and pair wireless speakers, keyboards, and gamepads.",
+      "NSMicrophoneUsageDescription": "CoraOS uses the microphone for optional voice assistant input."
+    }
+  },
+  "dmg": {
+    "sign": false
+  },
+  "win": {
+    "icon": "resources/icon.ico",
+    "target": [
+      {
+        "target": "nsis",
+        "arch": ["x64"]
+      },
+      {
+        "target": "portable",
+        "arch": ["x64"]
+      }
+    ]
+  },
+  "nsis": {
+    "oneClick": false,
+    "allowToChangeInstallationDirectory": true,
+    "createDesktopShortcut": true,
+    "createStartMenuShortcut": true,
+    "shortcutName": "CoraOS",
+    "artifactName": "${productName}-${version}-windows-${arch}-setup.${ext}"
+  },
+  "portable": {
+    "artifactName": "${productName}-${version}-windows-${arch}-portable.${ext}"
+  },
+  "linux": {
+    "executableName": "coraos",
+    "icon": "resources/icons",
+    "category": "AudioVideo;TV;Player;",
+    "synopsis": "CoraOS Cross-Platform Smart TV & Media Center OS",
+    "description": "CoraOS cross-platform AI-native TVOS host and media center (Windows / macOS / Linux) powered by Electron + mpv.",
+    "maintainer": "CoraOS Team <noreply@coraos.local>",
+    "target": [
+      "deb",
+      "AppImage",
+      "tar.gz"
+    ]
+  }
+}

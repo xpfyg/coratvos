@@ -1,11 +1,22 @@
 ﻿param(
   [switch]$BuildOnly,
   [switch]$Dev,
-  [switch]$Tvos
+  [switch]$Tvos,
+  [switch]$SetupDeps
 )
 
 $ErrorActionPreference = "Stop"
 $RootDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+$SetupScript = Join-Path $RootDir "scripts\setup-deps.ps1"
+
+if ($SetupDeps) {
+  if (Test-Path $SetupScript) { & $SetupScript }
+  exit 0
+}
+
+if (-not $BuildOnly -and $env:CORA_SKIP_AUTO_DEPS -ne "1" -and (Test-Path $SetupScript)) {
+  try { & $SetupScript } catch { Write-Warning "自动依赖检查跳过：$($_.Exception.Message)" }
+}
 
 Write-Host "⚡ [1/3] 构建 CoraOS 大屏前端 (TVWebUI)..."
 Push-Location (Join-Path $RootDir "TVWebUI")

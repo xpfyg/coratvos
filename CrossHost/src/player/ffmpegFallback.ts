@@ -49,6 +49,12 @@ export class FfmpegFallbackEngine {
   };
 
   constructor() {
+    this.ffmpegPath = null;
+    this.ffprobePath = null;
+    this.refreshBinaries();
+  }
+
+  public refreshBinaries() {
     this.ffmpegPath = FfmpegFallbackEngine.locateBinary("ffmpeg");
     this.ffprobePath = FfmpegFallbackEngine.locateBinary("ffprobe");
   }
@@ -60,7 +66,12 @@ export class FfmpegFallbackEngine {
   public static locateBinary(name: string): string | null {
     const candidates =
       process.platform === "win32"
-        ? [`C:\\Program Files\\ffmpeg\\bin\\${name}.exe`]
+        ? [
+            `C:\\Program Files\\ffmpeg\\bin\\${name}.exe`,
+            `C:\\ProgramData\\chocolatey\\bin\\${name}.exe`,
+            path.join(os.homedir(), `scoop\\shims\\${name}.exe`),
+            path.join(os.homedir(), `AppData\\Local\\Microsoft\\WinGet\\Links\\${name}.exe`)
+          ]
         : [`/opt/homebrew/bin/${name}`, `/usr/local/bin/${name}`, `/usr/bin/${name}`];
     for (const c of candidates) {
       if (fs.existsSync(c)) return c;

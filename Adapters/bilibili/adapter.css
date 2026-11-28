@@ -1,24 +1,58 @@
 /* ==========================================================================
-   Bilibili Pure Cinema Isolation Layer (Powered by MacTVAdapterKit)
+   Bilibili Cinema Noir Glass Isolation Layer (Zero-Flash Web Adapter)
    ========================================================================== */
 
-/* Hide underlying raw Bilibili page scrollbars while Apple TV+ Shell is mounted */
+/* Lock root & body to Cinema Noir Canvas from document_start */
+html.cora-bili-isolated,
+html.cora-bili-isolated body,
 html:has(#mactv-atv-shell:not(.hidden)),
 html:has(#mactv-atv-shell:not(.hidden)) body {
   overflow: hidden !important;
-  background: #000000 !important;
+  background: #050507 !important;
+  margin: 0 !important;
+  padding: 0 !important;
 }
 
-/* Zero-flash Pure Edge-to-Edge Cinema Mode on /video/ and /bangumi/ */
+/* Browse Mode: completely isolate and hide all raw Bilibili DOM nodes */
+html.cora-bili-browse body > *:not(#mactv-atv-shell):not(#atv-login-modal):not(#mactv-cinema-hud):not(#mactv-osd-toast):not(#mactv-speed-pill):not(#cora-top-edge-bar):not(#cora-spirit-bubble):not(#cora-bili-curtain),
+html.cora-bili-isolated:not(.mactv-bili-cinema) body > *:not(#mactv-atv-shell):not(#atv-login-modal):not(#mactv-cinema-hud):not(#mactv-osd-toast):not(#mactv-speed-pill):not(#cora-top-edge-bar):not(#cora-spirit-bubble):not(#cora-bili-curtain) {
+  visibility: hidden !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+  position: fixed !important;
+  left: -99999px !important;
+  top: -99999px !important;
+}
+
+/* Play Mode: isolate raw siblings without creating a stacking trap over the player */
 html.mactv-bili-cinema,
 html.mactv-bili-cinema body {
-  background: #000000 !important;
+  background: #050507 !important;
   overflow: hidden !important;
   margin: 0 !important;
   padding: 0 !important;
 }
 
-/* Pin Bilibili's hardware-decoded video + danmaku canvas edge-to-edge immediately */
+html.mactv-bili-cinema body > *:not(#mactv-cinema-hud):not(#cora-bili-curtain):not(#mactv-osd-toast):not(#mactv-speed-pill):not(#cora-top-edge-bar):not(#cora-spirit-bubble):not(#bilibili-player):not(.bpx-player-container):not(:has(#bilibili-player, .bpx-player-container)),
+html.mactv-bili-cinema body *:not(#bilibili-player *):has(#bilibili-player, .bpx-player-container) > *:not(#bilibili-player):not(.bpx-player-container):not(:has(#bilibili-player, .bpx-player-container)) {
+  visibility: hidden !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
+/* Reset ancestor stacking contexts so web-fullscreen z-index changes never trap the player behind masks */
+html.mactv-bili-cinema body *:not(#bilibili-player *):has(#bilibili-player, .bpx-player-container) {
+  background: transparent !important;
+  z-index: auto !important;
+  transform: none !important;
+  filter: none !important;
+  contain: none !important;
+  isolation: auto !important;
+  opacity: 1 !important;
+  overflow: visible !important;
+}
+
+/* Pin hardware-decoded video + danmaku canvas edge-to-edge immediately */
 html.mactv-bili-cinema #bilibili-player,
 html.mactv-bili-cinema .bpx-player-container,
 html.mactv-bili-cinema .bpx-player-primary-area,
@@ -38,7 +72,8 @@ html.mactv-bili-cinema .bpx-player-video-area {
 
 html.mactv-bili-cinema .bpx-player-video-perch,
 html.mactv-bili-cinema .bpx-player-video-wrap,
-html.mactv-bili-cinema .bpx-player-video-wrap video {
+html.mactv-bili-cinema .bpx-player-video-wrap video,
+html.mactv-bili-cinema .bpx-player-video-wrap bwp-video {
   width: 100vw !important;
   height: 100vh !important;
   object-fit: contain !important;
@@ -51,15 +86,26 @@ html.mactv-bili-cinema .bili-header,
 html.mactv-bili-cinema .left-container-under-player,
 html.mactv-bili-cinema .right-container,
 html.mactv-bili-cinema #commentapp,
+html.mactv-bili-cinema #danmakuBox,
+html.mactv-bili-cinema .video-toolbar-container,
+html.mactv-bili-cinema .arc_toolbar_report,
+html.mactv-bili-cinema .player-auxiliary-area,
+html.mactv-bili-cinema .bpx-player-auxiliary-area,
 html.mactv-bili-cinema .bpx-player-sending-bar,
+html.mactv-bili-cinema .bpx-player-sending-area,
 html.mactv-bili-cinema .bpx-player-control-wrap,
 html.mactv-bili-cinema .bpx-player-top-wrap,
 html.mactv-bili-cinema .bpx-player-ending-wrap,
 html.mactv-bili-cinema .bpx-player-cmd-dm-wrap,
 html.mactv-bili-cinema .bpx-player-electric-wrap,
 html.mactv-bili-cinema .bpx-player-Follow-wrap,
+html.mactv-bili-cinema .bpx-player-toast-wrap,
+html.mactv-bili-cinema .bpx-player-dialog-wrap,
+html.mactv-bili-cinema .bpx-player-state-wrap,
 html.mactv-bili-cinema .bili-mini-mask,
 html.mactv-bili-cinema .login-panel-popover,
+html.mactv-bili-cinema .bili-paused-panel,
+html.mactv-bili-cinema .vip-login-tip,
 html.mactv-bili-cinema .ad-report,
 html.mactv-bili-cinema .pop-live-small-mode {
   display: none !important;

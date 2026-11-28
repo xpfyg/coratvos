@@ -1,0 +1,463 @@
+.settings-app {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: grid;
+  grid-template-columns: calc(448 * var(--u)) 1fr;
+  gap: calc(56 * var(--u));
+  padding: calc(56 * var(--u)) var(--safe-x) calc(40 * var(--u));
+  background:
+    radial-gradient(ellipse 84% 58% at 54% -12%, rgba(56, 82, 138, 0.2), transparent 68%),
+    radial-gradient(ellipse 65% 55% at 15% 110%, rgba(28, 36, 58, 0.24), transparent 72%),
+    #07080c;
+  color: var(--c-ink);
+  overflow: hidden;
+}
+
+/* ==================== 左侧 tvOS 设置主栏 ==================== */
+.settings-sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: calc(18 * var(--u));
+  min-height: 0;
+}
+
+.settings-sidebar-header {
+  padding: calc(8 * var(--u)) calc(18 * var(--u)) calc(14 * var(--u));
+  display: flex;
+  flex-direction: column;
+  gap: calc(6 * var(--u));
+}
+
+.settings-sidebar-title {
+  font-size: calc(56 * var(--u));
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  line-height: 1.08;
+  color: rgba(255, 255, 255, 0.96);
+}
+
+.settings-sidebar-sub {
+  font-size: calc(23 * var(--u));
+  color: rgba(255, 255, 255, 0.48);
+  font-weight: 500;
+}
+
+.settings-nav-list {
+  display: flex;
+  flex-direction: column;
+  gap: calc(8 * var(--u));
+  padding: calc(6 * var(--u)) calc(4 * var(--u));
+}
+
+.tvos-nav-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: calc(18 * var(--u));
+  padding: calc(15 * var(--u)) calc(18 * var(--u));
+  border-radius: calc(20 * var(--u));
+  background: transparent;
+  border: calc(1 * var(--u)) solid transparent;
+  color: rgba(255, 255, 255, 0.88);
+  text-align: left;
+  transform-origin: center center;
+  transition:
+    transform var(--dur-focus) var(--ease-spring),
+    background 180ms ease,
+    box-shadow var(--dur-focus) var(--ease-spring),
+    color 160ms ease;
+}
+
+.tvos-nav-item.is-active {
+  background: rgba(255, 255, 255, 0.11);
+  border-color: rgba(255, 255, 255, 0.12);
+}
+
+.tvos-nav-item.is-focused {
+  background: #ffffff;
+  color: #0b0b0f;
+  border-color: #ffffff;
+  transform: scale(1.038);
+  box-shadow:
+    0 calc(22 * var(--u)) calc(48 * var(--u)) rgba(0, 0, 0, 0.62),
+    0 0 0 calc(1 * var(--u)) rgba(255, 255, 255, 0.9);
+  z-index: 4;
+}
+
+.tvos-nav-badge {
+  width: calc(46 * var(--u));
+  height: calc(46 * var(--u));
+  border-radius: calc(12 * var(--u));
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  color: #ffffff;
+  box-shadow: inset 0 calc(1 * var(--u)) 0 rgba(255, 255, 255, 0.3), 0 calc(4 * var(--u)) calc(12 * var(--u)) rgba(0, 0, 0, 0.28);
+}
+
+.tvos-nav-badge svg {
+  width: calc(24 * var(--u));
+  height: calc(24 * var(--u));
+}
+
+.tvos-badge-ai {
+  background: linear-gradient(145deg, #64d2ff 0%, #0a84ff 48%, #bf5af2 100%);
+}
+.tvos-badge-display {
+  background: linear-gradient(145deg, #32ade6 0%, #007aff 100%);
+}
+.tvos-badge-media {
+  background: linear-gradient(145deg, #ff375f 0%, #af52de 100%);
+}
+.tvos-badge-controllers {
+  background: linear-gradient(145deg, #6e6e73 0%, #3a3a3c 100%);
+}
+.tvos-badge-network {
+  background: linear-gradient(145deg, #5ac8fa 0%, #0a84ff 100%);
+}
+.tvos-badge-storage {
+  background: linear-gradient(145deg, #ff9f0a 0%, #ff6b00 100%);
+}
+.tvos-badge-system {
+  background: linear-gradient(145deg, #8e8e93 0%, #48484a 100%);
+}
+
+.tvos-nav-text {
+  display: flex;
+  flex-direction: column;
+  gap: calc(2 * var(--u));
+  min-width: 0;
+  flex: 1;
+}
+
+.tvos-nav-label {
+  font-size: calc(29 * var(--u));
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  line-height: 1.2;
+}
+
+.tvos-nav-sub {
+  font-size: calc(20 * var(--u));
+  color: rgba(255, 255, 255, 0.5);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tvos-nav-item.is-focused .tvos-nav-sub {
+  color: rgba(11, 11, 15, 0.62);
+}
+
+.tvos-nav-chevron {
+  width: calc(22 * var(--u));
+  height: calc(22 * var(--u));
+  opacity: 0.34;
+  flex-shrink: 0;
+}
+
+.tvos-nav-item.is-active .tvos-nav-chevron {
+  opacity: 0.72;
+}
+
+.tvos-nav-item.is-focused .tvos-nav-chevron {
+  color: #0b0b0f;
+  opacity: 0.78;
+}
+
+.settings-sidebar-footer {
+  margin-top: auto;
+  padding: calc(16 * var(--u)) calc(18 * var(--u));
+  border-radius: calc(18 * var(--u));
+  background: rgba(255, 255, 255, 0.045);
+  border: calc(1 * var(--u)) solid rgba(255, 255, 255, 0.07);
+  display: flex;
+  align-items: center;
+  gap: calc(14 * var(--u));
+}
+
+.settings-profile-dot {
+  width: calc(36 * var(--u));
+  height: calc(36 * var(--u));
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  color: #ffffff;
+  font-size: calc(18 * var(--u));
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+/* ==================== 右侧 tvOS 分组列表细节区 ==================== */
+.settings-main {
+  padding: calc(10 * var(--u)) calc(34 * var(--u)) calc(130 * var(--u)) calc(10 * var(--u));
+  display: flex;
+  flex-direction: column;
+  gap: calc(34 * var(--u));
+  min-height: 0;
+}
+
+.settings-main-inner {
+  max-width: calc(1140 * var(--u));
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: calc(32 * var(--u));
+}
+
+.tvos-pane-header {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: calc(24 * var(--u));
+  padding: calc(6 * var(--u)) calc(14 * var(--u)) calc(4 * var(--u));
+}
+
+.tvos-pane-title {
+  font-size: calc(46 * var(--u));
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.1;
+  color: #ffffff;
+}
+
+.tvos-pane-desc {
+  margin-top: calc(8 * var(--u));
+  font-size: calc(24 * var(--u));
+  color: rgba(255, 255, 255, 0.56);
+  line-height: 1.38;
+}
+
+.tvos-status-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(8 * var(--u));
+  padding: calc(8 * var(--u)) calc(18 * var(--u));
+  border-radius: var(--r-pill);
+  background: rgba(255, 255, 255, 0.08);
+  border: calc(1 * var(--u)) solid rgba(255, 255, 255, 0.12);
+  font-size: calc(21 * var(--u));
+  color: rgba(255, 255, 255, 0.84);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.tvos-status-chip svg {
+  width: calc(18 * var(--u));
+  height: calc(18 * var(--u));
+}
+
+/* ==================== Hero Overview Card ==================== */
+.tvos-hero {
+  border-radius: calc(26 * var(--u));
+  padding: calc(28 * var(--u)) calc(32 * var(--u));
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.085) 0%, rgba(255, 255, 255, 0.038) 100%);
+  border: calc(1 * var(--u)) solid rgba(255, 255, 255, 0.11);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: calc(28 * var(--u));
+}
+
+.tvos-hero-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: calc(18 * var(--u));
+  width: 100%;
+}
+
+.tvos-metric {
+  padding: calc(18 * var(--u)) calc(22 * var(--u));
+  border-radius: calc(18 * var(--u));
+  background: rgba(255, 255, 255, 0.055);
+  border: calc(1 * var(--u)) solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: calc(6 * var(--u));
+}
+
+.tvos-metric-label {
+  font-size: calc(20 * var(--u));
+  color: rgba(255, 255, 255, 0.52);
+}
+
+.tvos-metric-value {
+  font-size: calc(30 * var(--u));
+  font-weight: 650;
+  color: #ffffff;
+  font-variant-numeric: tabular-nums;
+}
+
+.tvos-metric-sub {
+  font-size: calc(19 * var(--u));
+  color: rgba(255, 255, 255, 0.44);
+}
+
+/* ==================== Stepper Row (Audio Delay etc.) ==================== */
+.tvos-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(12 * var(--u));
+}
+
+.tvos-stepper-pill {
+  padding: calc(7 * var(--u)) calc(18 * var(--u));
+  border-radius: var(--r-pill);
+  background: rgba(255, 255, 255, 0.1);
+  font-size: calc(25 * var(--u));
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.tv-row.is-focused .tvos-stepper-pill {
+  background: rgba(11, 11, 15, 0.1);
+  color: #0b0b0f;
+}
+
+/* ==================== Inline Note Banner ==================== */
+.tvos-inline-note {
+  padding: calc(14 * var(--u)) calc(24 * var(--u));
+  border-radius: calc(16 * var(--u));
+  background: rgba(10, 132, 255, 0.14);
+  border: calc(1 * var(--u)) solid rgba(10, 132, 255, 0.34);
+  font-size: calc(22 * var(--u));
+  color: rgba(255, 255, 255, 0.9);
+}
+
+/* ==================== QR & Diagnostics Modals (Preserved & Refined) ==================== */
+.settings-qr-card {
+  display: grid;
+  grid-template-columns: calc(220 * var(--u)) 1fr;
+  gap: calc(28 * var(--u));
+  align-items: center;
+}
+
+.settings-qr-box {
+  width: calc(220 * var(--u));
+  height: calc(220 * var(--u));
+  padding: calc(14 * var(--u));
+  border-radius: calc(22 * var(--u));
+  background: #ffffff;
+  box-shadow: 0 calc(16 * var(--u)) calc(36 * var(--u)) rgba(0, 0, 0, 0.4);
+}
+
+.settings-qr-box.is-small {
+  width: calc(164 * var(--u));
+  height: calc(164 * var(--u));
+}
+
+.settings-qr-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.settings-qr-info {
+  display: flex;
+  flex-direction: column;
+  gap: calc(12 * var(--u));
+}
+
+.settings-url-pill {
+  display: inline-flex;
+  align-self: flex-start;
+  padding: calc(9 * var(--u)) calc(18 * var(--u));
+  border-radius: var(--r-pill);
+  background: rgba(10, 132, 255, 0.18);
+  border: calc(1 * var(--u)) solid rgba(10, 132, 255, 0.42);
+  color: #ffffff;
+}
+
+.settings-badge-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: calc(10 * var(--u));
+}
+
+.settings-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(8 * var(--u));
+  padding: calc(7 * var(--u)) calc(14 * var(--u));
+  border-radius: var(--r-pill);
+  background: rgba(255, 255, 255, 0.08);
+  border: calc(1 * var(--u)) solid rgba(255, 255, 255, 0.14);
+  font-size: calc(20 * var(--u));
+}
+
+.settings-badge svg {
+  width: calc(17 * var(--u));
+  height: calc(17 * var(--u));
+}
+
+.settings-btn-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: calc(14 * var(--u));
+}
+
+.settings-wifi-form {
+  display: flex;
+  flex-direction: column;
+  gap: calc(20 * var(--u));
+  padding-bottom: calc(16 * var(--u));
+}
+
+.settings-logs-sheet {
+  display: flex;
+  flex-direction: column;
+  gap: calc(20 * var(--u));
+  padding-bottom: calc(18 * var(--u));
+}
+
+.settings-logs-list {
+  display: flex;
+  flex-direction: column;
+  gap: calc(8 * var(--u));
+  max-height: calc(440 * var(--u));
+  overflow-y: auto;
+  padding-right: calc(8 * var(--u));
+}
+
+.settings-log-row {
+  display: grid;
+  grid-template-columns: calc(104 * var(--u)) calc(150 * var(--u)) 1fr;
+  align-items: center;
+  gap: calc(14 * var(--u));
+  padding: calc(10 * var(--u)) calc(14 * var(--u));
+  border-radius: calc(12 * var(--u));
+  background: rgba(255, 255, 255, 0.045);
+}
+
+.settings-log-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(6 * var(--u));
+  color: rgba(255, 255, 255, 0.72);
+}
+
+.settings-log-tag svg {
+  width: calc(15 * var(--u));
+  height: calc(15 * var(--u));
+}
+
+.settings-log-tag.is-warn {
+  color: var(--c-warning);
+}
+
+.settings-log-tag.is-error {
+  color: var(--c-critical);
+}
+
+.settings-log-msg {
+  word-break: break-word;
+}
+
+.tvos-picker-list {
+  display: flex;
+  flex-direction: column;
+  gap: calc(10 * var(--u));
+  padding-bottom: calc(18 * var(--u));
+  max-height: calc(600 * var(--u));
+}

@@ -5,12 +5,18 @@ const VERSION_SPEC: ReadonlyArray<{
   size: number;
   dataCodewords: number;
   ecCodewords: number;
+  blocks: number;
+  align: number[];
 }> = [
-  { version: 1, size: 21, dataCodewords: 19, ecCodewords: 7 },
-  { version: 2, size: 25, dataCodewords: 34, ecCodewords: 10 },
-  { version: 3, size: 29, dataCodewords: 55, ecCodewords: 15 },
-  { version: 4, size: 33, dataCodewords: 80, ecCodewords: 20 },
-  { version: 5, size: 37, dataCodewords: 108, ecCodewords: 26 }
+  { version: 1, size: 21, dataCodewords: 19, ecCodewords: 7, blocks: 1, align: [] },
+  { version: 2, size: 25, dataCodewords: 34, ecCodewords: 10, blocks: 1, align: [6, 18] },
+  { version: 3, size: 29, dataCodewords: 55, ecCodewords: 15, blocks: 1, align: [6, 22] },
+  { version: 4, size: 33, dataCodewords: 80, ecCodewords: 20, blocks: 1, align: [6, 26] },
+  { version: 5, size: 37, dataCodewords: 108, ecCodewords: 26, blocks: 1, align: [6, 30] },
+  { version: 6, size: 41, dataCodewords: 136, ecCodewords: 18, blocks: 2, align: [6, 34] },
+  { version: 7, size: 45, dataCodewords: 156, ecCodewords: 20, blocks: 2, align: [6, 22, 38] },
+  { version: 8, size: 49, dataCodewords: 194, ecCodewords: 24, blocks: 2, align: [6, 24, 42] },
+  { version: 9, size: 53, dataCodewords: 232, ecCodewords: 30, blocks: 2, align: [6, 26, 46] }
 ];
 
 const GF_EXP = new Uint8Array(512);
@@ -66,6 +72,17 @@ function calcFormatBits(ecLevelBits: number, mask: number): number {
     }
   }
   return ((data << 10) | rem) ^ 0x5412;
+}
+
+function calcVersionBits(version: number): number {
+  let rem = version << 12;
+  const poly = 0x1f25;
+  for (let i = 17; i >= 12; i--) {
+    if (rem & (1 << i)) {
+      rem ^= poly << (i - 12);
+    }
+  }
+  return (version << 12) | rem;
 }
 
 function placeFinder(grid: (boolean | null)[][], row: number, col: number) {
@@ -134,7 +151,7 @@ function evaluatePenalty(mat: boolean[][]): number {
   return score;
 }
 
-/** 将 UTF-8 文本编码为 QR 矩阵（版本 1–5，EC-L） */
+/** 将 UTF-8 文本编码为 QR 矩阵（版本 1–9，EC-L，支持最高 230 字节） */
 export function encodeQRMatrix(text: string): boolean[][] {
   const bytes = Array.from(new TextEncoder().encode(text));
   let spec = VERSION_SPEC.find((v) => bytes.length + 2 <= v.dataCodewords);
@@ -167,9 +184,25 @@ export function encodeQRMatrix(text: string): boolean[][] {
     padIdx++;
   }
 
-  const ecWords = computeReedSolomonEC(dataWords, spec.ecCodewords);
+  const blockSize = spec.dataCodewords / spec.blocks;
+  const dataBlocks: number[][] = [];
+  const ecBlocks: number[][] = [];
+  for (let b = 0; b < spec.blocks; b++) {
+    const slice = dataWords.slice(b * blockSize, (b + 1) * blockSize);
+    dataBlocks.push(slice);
+    ecBlocks.push(computeReedSolomonEC(slice, spec.ecCodewords));
+  }
+
+  const interleaved: number[] = [];
+  for (let i = 0; i < blockSize; i++) {
+    for (let b = 0; b < spec.blocks; b++) interleaved.push(dataBlocks[b][i]);
+  }
+  for (let i = 0; i < spec.ecCodewords; i++) {
+    for (let b = 0; b < spec.blocks; b++) interleaved.push(ecBlocks[b][i]);
+  }
+
   const allBits: boolean[] = [];
-  for (const w of [...dataWords, ...ecWords]) {
+  for (const w of interleaved) {
     for (let i = 7; i >= 0; i--) allBits.push(((w >> i) & 1) === 1);
   }
 
@@ -178,7 +211,27 @@ export function encodeQRMatrix(text: string): boolean[][] {
   placeFinder(base, 0, 0);
   placeFinder(base, 0, n - 7);
   placeFinder(base, n - 7, 0);
-  if (spec.version >= 2) placeAlignment(base, n - 7, n - 7);
+
+  if (spec.align.length > 0) {
+    const last = spec.align[spec.align.length - 1];
+    for (const r of spec.align) {
+      for (const c of spec.align) {
+        if ((r === 6 && c === 6) || (r === 6 && c === last) || (r === last && c === 6)) continue;
+        placeAlignment(base, r, c);
+      }
+    }
+  }
+
+  if (spec.version >= 7) {
+    const verBits = calcVersionBits(spec.version);
+    for (let i = 0; i < 18; i++) {
+      const bit = ((verBits >> i) & 1) === 1;
+      const r = Math.floor(i / 3);
+      const c = n - 11 + (i % 3);
+      base[r][c] = bit;
+      base[c][r] = bit;
+    }
+  }
 
   for (let i = 8; i < n - 8; i++) {
     const dark = i % 2 === 0;

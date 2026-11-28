@@ -1,5 +1,6 @@
 import type React from "react";
 import type { RemoteCommand } from "../bridge/types";
+import type { AppLocalizedMeta } from "../i18n/types";
 
 /** 分层图标中的一层。depth：0 = 背景（不动），1 = 最前景（位移最大） */
 export interface IconLayer {
@@ -93,9 +94,19 @@ export interface AppAISpec {
   getState?: () => Promise<Record<string, unknown>> | Record<string, unknown>;
 }
 
+export type AppTier = "system" | "external";
+
 interface BaseManifest {
   /** kebab-case，全局唯一 */
   id: string;
+  /** 应用层级：system = 系统内置应用，external = 外部安装/扩展应用 */
+  tier?: AppTier;
+  /** 应用分类标签（用于应用商店与 Top Shelf 展示） */
+  category?: string;
+  /** 版本号 */
+  version?: string;
+  /** 开发者 / 维护者 */
+  author?: string;
   /** ≤ 6 个汉字 / 14 个英文字符 */
   name: string;
   /** 一句话介绍，在无 Top Shelf 内容时展示 */
@@ -106,6 +117,10 @@ interface BaseManifest {
   topShelf?: () => Promise<TopShelfProvider>;
   /** AI-First 能力契约 */
   ai?: AppAISpec;
+  /** 多语言元数据覆盖（可选） */
+  i18n?: AppLocalizedMeta;
+  /** 是否需要 CoraOS Pro 授权 */
+  proRequired?: boolean;
 }
 
 export interface ReactAppManifest extends BaseManifest {

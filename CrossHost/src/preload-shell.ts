@@ -16,6 +16,15 @@ contextBridge.exposeInMainWorld("coraHost", {
   onPlayerTick(fn: (tick: unknown) => void) {
     return subscribe("cora:player-tick", fn);
   },
+  onDrmTick(fn: (tick: unknown) => void) {
+    return subscribe("cora:drm-tick", fn);
+  },
+  onDrmAuth(fn: (status: unknown) => void) {
+    return subscribe("cora:drm-auth", fn);
+  },
+  invokeChannelRpc(payload: Record<string, unknown>) {
+    return ipcRenderer.invoke("cora:channel-rpc", payload);
+  },
   onLocalFolder(fn: (folder: { name: string; path: string }) => void) {
     return subscribe("cora:local-folder", fn);
   },

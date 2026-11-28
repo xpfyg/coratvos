@@ -68,9 +68,11 @@ export class AIConfigStore {
       process.env.ANTHROPIC_API_KEY ||
       process.env.GEMINI_API_KEY ||
       "";
+    const envProvider = process.env.CORA_AI_PROVIDER;
+    const rawProvider = parsed.provider || envProvider;
     const provider: AIProviderType =
-      parsed.provider === "anthropic" || parsed.provider === "gemini" || parsed.provider === "openai"
-        ? parsed.provider
+      rawProvider === "anthropic" || rawProvider === "gemini" || rawProvider === "openai"
+        ? rawProvider
         : DEFAULT_CONFIG.provider;
     const visionMode: AIVisionMode =
       parsed.visionMode === "always" || parsed.visionMode === "off" || parsed.visionMode === "auto"
@@ -78,9 +80,9 @@ export class AIConfigStore {
         : DEFAULT_CONFIG.visionMode;
     return {
       provider,
-      baseURL: (parsed.baseURL || DEFAULT_CONFIG.baseURL).trim(),
+      baseURL: (parsed.baseURL || process.env.CORA_AI_BASE_URL || DEFAULT_CONFIG.baseURL).trim(),
       apiKey: (parsed.apiKey || envKey || "").trim(),
-      model: (parsed.model || DEFAULT_CONFIG.model).trim(),
+      model: (parsed.model || process.env.CORA_AI_MODEL || DEFAULT_CONFIG.model).trim(),
       enableHostCli: typeof parsed.enableHostCli === "boolean" ? parsed.enableHostCli : DEFAULT_CONFIG.enableHostCli,
       visionMode,
       systemPromptExtra: typeof parsed.systemPromptExtra === "string" ? parsed.systemPromptExtra : ""

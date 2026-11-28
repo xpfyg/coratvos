@@ -3,6 +3,23 @@ set -e
 
 ROOT_DIR="$(cd "$(dirname "$0")" && pwd)"
 
+if [[ -f "$ROOT_DIR/.env" ]]; then
+  set -a
+  source "$ROOT_DIR/.env"
+  set +a
+fi
+
+chmod +x "$ROOT_DIR/scripts/setup-deps.sh" 2>/dev/null || true
+
+if [[ "$1" == "--setup-deps" ]]; then
+  bash "$ROOT_DIR/scripts/setup-deps.sh"
+  exit 0
+fi
+
+if [[ "$1" != "--build-only" && "${CORA_SKIP_AUTO_DEPS:-0}" != "1" && -f "$ROOT_DIR/scripts/setup-deps.sh" ]]; then
+  bash "$ROOT_DIR/scripts/setup-deps.sh" || true
+fi
+
 echo "⚡ [1/3] 正在构建 CoraOS 大屏前端 (TVWebUI)..."
 cd "$ROOT_DIR/TVWebUI"
 if [[ ! -d node_modules ]]; then

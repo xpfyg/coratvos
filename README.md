@@ -2,7 +2,7 @@
 
 **AI 是一等公民 · Web 是核心承载 · 所有应用为 AI 服务。**
 
-将任意 **Linux / Windows / macOS** 主机变成拥有 **全局 Cora 智能体 + 原生 `cora` CLI 直控 + Apple TV 式沙发盲操体验 + 满血杜比视界/全景声 NAS 影院 + AI 游戏工坊** 的客厅娱乐中心。
+将任意 **Linux / Windows / macOS** 主机变成拥有 **全局 Cora 智能体 + 原生 `cora` CLI 直控 + Apple TV 式沙发盲操体验 + 满血杜比视界/全景声 NAS 影院 + 多人同屏游戏工坊** 的客厅娱乐中心。
 
 ## 一键构建与启动
 
@@ -38,11 +38,13 @@
 |---|---|---|
 | 跨平台原生底座 | **Electron + mpv (JSON-IPC) + Node WS/mDNS + CoraAgentRuntime** | `CrossHost/` |
 | Linux 原生 TVOS 套件 | `systemd` + `gamescope --hdr-enabled` + `labwc` + `PipeWire` + `BlueZ` + `HDMI-CEC` | `LinuxTVOS/` |
-| 大屏桌面与 AI 内核 | React + TypeScript + 语义空间焦点树 + `@cora/sdk` + `<CoraAgentHUD />`（Siri 式边缘光唤起，无对话框） | `TVWebUI/src/` |
-| 可安装 TVOS Web 应用 | 放入 `Apps/<id>/`（`app.json` + `index.html` + `window.CoraApp`）即装即用 | `Apps/` |
-| AI 游戏工坊 & 作品库 | 沙盒 `iframe` + 虚拟 W3C `getGamepads()`；放入 `Games/` 即扫即玩 | `TVWebUI/src/apps/ai-arcade/`、`Games/` |
+| 大屏桌面与 AI 内核 | React + TypeScript + 语义空间焦点树 + `@cora/sdk` + `<CoraAgentHUD />` | `TVWebUI/src/system/` |
+| 系统内置核心应用 | NAS 影院、游戏工坊、Cora 看板、应用商店（预留）、系统设置（固定 Dock，不可卸载） | `TVWebUI/src/system-apps/` |
+| 开发期外部扩展应用 | 豆瓣电影、哔哩哔哩、YouTube TV、爱奇艺、腾讯视频（开发阶段直接挂载，可经商店管理） | `TVWebUI/src/external-apps/` |
+| 运行时外部安装包 | 免编译第三方 Web 应用（`app.json` + `index.html` + `window.CoraApp`）与商店下载包 | `Apps/` |
+| 游戏工坊作品库 | 沙盒 `iframe` + 虚拟 W3C `getGamepads()`；放入 `Games/` 即扫即玩 | `TVWebUI/src/system-apps/ai-arcade/`、`Games/` |
 | 手机变色龙遥控/手柄/AI | WebSocket PWA：触控板、媒体播控、**✦ Cora 对话配 Key**、**P1–P4 无线手柄** | `RemoteWeb/` |
-| 频道重绘插件 | 注入 B站 / YouTube TV / 爱奇艺 / 腾讯视频 / 豆瓣 的 `CoraCore` / `CoraAdapterKit` | `Adapters/` |
+| 外部网页频道适配器 | 注入 B站 / YouTube TV / 爱奇艺 / 腾讯视频 的 `CoraCore` / `CoraAdapterKit` | `Adapters/` |
 
 ## 刷成独立 Linux 原生 TVOS 主机
 

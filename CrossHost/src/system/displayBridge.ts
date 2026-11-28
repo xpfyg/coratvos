@@ -14,6 +14,7 @@ export interface DisplayModeInfo {
 }
 
 const DARWIN_DISPLAY_SWIFT = `
+import AppKit
 import CoreGraphics
 import Foundation
 
@@ -26,13 +27,33 @@ struct ModeOut: Encodable {
   let active: Bool
 }
 
+struct ScreenIdxOut: Encodable {
+  let id: UInt32
+  let index: Int
+  let scale: Double
+}
+
+let args = CommandLine.arguments
+if args.count >= 2 && args[1] == "screens" {
+  var list: [ScreenIdxOut] = []
+  for (idx, s) in NSScreen.screens.enumerated() {
+    let num = (s.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? 0
+    list.append(ScreenIdxOut(id: num, index: idx, scale: Double(s.backingScaleFactor)))
+  }
+  if let data = try? JSONEncoder().encode(list), let json = String(data: data, encoding: .utf8) {
+    print(json)
+  } else {
+    print("[]")
+  }
+  exit(0)
+}
+
 let mainId = CGMainDisplayID()
 let curMode = CGDisplayCopyDisplayMode(mainId)
 let curW = curMode?.width ?? 0
 let curH = curMode?.height ?? 0
 let curHz = curMode?.refreshRate ?? 60.0
 
-let args = CommandLine.arguments
 if args.count >= 5 && args[1] == "set" {
   let tw = Int(args[2]) ?? 0
   let th = Int(args[3]) ?? 0
@@ -96,11 +117,47 @@ function runAsync(cmd: string, args: string[], timeout = 6000): Promise<{ ok: bo
 
 export class DisplayBridge {
   private darwinHelperBin: string | null = null;
+  private darwinScreenMap = new Map<number, { index: number; scale: number }>();
   private savedDesktopMode: DisplayModeInfo | null = null;
   private winHdrToggled = false;
 
   constructor(private readonly cacheDir: string) {
     fs.mkdirSync(this.cacheDir, { recursive: true });
+    if (process.platform === "darwin") {
+      this.refreshDarwinScreenMap();
+    }
+  }
+
+  /**
+   * 刷新 macOS `CGDirectDisplayID (NSScreenNumber) -> NSScreen.screens 下标` 映射表。
+   * Electron 的 `screen.getAllDisplays()` 按硬件 DisplayID 排序（内建屏常为 0），
+   * 而 `mpv --screen=<idx>` 按 AppKit `NSScreen.screens` 排序（主菜单栏屏恒为 0）。
+   * 外接拓展显示器或热插拔时直接读取 `NSScreen.screens` 可彻底消除跨屏错位与 DPI 误判。
+   */
+  public refreshDarwinScreenMap(): void {
+    if (process.platform !== "darwin") return;
+    const bin = this.ensureDarwinHelper();
+    if (!bin) return;
+    try {
+      const out = execFileSync(bin, ["screens"], { encoding: "utf8", timeout: 2500 }).trim();
+      const parsed = JSON.parse(out) as Array<{ id: number; index: number; scale: number }>;
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        this.darwinScreenMap.clear();
+        for (const item of parsed) {
+          this.darwinScreenMap.set(Number(item.id), { index: Number(item.index), scale: Number(item.scale) });
+        }
+      }
+    } catch {
+      /* fallback to geometric primary-first order */
+    }
+  }
+
+  public resolveDarwinScreen(displayId: number): { index: number; scale?: number } | null {
+    if (process.platform !== "darwin") return null;
+    if (!this.darwinScreenMap.has(displayId)) {
+      this.refreshDarwinScreenMap();
+    }
+    return this.darwinScreenMap.get(displayId) ?? null;
   }
 
   private ensureDarwinHelper(): string | null {
@@ -213,6 +270,47 @@ $list | Sort-Object -Property @{Expression={$_.width * $_.height}; Descending=$t
         }
         if (out.length > 0) return out;
       }
+      const xrandr = await runAsync("xrandr", ["--query"]);
+      if (xrandr.ok && xrandr.stdout) {
+        const out: DisplayModeInfo[] = [];
+        const seen = new Set<string>();
+        let inConnected = false;
+        for (const line of xrandr.stdout.split(/\r?\n/)) {
+          if (/^\S+\s+connected/i.test(line)) {
+            inConnected = true;
+            continue;
+          }
+          if (/^\S+\s+disconnected/i.test(line)) {
+            inConnected = false;
+            continue;
+          }
+          if (!inConnected) continue;
+          const m = line.match(/^\s+(\d+)x(\d+)\s+(.+)$/);
+          if (!m) continue;
+          const width = Number(m[1]);
+          const height = Number(m[2]);
+          if (width < 1280) continue;
+          const rateTokens = m[3].trim().split(/\s+/);
+          for (const tok of rateTokens) {
+            const active = tok.includes("*");
+            const hz = Number(tok.replace(/[*+]/g, ""));
+            if (!Number.isFinite(hz) || hz <= 0) continue;
+            const refreshHz = Math.round(hz * 100) / 100;
+            const id = `${width}x${height}@${refreshHz.toFixed(2)}`;
+            if (seen.has(id)) continue;
+            seen.add(id);
+            out.push({
+              id,
+              width,
+              height,
+              refreshHz,
+              label: `${width}×${height} @ ${Math.round(refreshHz)}Hz`,
+              active
+            });
+          }
+        }
+        if (out.length > 0) return out;
+      }
     }
 
     const disp = screen.getPrimaryDisplay();
@@ -280,7 +378,21 @@ exit $(if ($rc -eq 0) { 0 } else { 1 })
 
     if (process.platform === "linux") {
       const res = await runAsync("wlr-randr", ["--output", "*", "--mode", `${width}x${height}@${refreshHz}Hz`]);
-      return res.ok;
+      if (res.ok) return true;
+      const xq = await runAsync("xrandr", ["--query"]);
+      const connMatch = xq.stdout.match(/^(\S+)\s+connected/im);
+      if (connMatch) {
+        const xr = await runAsync("xrandr", [
+          "--output",
+          connMatch[1],
+          "--mode",
+          `${width}x${height}`,
+          "--rate",
+          String(refreshHz)
+        ]);
+        return xr.ok;
+      }
+      return false;
     }
 
     return false;
