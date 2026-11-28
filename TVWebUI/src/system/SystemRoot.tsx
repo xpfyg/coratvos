@@ -8,6 +8,7 @@ import { TopEdgeSystemBar } from "./apps/TopEdgeSystemBar";
 import { ControlCenter } from "./control-center/ControlCenter";
 import { FocusScope } from "./focus/react";
 import { installKeyboard } from "./input/InputRouter";
+import { installTextInputBridge } from "./input/textInputBridge";
 import { HomeScreen } from "./home/HomeScreen";
 import { FallbackVideoSurface } from "./player/FallbackVideoSurface";
 import { hydrateSystemPrefsFromHost } from "./prefs/systemPrefs";
@@ -31,6 +32,7 @@ export const SystemRoot: React.FC<{ systemApps: AppManifest[]; devExternalApps?:
   const { api, session, toasts, onLaunchSettled, onCloseSettled } = useSystemState(systemApps, devExternalApps);
 
   useEffect(() => installKeyboard(), []);
+  useEffect(() => installTextInputBridge(), []);
   useEffect(() => {
     void hydrateSystemPrefsFromHost();
   }, []);

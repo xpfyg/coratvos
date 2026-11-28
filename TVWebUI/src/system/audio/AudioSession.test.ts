@@ -113,29 +113,29 @@ describe("System AudioSession & Background Pinning", () => {
   });
 
   it("exempts pinned audio owner app from LRU keep-alive eviction", () => {
-    const music = mockReactApp("qishui-music");
-    const appA = mockReactApp("douban");
+    const music = mockReactApp("music-player");
+    const appA = mockReactApp("sample-app");
     const appB = mockReactApp("tv-settings");
     const appC = mockReactApp("cora-board");
 
     let list: AppLifecycleEntry[] = [];
-    list = recordAppLaunch(list, music, {}, 100, "qishui-music");
-    list = recordAppSuspend(list, music.id, 110, "qishui-music");
-    list = recordAppLaunch(list, appA, {}, 200, "qishui-music");
-    list = recordAppSuspend(list, appA.id, 210, "qishui-music");
-    list = recordAppLaunch(list, appB, {}, 300, "qishui-music");
-    list = recordAppSuspend(list, appB.id, 310, "qishui-music");
-    list = recordAppLaunch(list, appC, {}, 400, "qishui-music");
+    list = recordAppLaunch(list, music, {}, 100, "music-player");
+    list = recordAppSuspend(list, music.id, 110, "music-player");
+    list = recordAppLaunch(list, appA, {}, 200, "music-player");
+    list = recordAppSuspend(list, appA.id, 210, "music-player");
+    list = recordAppLaunch(list, appB, {}, 300, "music-player");
+    list = recordAppSuspend(list, appB.id, 310, "music-player");
+    list = recordAppLaunch(list, appC, {}, 400, "music-player");
 
     const map = Object.fromEntries(list.map((e) => [e.app.id, e]));
-    expect(map["qishui-music"].keepAlive).toBe(true);
+    expect(map["music-player"].keepAlive).toBe(true);
     expect(map["tv-settings"].keepAlive).toBe(true);
     expect(map["cora-board"].keepAlive).toBe(true);
-    expect(map["douban"].keepAlive).toBe(false);
+    expect(map["sample-app"].keepAlive).toBe(false);
 
     // Explicit low-memory eviction skips pinned audio owner
-    const evicted = evictOldestKeepAlive(list, "cora-board", "qishui-music");
+    const evicted = evictOldestKeepAlive(list, "cora-board", "music-player");
     expect(evicted.evictedId).toBe("tv-settings");
-    expect(evicted.next.find((e) => e.app.id === "qishui-music")?.keepAlive).toBe(true);
+    expect(evicted.next.find((e) => e.app.id === "music-player")?.keepAlive).toBe(true);
   });
 });

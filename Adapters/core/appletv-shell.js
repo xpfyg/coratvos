@@ -137,10 +137,10 @@
     }
 
     showTransitionCurtain(payload = {}) {
-      let curtain = document.getElementById("cora-bili-curtain");
+      let curtain = document.getElementById("cora-tv-curtain");
       if (!curtain && document.body) {
         curtain = document.createElement("div");
-        curtain.id = "cora-bili-curtain";
+        curtain.id = "cora-tv-curtain";
         curtain.innerHTML = `
           <img class="atv-curtain-bg" referrerpolicy="no-referrer" alt="" />
           <div class="atv-curtain-scrim"></div>
@@ -169,7 +169,7 @@
     }
 
     hideTransitionCurtain(delayMs = 80) {
-      const curtain = document.getElementById("cora-bili-curtain");
+      const curtain = document.getElementById("cora-tv-curtain");
       if (!curtain) return;
       clearTimeout(this.curtainHideTimer);
       this.curtainHideTimer = setTimeout(() => {
@@ -185,8 +185,8 @@
       const route = this.spec.detectRoute ? this.spec.detectRoute(location) : "browse";
 
       if (route === "play") {
-        document.documentElement.classList.add("cora-bili-isolated", "mactv-bili-cinema");
-        document.documentElement.classList.remove("cora-bili-browse");
+        document.documentElement.classList.add("cora-tv-isolated", "cora-tv-cinema");
+        document.documentElement.classList.remove("cora-tv-browse");
         let payload = null;
         try {
           const raw = sessionStorage.getItem(this.transitionStorageKey);
@@ -202,8 +202,8 @@
         this.unmountBrowseShell();
         this.mountCinemaPlayer();
       } else {
-        document.documentElement.classList.add("cora-bili-isolated", "cora-bili-browse");
-        document.documentElement.classList.remove("mactv-bili-cinema");
+        document.documentElement.classList.add("cora-tv-isolated", "cora-tv-browse");
+        document.documentElement.classList.remove("cora-tv-cinema");
         this.hideTransitionCurtain(0);
         this.unmountCinemaPlayer();
         this.mountBrowseShell();
@@ -1218,9 +1218,8 @@
       const remainEl = document.getElementById("atv-time-remain");
 
       if (titleEl) {
-        titleEl.textContent =
-          this.playerExtras.title ||
-          document.title.replace("_哔哩哔哩_bilibili", "").trim();
+        const cleanDocTitle = typeof this.spec.cleanTitle === "function" ? this.spec.cleanTitle(document.title) : document.title.trim();
+        titleEl.textContent = this.playerExtras.title || cleanDocTitle;
       }
       if (subEl) {
         subEl.textContent = this.playerExtras.subtitle || this.spec.brand?.name || "";
@@ -1592,9 +1591,10 @@
             if (idQuery.startsWith("http")) {
               picked = { title: idQuery, url: idQuery };
             } else {
+              const resolvedUrl = typeof this.spec.resolveVideoUrl === "function" ? this.spec.resolveVideoUrl(idQuery) : null;
               picked =
                 this.currentRenderedItems.find((it) => it.id === idQuery || (it.url && it.url.includes(idQuery))) ||
-                (idQuery.startsWith("BV") ? { title: idQuery, url: `https://www.bilibili.com/video/${idQuery}` } : null);
+                (resolvedUrl ? { title: idQuery, url: resolvedUrl } : null);
             }
           } else if (titleQuery) {
             picked = this.currentRenderedItems.find((it) => (it.title || "").toLowerCase().includes(titleQuery)) || null;
@@ -1649,8 +1649,8 @@
           return true;
         }
 
-        // 2. Site-specific controls from iPhone Smart Deck
-        if (cmd.type === "bili") {
+        // 2. Neutral media controls from mobile remote
+        if (cmd.type === "media" || cmd.type === "bili") {
           switch (cmd.action) {
             case "tab": {
               const targetTab = cmd.stringValue === "recommend" ? "home" : (cmd.stringValue || "home");
@@ -1675,9 +1675,11 @@
                 else this.openPlayerDrawer(cmd.stringValue || null);
               }
               return true;
+            case "subtitle.toggle":
             case "danmaku.toggle":
               this.spec.player?.toggleDanmaku?.();
               return true;
+            case "subtitle.secondary":
             case "danmaku.half":
               this.spec.player?.toggleDanmakuHalf?.();
               return true;
@@ -1845,7 +1847,7 @@
         const v = Core.findPrimaryVideo();
         const ctrl = this.spec.player?.getControlState?.() || {};
         Core.postToNative("telemetry", {
-          scene: this.spec.playSceneName || "bilibili.play",
+          scene: this.spec.playSceneName || "media.play",
           telemetry: {
             title: this.playerExtras.title || document.title,
             author: this.playerExtras.subtitle || "",
@@ -1864,7 +1866,7 @@
         });
       } else {
         Core.postToNative("telemetry", {
-          scene: this.spec.browseSceneName || "bilibili.browse",
+          scene: this.spec.browseSceneName || "media.browse",
           telemetry: {
             activeTab: this.activeTab === "home" ? "recommend" : this.activeTab
           }

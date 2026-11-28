@@ -64,17 +64,18 @@
   }
 
   function runSearch(keyword) {
-    const host = location.hostname;
-    if (host.includes("iqiyi.com")) {
-      location.href = `https://so.iqiyi.com/so/q_${encodeURIComponent(keyword)}`;
+    const tpl = window.__CORA_CHANNEL_META__ && window.__CORA_CHANNEL_META__.searchUrlTemplate;
+    if (typeof tpl === "string" && tpl.includes("{query}")) {
+      location.href = tpl.replace("{query}", encodeURIComponent(keyword));
       return true;
     }
-    if (host.includes("qq.com")) {
-      location.href = `https://v.qq.com/x/search/?q=${encodeURIComponent(keyword)}`;
-      return true;
-    }
-    if (host.includes("douban.com")) {
-      location.href = `https://search.douban.com/movie/subject_search?search_text=${encodeURIComponent(keyword)}`;
+    const input = document.querySelector("input[type='search'], input[name*='search'], input[name*='q'], input[name*='keyword']");
+    if (input) {
+      input.focus();
+      input.value = keyword;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      const form = input.closest("form");
+      if (form) form.requestSubmit();
       return true;
     }
     return false;

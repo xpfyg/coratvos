@@ -10,29 +10,31 @@ const DESKTOP_UA =
 
 const MAX_SUSPENDED_CHANNELS = 3;
 
-function isAllowedBilibiliUrl(rawUrl: string): boolean {
+function isAllowedChannelUrl(channel: StreamingChannel, rawUrl: string): boolean {
+  const hosts = channel.allowedHosts;
+  const prefixes = channel.allowedPathPrefixes;
+  if (!hosts || hosts.length === 0) {
+    return true;
+  }
   try {
     const u = new URL(rawUrl);
     if (u.protocol !== "https:" && u.protocol !== "http:") return false;
     const host = u.hostname.toLowerCase();
-    if (host !== "www.bilibili.com" && host !== "bilibili.com") return false;
+    if (!hosts.some((h) => h.toLowerCase() === host)) return false;
+    if (!prefixes || prefixes.length === 0) return true;
     const p = u.pathname || "/";
-    return (
-      p === "/" ||
-      p === "/index.html" ||
-      p.startsWith("/video/") ||
-      p.startsWith("/bangumi/play/") ||
-      p.startsWith("/festival/")
-    );
+    return prefixes.some((pref) => (pref === "/" ? p === "/" : p.startsWith(pref)));
   } catch {
     return false;
   }
 }
 
-function isBilibiliPlayUrl(rawUrl: string): boolean {
+function isPlayPathUrl(channel: StreamingChannel, rawUrl: string): boolean {
+  const prefixes = channel.playPathPrefixes;
+  if (!prefixes || prefixes.length === 0) return false;
   try {
     const p = new URL(rawUrl).pathname || "";
-    return p.startsWith("/video/") || p.startsWith("/bangumi/play/") || p.startsWith("/festival/");
+    return prefixes.some((pref) => p.startsWith(pref));
   } catch {
     return false;
   }
@@ -109,7 +111,7 @@ export class ChannelViewManager {
     }
 
     const desiredUrl =
-      targetUrl && (channel.adapterId !== "bilibili" || isAllowedBilibiliUrl(targetUrl)) ? targetUrl : channel.url;
+      targetUrl && isAllowedChannelUrl(channel, targetUrl) ? targetUrl : channel.url;
 
     const existing = this.entries.get(channel.id);
     if (existing && !existing.view.webContents.isDestroyed()) {
@@ -150,14 +152,28 @@ export class ChannelViewManager {
       return { resumed: true };
     }
 
+    const additionalArguments = [
+      `--cora-adapter=${channel.adapterId}`,
+      `--cora-adapters-root=${this.adaptersRoot}`
+    ];
+    if (channel.adapterCssPath) {
+      additionalArguments.push(`--cora-adapter-css=${channel.adapterCssPath}`);
+    }
+    if (channel.preloadIsolation) {
+      additionalArguments.push(`--cora-preload-isolation=1`);
+    }
+    if (channel.playPathPrefixes && channel.playPathPrefixes.length > 0) {
+      additionalArguments.push(`--cora-play-prefixes=${channel.playPathPrefixes.join(",")}`);
+    }
+    if (channel.searchUrlTemplate) {
+      additionalArguments.push(`--cora-search-tpl=${channel.searchUrlTemplate}`);
+    }
+
     // Create fresh WebContentsView
     const view = new WebContentsView({
       webPreferences: {
         preload: this.preloadChannelPath,
-        additionalArguments: [
-          `--cora-adapter=${channel.adapterId}`,
-          `--cora-adapters-root=${this.adaptersRoot}`
-        ],
+        additionalArguments,
         contextIsolation: true,
         nodeIntegration: false,
         sandbox: false
@@ -172,7 +188,7 @@ export class ChannelViewManager {
     const entry: ManagedChannelEntry = {
       channel,
       view,
-      scene: sceneHint || (channel.adapterId === "bilibili" ? "bilibili.browse" : channel.adapterId === "youtube-tv" ? "youtube.tv" : "web.generic"),
+      scene: sceneHint || channel.sceneHint || "web.generic",
       attached: true,
       lastActiveAt: Date.now(),
       lastUsedUrl: desiredUrl,
@@ -189,20 +205,21 @@ export class ChannelViewManager {
     this.syncBounds();
 
     const wc = view.webContents;
-    wc.setUserAgent(channel.adapterId === "youtube-tv" ? SMART_TV_UA : DESKTOP_UA);
+    const useSmartTvUa = channel.userAgentMode === "smart-tv";
+    wc.setUserAgent(useSmartTvUa ? SMART_TV_UA : DESKTOP_UA);
 
     wc.setWindowOpenHandler(({ url }) => {
-      if (channel.adapterId === "bilibili" && !isAllowedBilibiliUrl(url)) {
+      if (!isAllowedChannelUrl(channel, url)) {
         return { action: "deny" };
       }
       void wc.loadURL(url);
       return { action: "deny" };
     });
 
-    if (channel.adapterId === "bilibili") {
+    if (channel.allowedHosts && channel.allowedHosts.length > 0) {
       wc.on("will-navigate", (details) => {
         if (!details.isMainFrame) return;
-        if (!isAllowedBilibiliUrl(details.url)) {
+        if (!isAllowedChannelUrl(channel, details.url)) {
           details.preventDefault();
         }
       });
@@ -215,7 +232,7 @@ export class ChannelViewManager {
       } catch {
         /* ignore */
       }
-      void this.injectAdapters(view, channel.adapterId);
+      void this.injectAdapters(view, entry.channel);
     });
 
     wc.on("did-navigate", (_ev, url) => {
@@ -805,8 +822,8 @@ export class ChannelViewManager {
 
   /**
    * 网页频道防卡死返回：
-   * - B 站频道自管路由栈：若当前已在精选首页则直接返回 false 退出回 CoraOS 桌面，绝不倒退回历史里的旧视频；
-   *   若处于播放页且未被页面内脚本拦截，则回到 B 站首页。
+   * - `backBehavior === "play-to-home"` 频道：若当前仍在列表首页则返回 false 退出回 CoraOS 桌面，
+   *   若处于播放页（匹配 `playPathPrefixes`）且未被页面脚本拦截，则回到频道首页。
    * - 其他通用频道：若检测到同一 URL 重定向循环后退或无后退历史，直接返回 false 回到桌面。
    */
   public goBackOrExit(): boolean {
@@ -815,8 +832,8 @@ export class ChannelViewManager {
     const wc = entry.view.webContents;
     const curUrl = wc.getURL();
 
-    if (entry.channel.adapterId === "bilibili") {
-      if (curUrl && isBilibiliPlayUrl(curUrl)) {
+    if (entry.channel.backBehavior === "play-to-home") {
+      if (curUrl && isPlayPathUrl(entry.channel, curUrl)) {
         void wc.loadURL(entry.channel.url);
         return true;
       }
@@ -838,15 +855,15 @@ export class ChannelViewManager {
     return true;
   }
 
-  private async injectAdapters(view: WebContentsView, adapterId: string) {
+  private async injectAdapters(view: WebContentsView, channel: StreamingChannel) {
     if (view.webContents.isDestroyed()) return;
     const cssFiles = [
       path.join(this.adaptersRoot, "core", "tv-core.css"),
       path.join(this.adaptersRoot, "core", "appletv-shell.css"),
-      path.join(this.adaptersRoot, adapterId, "adapter.css")
+      channel.adapterCssPath || path.join(this.adaptersRoot, channel.adapterId, "adapter.css")
     ];
     for (const f of cssFiles) {
-      if (fs.existsSync(f)) {
+      if (f && fs.existsSync(f)) {
         try {
           await view.webContents.insertCSS(fs.readFileSync(f, "utf8"));
         } catch {
@@ -858,7 +875,7 @@ export class ChannelViewManager {
     const jsFiles = [
       path.join(this.adaptersRoot, "core", "tv-core.js"),
       path.join(this.adaptersRoot, "core", "appletv-shell.js"),
-      path.join(this.adaptersRoot, adapterId, "adapter.js")
+      channel.adapterJsPath || path.join(this.adaptersRoot, channel.adapterId, "adapter.js")
     ];
     for (const f of jsFiles) {
       if (fs.existsSync(f)) {

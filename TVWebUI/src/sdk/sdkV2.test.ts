@@ -384,7 +384,7 @@ describe("@cora/sdk v2.0", () => {
     const unsubOpen = NativeBridge.player.onOpen(onOpenSpy);
 
     NativeBridge.drm.open({
-      provider: "qqvideo",
+      provider: "sample-drm",
       mediaId: "v4100nsh6z8",
       collectionId: "mzc00200vkqr54u",
       quality: "fhd",
@@ -393,7 +393,7 @@ describe("@cora/sdk v2.0", () => {
     expect(onOpenSpy).toHaveBeenCalledTimes(1);
     expect(posted[0]).toEqual({
       type: "drmPlayer.open",
-      provider: "qqvideo",
+      provider: "sample-drm",
       mediaId: "v4100nsh6z8",
       collectionId: "mzc00200vkqr54u",
       quality: "fhd",

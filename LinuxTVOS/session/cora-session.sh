@@ -11,6 +11,24 @@ export CORA_TVOS=1
 export XDG_SESSION_TYPE=wayland
 export ELECTRON_OZONE_PLATFORM_HINT=wayland
 
+# Detect virtual machine environment (override with CORA_VM_MODE=1 or CORA_VM_MODE=0)
+IS_VM=0
+if [[ "${CORA_VM_MODE:-}" == "1" ]]; then
+  IS_VM=1
+elif [[ "${CORA_VM_MODE:-}" == "0" ]]; then
+  IS_VM=0
+elif command -v systemd-detect-virt >/dev/null 2>&1 && systemd-detect-virt --vm --quiet; then
+  IS_VM=1
+elif grep -qiE "vmware|virtualbox|qemu|kvm|hyper-v|parallels|utm|xen|virtio" /sys/class/dmi/id/product_name /sys/class/dmi/id/sys_vendor 2>/dev/null; then
+  IS_VM=1
+fi
+
+if [[ "$IS_VM" -eq 1 ]]; then
+  export CORA_VM_MODE=1
+  export CORA_LOW_FX=1
+  echo "[CoraOS] 检测到虚拟机环境：启用 1080p OpenGL 流畅模式（跳过 gamescope Vulkan HDR 嵌套）"
+fi
+
 # Ensure PipeWire audio daemon is up for HDMI Atmos passthrough
 if command -v pipewire >/dev/null 2>&1 && ! pgrep -x pipewire >/dev/null 2>&1; then
   pipewire &
@@ -19,23 +37,39 @@ if command -v pipewire >/dev/null 2>&1 && ! pgrep -x pipewire >/dev/null 2>&1; t
   command -v pipewire-pulse >/dev/null 2>&1 && pipewire-pulse &
 fi
 
-# Detect preferred display resolution from DRM sysfs (defaults to 4K 60Hz)
-OUT_W=3840
-OUT_H=2160
-for mode_file in /sys/class/drm/card*-HDMI-*/modes /sys/class/drm/card*-DP-*/modes; do
-  if [[ -f "$mode_file" ]]; then
-    FIRST_MODE="$(head -n 1 "$mode_file" 2>/dev/null || true)"
-    if [[ "$FIRST_MODE" =~ ^([0-9]+)x([0-9]+) ]]; then
-      OUT_W="${BASH_REMATCH[1]}"
-      OUT_H="${BASH_REMATCH[2]}"
-      break
+# Detect preferred display resolution from DRM sysfs (VM defaults to 1080p, bare-metal defaults to 4K)
+if [[ "$IS_VM" -eq 1 ]]; then
+  OUT_W="${CORA_OUT_W:-1920}"
+  OUT_H="${CORA_OUT_H:-1080}"
+else
+  OUT_W="${CORA_OUT_W:-3840}"
+  OUT_H="${CORA_OUT_H:-2160}"
+fi
+
+if [[ -z "${CORA_OUT_W:-}" || -z "${CORA_OUT_H:-}" ]]; then
+  for mode_file in /sys/class/drm/card*-HDMI-*/modes /sys/class/drm/card*-DP-*/modes /sys/class/drm/card*-Virtual-*/modes /sys/class/drm/card*-VGA-*/modes; do
+    if [[ -f "$mode_file" ]]; then
+      FIRST_MODE="$(head -n 1 "$mode_file" 2>/dev/null || true)"
+      if [[ "$FIRST_MODE" =~ ^([0-9]+)x([0-9]+) ]]; then
+        DET_W="${BASH_REMATCH[1]}"
+        DET_H="${BASH_REMATCH[2]}"
+        # In VM mode cap auto-detected resolution to 1920x1080 for smooth frame pacing
+        if [[ "$IS_VM" -eq 1 && "$DET_W" -gt 1920 ]]; then
+          OUT_W=1920
+          OUT_H=1080
+        else
+          OUT_W="$DET_W"
+          OUT_H="$DET_H"
+        fi
+        break
+      fi
     fi
-  fi
-done
+  done
+fi
 
 HOST_CMD="cd $ROOT_DIR/CrossHost && ./node_modules/.bin/electron dist/main.js --tvos"
 
-if command -v gamescope >/dev/null 2>&1 && command -v labwc >/dev/null 2>&1; then
+if [[ "$IS_VM" -eq 0 ]] && command -v gamescope >/dev/null 2>&1 && command -v labwc >/dev/null 2>&1; then
   exec gamescope -f -W "$OUT_W" -H "$OUT_H" -r 60 --hdr-enabled -- \
     labwc -s "$HOST_CMD"
 elif command -v labwc >/dev/null 2>&1; then

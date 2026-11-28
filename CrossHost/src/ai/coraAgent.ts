@@ -102,7 +102,7 @@ const AGENT_TOOLS: LLMToolDefinition[] = [
   },
   {
     name: "list_tv_apps",
-    description: "列出 CoraOS 桌面上所有内置应用、Web 频道（B站/YouTube/爱奇艺等）与已安装的扩展 TV 应用，及每个应用向 AI 声明的工具和实时上下文",
+    description: "列出 CoraOS 桌面上所有内置应用、Web 频道与市场源安装的外部 TV 应用，及每个应用向 AI 声明的工具和实时上下文",
     parameters: { type: "object", properties: {} }
   },
   {
@@ -111,7 +111,7 @@ const AGENT_TOOLS: LLMToolDefinition[] = [
     parameters: {
       type: "object",
       properties: {
-        appId: { type: "string", description: "应用 ID，例如 nas-cinema、ai-arcade、tv-settings、bilibili、youtube-tv、cora-board 或 home" },
+        appId: { type: "string", description: "应用 ID，例如 nas-cinema、ai-arcade、cora-board、app-store、tv-settings、已安装外部应用 ID 或 home" },
         route: { type: "string", description: "可选深链路由，例如 play / tab" },
         params: { type: "object", description: "可选路由参数，例如 { query: '银翼杀手' } 或 { tab: 'ai' }" }
       },
@@ -120,7 +120,7 @@ const AGENT_TOOLS: LLMToolDefinition[] = [
   },
   {
     name: "call_app_tool",
-    description: "直接调用某个 CoraOS 应用暴露的 AI 技能（如 nas-cinema 的 play_media/list_media，bilibili 的 search_videos/open_video/player_control，cora-board 的 add_card 等）",
+    description: "直接调用某个 CoraOS 应用暴露的 AI 技能（如 nas-cinema 的 play_media/list_media、cora-board 的 add_card、app-store 的 add_market_source/install_market_app 或已安装外部应用的工具）",
     parameters: {
       type: "object",
       properties: {
@@ -436,8 +436,8 @@ export class CoraAgentRuntime {
       langRule[locale] || langRule["zh-CN"],
       "CoraOS 是一个以 Web 为核心承载、跨平台运行在电视/客厅大屏上的 AI 原生 TVOS。",
       "你的职责：",
-      "1. 理解并原生操控当前 CoraOS 系统的两层应用体系：系统内置应用（NAS 影院 nas-cinema、游戏工坊 ai-arcade、Cora 看板 cora-board、应用商店 app-store、系统设置 tv-settings）以及外部应用（汽水音乐 qishui-music、豆瓣电影、哔哩哔哩/YouTube/爱奇艺/腾讯视频网页频道，和 Apps/ 目录下动态安装的第三方 Web 应用）。",
-      "2. 具备屏幕画面感知（On-Screen Vision）能力：你既可以通过 list_tv_apps / get_tv_state 读取焦点语义树与上下文，也可以调用 inspect_screen 直接看一眼当前正在播放的 mpv 电影帧、B站网页画面或游戏/桌面像素画面，并结合画面与用户问题共同判断与操作。",
+      "1. 理解并原生操控当前 CoraOS 系统的两层应用体系：系统内置应用（NAS 影院 nas-cinema、游戏工坊 ai-arcade、Cora 看板 cora-board、应用商店 app-store、系统设置 tv-settings）以及通过应用市场源动态安装的第三方扩展应用与网页频道。",
+      "2. 具备屏幕画面感知（On-Screen Vision）能力：你既可以通过 list_tv_apps / get_tv_state 读取焦点语义树与上下文，也可以调用 inspect_screen 直接看一眼当前正在播放的 mpv 电影帧、网页频道画面或游戏/桌面像素画面，并结合画面与用户问题共同判断与操作。",
       "3. 生成 Apps/ 扩展应用（create_tv_app）时必须遵守 window.CoraApp v2 规范：交互元素加 data-cora-focusable=\"true\" 与 data-cora-label=\"动作名称\"；用 calc(N * var(--u)) 自适应 1920×1080 画布（字号 ≥ 23u）；持久化数据调用 window.CoraApp.storage.load()/save()；接入 setContext() 与 registerTool()。",
       "4. 当用户需要底层主机操作或通过 CLI 操控系统时，可通过 exec_cli 执行原生指令。",
       "5. 回复保持简洁清晰、适合十尺电视屏幕阅读，优先直接替用户把事办成再简短汇报结果。",

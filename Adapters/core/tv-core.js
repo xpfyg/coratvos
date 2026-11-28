@@ -646,7 +646,118 @@
     return h > 0 ? `${h}:${pad(m % 60)}:${pad(s % 60)}` : `${pad(m)}:${pad(s % 60)}`;
   }
 
+  // Linked Mobile Text Input Bridge inside Web Channels
+  let activeTextEl = null;
+  let activeTextSid = "";
+  let textBlurTimer = null;
+  let suppressTextEcho = false;
+
+  function isEditableField(el) {
+    if (!el || el.nodeType !== 1) return false;
+    const tag = el.tagName;
+    if (tag === "TEXTAREA") return true;
+    if (tag !== "INPUT") return false;
+    const type = String(el.type || "text").toLowerCase();
+    return !["range", "checkbox", "radio", "button", "submit", "hidden", "file"].includes(type);
+  }
+
+  function emitChannelTextSync(el) {
+    if (!el || !isEditableField(el)) return;
+    postToNative("textInputSync", {
+      active: true,
+      sessionId: activeTextSid,
+      label: el.getAttribute("aria-label") || el.placeholder || "网页输入",
+      placeholder: el.placeholder || "",
+      value: el.value || "",
+      secure: String(el.type || "").toLowerCase() === "password"
+    });
+  }
+
+  document.addEventListener(
+    "focusin",
+    (e) => {
+      if (!isEditableField(e.target)) return;
+      clearTimeout(textBlurTimer);
+      activeTextEl = e.target;
+      activeTextSid = "ch-" + Math.random().toString(36).slice(2, 10);
+      emitChannelTextSync(activeTextEl);
+    },
+    true
+  );
+
+  document.addEventListener(
+    "input",
+    (e) => {
+      if (suppressTextEcho) return;
+      if (e.target === activeTextEl && isEditableField(e.target)) {
+        emitChannelTextSync(activeTextEl);
+      }
+    },
+    true
+  );
+
+  document.addEventListener(
+    "focusout",
+    (e) => {
+      if (e.target !== activeTextEl) return;
+      clearTimeout(textBlurTimer);
+      textBlurTimer = setTimeout(() => {
+        if (!isEditableField(document.activeElement)) {
+          activeTextEl = null;
+          activeTextSid = "";
+          postToNative("textInputSync", { active: false, sessionId: "" });
+        }
+      }, 60);
+    },
+    true
+  );
+
+  function applyLinkedTextCommand(cmd) {
+    const el = isEditableField(document.activeElement) ? document.activeElement : activeTextEl;
+    if (!el || !isEditableField(el)) return false;
+    const action = cmd.action || (cmd.type === "type_text" ? "submit" : "update");
+    if (action === "dismiss" || action === "close" || action === "cancel") {
+      clearTimeout(textBlurTimer);
+      el.blur();
+      activeTextEl = null;
+      activeTextSid = "";
+      postToNative("textInputSync", { active: false, sessionId: "" });
+      return true;
+    }
+    const val = typeof cmd.text === "string" ? cmd.text : "";
+    if (cmd.type === "type_text" || action === "update" || action === "submit") {
+      const prevVal = typeof el.value === "string" ? el.value : "";
+      const proto = el.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+      const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
+      suppressTextEcho = true;
+      try {
+        if (setter) setter.call(el, val);
+        else el.value = val;
+        el._valueTracker?.setValue?.(prevVal);
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+      } finally {
+        suppressTextEcho = false;
+      }
+    }
+    if (action === "submit") {
+      el.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", keyCode: 13, bubbles: true }));
+      el.dispatchEvent(new KeyboardEvent("keyup", { key: "Enter", code: "Enter", keyCode: 13, bubbles: true }));
+      const form = el.closest("form");
+      if (form) form.requestSubmit();
+      clearTimeout(textBlurTimer);
+      el.blur();
+      activeTextEl = null;
+      activeTextSid = "";
+      postToNative("textInputSync", { active: false, sessionId: "" });
+    }
+    return true;
+  }
+
   function dispatchRemoteCommand(cmd) {
+    if (cmd.type === "text_input" || cmd.type === "type_text") {
+      if (applyLinkedTextCommand(cmd)) return true;
+    }
+
     for (const handler of customCommandHandlers) {
       if (handler(cmd) === true) return true;
     }

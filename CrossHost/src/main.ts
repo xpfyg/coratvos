@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, nativeImage, screen, session, shell } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, nativeImage, safeStorage, screen, session, shell } from "electron";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -17,6 +17,7 @@ import { CecBridge } from "./system/cecBridge";
 import { DepsManager } from "./system/depsManager";
 import { DisplayBridge } from "./system/displayBridge";
 import { OSBridge } from "./system/osBridge";
+import { detectVirtualMachine, isLowFxGraphicsMode } from "./system/runtimeEnv";
 import { sysLog } from "./system/systemLogger";
 import { testAIConnection } from "./ai/llmClient";
 import {
@@ -27,6 +28,7 @@ import {
   type RemoteCommand,
   type ServerStateSnapshot,
   type StreamingChannel,
+  type TextInputSession,
   type TVSceneMode
 } from "./types";
 
@@ -111,6 +113,7 @@ class CrossHostApp {
   private systemPrefs: Record<string, unknown> = {};
   private memoryWatchdogTimer: ReturnType<typeof setInterval> | null = null;
   private lastLowMemNotifyAt = 0;
+  private textInputState: TextInputSession | null = null;
 
   public async bootstrap() {
     const userDataDir = path.join(app.getPath("userData"), "CoraOS");
@@ -159,6 +162,25 @@ class CrossHostApp {
       extraAppsRoot: userAppsDir,
       userDataDir
     });
+    this.controlServer.pluginHost.setElectronBridge({
+      sessionFetch: (url, init) => session.defaultSession.fetch(url, init),
+      cookies: {
+        get: (filter) => session.defaultSession.cookies.get(filter),
+        set: (details) => session.defaultSession.cookies.set(details),
+        remove: (url, name) => session.defaultSession.cookies.remove(url, name),
+        flushStore: () => session.defaultSession.cookies.flushStore()
+      },
+      safeStorage: {
+        isEncryptionAvailable: () => safeStorage.isEncryptionAvailable(),
+        encryptString: (plainText) => safeStorage.encryptString(plainText),
+        decryptString: (encrypted) => safeStorage.decryptString(encrypted)
+      }
+    });
+    this.refreshChannels();
+    this.controlServer.onAppsChanged = () => {
+      this.refreshChannels();
+      this.pushState();
+    };
 
     this.coraAgent = new CoraAgentRuntime(this.aiConfigStore, {
       projectRoot: this.projectRoot,
@@ -615,6 +637,12 @@ class CrossHostApp {
     const { width, height } = isTVOS ? display.bounds : display.workAreaSize;
     const winIcon = path.join(this.projectRoot, "resources", "icon.png");
 
+    const lowFxMode = isLowFxGraphicsMode();
+    const vmInfo = detectVirtualMachine();
+    if (vmInfo.isVM) {
+      sysLog.info("Graphics", `检测到虚拟机环境 (${vmInfo.vendor || "VM"})，自动启用 OpenGL 流畅渲染与低开销毛玻璃模式`);
+    }
+
     const win = new BrowserWindow({
       width: isTVOS ? width : Math.min(1600, width),
       height: isTVOS ? height : Math.min(960, height),
@@ -634,6 +662,7 @@ class CrossHostApp {
       title: "CoraOS",
       webPreferences: {
         preload: path.join(__dirname, "preload-shell.js"),
+        ...(lowFxMode ? { additionalArguments: ["--cora-low-fx=1"] } : {}),
         contextIsolation: true,
         nodeIntegration: false,
         sandbox: false
@@ -857,9 +886,7 @@ class CrossHostApp {
           break;
         }
         case "openAppsFolder": {
-          const appsDir = app.isPackaged
-            ? path.join(app.getPath("userData"), "CoraOS", "Apps")
-            : path.join(this.projectRoot, "Apps");
+          const appsDir = path.join(app.getPath("userData"), "CoraOS", "Apps");
           fs.mkdirSync(appsDir, { recursive: true });
           void shell.openPath(appsDir);
           break;
@@ -909,129 +936,49 @@ class CrossHostApp {
           this.pushState();
           break;
         }
+        case "textInput.sync": {
+          const active = Boolean(msg.active);
+          this.textInputState = active
+            ? {
+                active: true,
+                sessionId: String(msg.sessionId || ""),
+                label: String(msg.label || ""),
+                placeholder: String(msg.placeholder || ""),
+                value: String(msg.value || ""),
+                secure: Boolean(msg.secure)
+              }
+            : null;
+          this.pushState();
+          break;
+        }
       }
     });
 
     ipcMain.handle("cora:channel-rpc", async (_ev, payload: Record<string, unknown>) => {
       const action = String(payload?.action || "");
-      const BILI_UA =
-        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36";
-      const biliHeaders = {
-        "User-Agent": BILI_UA,
-        Referer: "https://www.bilibili.com/"
-      };
       try {
-        if (action === "bili.qrGenerate") {
-          const res = await session.defaultSession.fetch(
-            "https://passport.bilibili.com/x/passport-login/web/qrcode/generate",
-            { headers: biliHeaders }
-          );
-          const json = (await res.json()) as { code?: number; message?: string; data?: { url?: string; qrcode_key?: string } };
-          if (json?.code === 0 && json.data?.url && json.data?.qrcode_key) {
-            return { ok: true, url: json.data.url, qrcodeKey: json.data.qrcode_key };
-          }
-          return { ok: false, error: json?.message || "生成登录二维码失败" };
-        }
-
-        if (action === "bili.qrPoll") {
-          const qrcodeKey = String(payload.qrcodeKey || "").trim();
-          if (!qrcodeKey) return { ok: false, error: "缺少 qrcodeKey" };
-          const res = await session.defaultSession.fetch(
-            `https://passport.bilibili.com/x/passport-login/web/qrcode/poll?qrcode_key=${encodeURIComponent(qrcodeKey)}`,
-            { headers: biliHeaders }
-          );
-          const json = (await res.json()) as {
-            code?: number;
-            message?: string;
-            data?: { code?: number; message?: string; url?: string };
-          };
-          const d = json?.data || {};
-          if (json?.code === 0 && d.code === 0) {
-            if (d.url) {
-              try {
-                const parsed = new URL(d.url);
-                const expParam = Number(parsed.searchParams.get("Expires") || "0");
-                const expirationDate =
-                  Number.isFinite(expParam) && expParam > Date.now() / 1000
-                    ? expParam
-                    : Math.floor(Date.now() / 1000) + 86400 * 150;
-                for (const name of ["SESSDATA", "bili_jct", "DedeUserID", "DedeUserID__ckMd5", "sid"]) {
-                  const value = parsed.searchParams.get(name);
-                  if (!value) continue;
-                  await session.defaultSession.cookies.set({
-                    url: "https://www.bilibili.com",
-                    name,
-                    value,
-                    domain: ".bilibili.com",
-                    path: "/",
-                    secure: true,
-                    httpOnly: name === "SESSDATA",
-                    sameSite: "lax",
-                    expirationDate
-                  });
-                }
-              } catch {
-                /* rely on Chromium Set-Cookie jar */
-              }
-            }
-            await session.defaultSession.cookies.flushStore();
-          }
-          return {
-            ok: json?.code === 0,
-            code: typeof d.code === "number" ? d.code : -1,
-            message: String(d.message || json?.message || "")
-          };
-        }
-
-        if (action === "bili.userProfile") {
-          const res = await session.defaultSession.fetch("https://api.bilibili.com/x/web-interface/nav", {
-            headers: biliHeaders
-          });
-          const json = (await res.json()) as {
-            code?: number;
-            data?: { isLogin?: boolean; uname?: string; face?: string; vipStatus?: number };
-          };
-          if (json?.code === 0 && json.data?.isLogin) {
-            const rawFace = String(json.data.face || "").trim();
-            const avatar = rawFace.startsWith("//")
-              ? `https:${rawFace}`
-              : rawFace.replace(/^http:\/\//, "https://");
-            return {
-              ok: true,
-              loggedIn: true,
-              name: json.data.uname || "B站用户",
-              avatar,
-              vipLabel: json.data.vipStatus === 1 ? "大会员" : ""
-            };
-          }
-          return { ok: true, loggedIn: false };
-        }
-
-        if (action === "bili.logout") {
-          const cookies = await session.defaultSession.cookies.get({ domain: "bilibili.com" });
-          const authNames = new Set(["SESSDATA", "bili_jct", "DedeUserID", "DedeUserID__ckMd5", "sid"]);
-          for (const c of cookies) {
-            if (!authNames.has(c.name)) continue;
-            const proto = c.secure ? "https" : "http";
-            const host = (c.domain || ".bilibili.com").replace(/^\./, "");
-            await session.defaultSession.cookies.remove(`${proto}://${host}${c.path || "/"}`, c.name).catch(() => {});
-          }
-          await session.defaultSession.cookies.flushStore();
-          return { ok: true };
+        if (action === "app.rpc") {
+          const channelAppId = String(payload.appId || this.channelMgr?.activeChannel?.id || "").trim();
+          const operation = String(payload.operation || "").trim();
+          const params = (payload.params && typeof payload.params === "object" ? payload.params : {}) as Record<string, unknown>;
+          return await this.controlServer.pluginHost.invokeAppRpc(channelAppId, operation, params);
         }
 
         if (action === "drm.authStatus") {
-          const provider = String(payload.provider || "qqvideo").trim();
+          const provider = String(payload.provider || "").trim();
+          if (!provider) return { ok: false, error: "缺少 DRM provider" };
           return { ok: true, ...(await this.drmPlayer.getAuthStatus(provider)) };
         }
 
         if (action === "drm.openAuth") {
-          const provider = String(payload.provider || "qqvideo").trim();
+          const provider = String(payload.provider || "").trim();
+          if (!provider) return { ok: false, error: "缺少 DRM provider" };
           return await this.drmPlayer.openAuth(provider, this.mainWindow);
         }
 
         if (action === "drm.logout") {
-          const provider = String(payload.provider || "qqvideo").trim();
+          const provider = String(payload.provider || "").trim();
+          if (!provider) return { ok: false, error: "缺少 DRM provider" };
           return { ok: true, ...(await this.drmPlayer.logout(provider)) };
         }
 
@@ -1076,6 +1023,19 @@ class CrossHostApp {
           kind: msg.kind,
           dir: msg.dir,
         });
+      } else if (type === "textInputSync") {
+        const active = Boolean(msg.active);
+        this.textInputState = active
+          ? {
+              active: true,
+              sessionId: String(msg.sessionId || ""),
+              label: String(msg.label || ""),
+              placeholder: String(msg.placeholder || ""),
+              value: String(msg.value || ""),
+              secure: Boolean(msg.secure)
+            }
+          : null;
+        this.pushState();
       } else if (type === "sceneChange" || type === "telemetry") {
         if (typeof msg.scene === "string") {
           this.scene = msg.scene as TVSceneMode;
@@ -1182,25 +1142,24 @@ class CrossHostApp {
     }
   }
 
+  private refreshChannels() {
+    this.channels = [...DEFAULT_CHANNELS, ...this.controlServer.getDynamicStreamingChannels()];
+  }
+
   private openExternalWebChannel(channel: StreamingChannel, targetUrl?: string) {
     this.player.stop();
     this.drmPlayer.stop();
     this.drmPlayer.closeAuth();
     this.osBridge.keepDisplayAwake(true);
     this.playerTelemetry = createEmptyPlayerTelemetry();
+    this.textInputState = null;
     this.activeAppName = channel.title;
+    const playPrefixes = channel.playPathPrefixes || [];
     const isPlayTarget =
-      channel.adapterId === "bilibili" &&
+      playPrefixes.length > 0 &&
       !!targetUrl &&
-      (targetUrl.includes("/video/") || targetUrl.includes("/bangumi/play/") || targetUrl.includes("/festival/"));
-    this.scene =
-      channel.adapterId === "bilibili"
-        ? isPlayTarget
-          ? "bilibili.play"
-          : "bilibili.browse"
-        : channel.adapterId === "youtube-tv"
-          ? "youtube.tv"
-          : "web.generic";
+      playPrefixes.some((p) => targetUrl.includes(p));
+    this.scene = isPlayTarget ? "media.play" : channel.sceneHint || "web.generic";
     this.channelMgr?.open(channel, this.scene, targetUrl);
     this.pushState();
   }
@@ -1209,6 +1168,7 @@ class CrossHostApp {
     this.osBridge.keepDisplayAwake(false);
     await this.channelMgr?.suspendActive();
     this.playerTelemetry = createEmptyPlayerTelemetry();
+    this.textInputState = null;
     this.mainWindow?.focus();
     this.mainWindow?.webContents.focus();
     this.pushState();
@@ -1226,6 +1186,7 @@ class CrossHostApp {
       await this.channelMgr?.suspendActive();
     }
     this.playerTelemetry = createEmptyPlayerTelemetry();
+    this.textInputState = null;
     this.scene = "launcher";
     this.activeAppName = "CoraOS 桌面";
     this.mainWindow?.webContents.send("cora:remote-cmd", {
@@ -1490,7 +1451,8 @@ class CrossHostApp {
       players: this.connectedPlayers,
       player: this.playerTelemetry,
       channels: this.channels,
-      webdavServers: this.syncedWebDAVServers
+      webdavServers: this.syncedWebDAVServers,
+      textInput: this.textInputState
     };
   }
 
@@ -1601,13 +1563,22 @@ process.on("unhandledRejection", (reason) => {
 });
 
 const host = new CrossHostApp();
+const bootVmInfo = detectVirtualMachine();
 
-app.commandLine.appendSwitch("enable-unsafe-webgpu");
 app.commandLine.appendSwitch("ignore-gpu-blocklist");
 app.commandLine.appendSwitch("force-gpu-mem-available-mb", "1024");
+if (!bootVmInfo.isVM) {
+  app.commandLine.appendSwitch("enable-unsafe-webgpu");
+}
 if (process.platform === "linux") {
   app.commandLine.appendSwitch("ozone-platform-hint", "auto");
-  app.commandLine.appendSwitch("enable-features", "UseOzonePlatform,WaylandWindowDecorations,Vulkan");
+  if (bootVmInfo.isVM) {
+    // 虚拟机中禁用强制 Vulkan（避免 Mesa 回退到 lavapipe CPU 软算），让虚拟 3D 驱动走硬件 OpenGL
+    app.commandLine.appendSwitch("enable-features", "UseOzonePlatform,WaylandWindowDecorations");
+    app.commandLine.appendSwitch("disable-features", "Vulkan");
+  } else {
+    app.commandLine.appendSwitch("enable-features", "UseOzonePlatform,WaylandWindowDecorations,Vulkan");
+  }
 }
 
 void app.whenReady().then(() => host.bootstrap());

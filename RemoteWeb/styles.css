@@ -8,7 +8,7 @@
   --text-main: #f8fafc;
   --text-muted: #94a3b8;
   --accent-blue: #38bdf8;
-  --accent-bili: #fb7299;
+  --accent-media: #fb7299;
   --safe-top: env(safe-area-inset-top, 12px);
   --safe-bottom: env(safe-area-inset-bottom, 14px);
 }
@@ -357,7 +357,7 @@ html, body {
   background: var(--surface-press);
 }
 
-.chip-btn.bili-on {
+.chip-btn.chip-on {
   background: rgba(251, 114, 153, 0.24);
   border-color: rgba(251, 114, 153, 0.65);
   color: #ffd6e2;
@@ -394,7 +394,7 @@ html, body {
 
 .seek-slider {
   width: 100%;
-  accent-color: var(--accent-bili);
+  accent-color: var(--accent-media);
   height: 4px;
   margin: 2px 0;
 }

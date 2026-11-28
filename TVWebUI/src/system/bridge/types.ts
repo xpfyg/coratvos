@@ -65,15 +65,79 @@ export interface GameManifestItem {
   builtin?: boolean;
 }
 
+export type MarketAppRuntime = "cora-react" | "web-channel" | "web-app";
+
 export interface InstalledAppEntry {
   id: string;
   name: string;
   description?: string;
+  category?: string;
   tint?: string;
   version?: string;
+  mtimeMs?: number;
   author?: string;
+  runtime?: MarketAppRuntime;
   entryUrl: string;
+  styleUrl?: string;
   iconUrl?: string;
+  iconLayers?: Array<{ src: string; depth: number }>;
+  topShelfUrl?: string;
+  capabilities?: string[];
+  mediaProxy?: {
+    imageHosts?: string[];
+    mediaHosts?: string[];
+  };
+  channel?: Record<string, unknown>;
+  i18n?: Record<string, { name?: string; description?: string; category?: string }>;
+  repoUrl?: string;
+  sourceId?: string;
+  ai?: {
+    summary?: string;
+    tools?: Array<{
+      name: string;
+      description: string;
+      parameters?: Record<string, { type: "string" | "number" | "boolean"; description: string; required?: boolean; enum?: string[] }>;
+    }>;
+  };
+}
+
+export interface MarketAppEntry {
+  id: string;
+  name: string;
+  description: string;
+  category?: string;
+  version: string;
+  author?: string;
+  license?: string;
+  tint?: string;
+  iconUrl?: string;
+  iconLayers?: Array<{ src: string; depth: number }>;
+  runtime: MarketAppRuntime;
+  gitUrl: string;
+  repoUrl?: string;
+  branch?: string;
+  downloadUrl?: string;
+  minSystemVersion?: string;
+  i18n?: Record<string, { name?: string; description?: string; category?: string }>;
+}
+
+export interface StoredMarketSource {
+  id: string;
+  url: string;
+  name: string;
+  description?: string;
+  maintainer?: string;
+  homepage?: string;
+  updatedAt?: string;
+  fetchedAt: number;
+  i18n?: Record<string, { name?: string; description?: string }>;
+  apps: MarketAppEntry[];
+  lastError?: string | null;
+}
+
+export interface MarketSourcesPayload {
+  officialUrl: string;
+  sources: StoredMarketSource[];
 }
 
 export type AIProviderType = "openai" | "anthropic" | "gemini";
@@ -419,7 +483,7 @@ export interface DrmAuthStatus {
  * - gamepad: playerIndex (0..3), button / pressed / axes
  * - game:    action = menu | restart | exit
  * - ai:      action = toggle | open | close | ask
- * - home / open_channel / nas / bili / search …
+ * - home / open_channel / nas / media / search / text_input …
  */
 export interface RemoteCommand {
   type: string;

@@ -185,7 +185,7 @@ class AppAIRegistryImpl {
       return await declared.handler(args, ctx);
     }
 
-    // 3. Web 频道应用（B站 / YouTube / 爱奇艺 / 腾讯视频）：若未打开先打开，再由 CrossHost 调度频道内 CoraCore
+    // 3. 第三方 Web 频道应用：若未打开先打开，再由 CrossHost 调度频道内 CoraCore
     if (app.kind === "web") {
       if (this.controller.getActiveApp()?.id !== app.id) {
         this.controller.launch(app.id);

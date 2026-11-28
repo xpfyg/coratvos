@@ -6,34 +6,26 @@
 
 ---
 
-## 1. 架构概览：系统应用 vs 外部应用双层解耦
+## 1. 架构概览：系统内核与 `coraos.app.v2` 插件彻底解耦
 
 ```
-CrossHost 跨平台原生底座（Electron / mpv 硬解 / DRM 第一方内核画布 / 遥控服务器 / /api/app-store / /api/qishui / CoraAgentRuntime / cora CLI）
+CrossHost 跨平台原生底座（Electron / mpv 硬解 / AppPluginHost / /api/app-rpc/:appId / DRM 引擎壳 / 遥控服务器 / CoraAgentRuntime / cora CLI）
   └─ TVWebUI（CoraOS 大屏桌面核心）
        ├─ system/         桌面系统内核：FocusEngine · AudioSession · ControlCenter · InputRouter · AppManager · AppHost · CoraAgentHUD
        ├─ sdk/            @cora/sdk v2.3 —— 应用唯一可用的系统 API
-       ├─ system-apps/    系统核心应用（随系统发布，不可卸载，固定驻留首页 Dock）
-       │    ├─ nas-cinema/    NAS 影院
-       │    ├─ ai-arcade/     游戏工坊
-       │    ├─ cora-board/    Cora 看板
-       │    ├─ app-store/     应用商店（预留分发管理入口）
-       │    └─ tv-settings/   系统设置
-       └─ external-apps/  外部应用源码开发目录（逻辑归属外部应用，开发期直连 Vite HMR）
-            ├─ bilibili/      哔哩哔哩 Web 频道
-            ├─ douban/        豆瓣电影 React 扩展应用
-            ├─ qishui-music/  汽水音乐（Apple Music 风格 + 后台连播）
-            ├─ youtube-tv/    YouTube TV Web 频道
-            ├─ iqiyi/         爱奇艺 Web 频道
-            └─ qqvideo/       腾讯视频（极光视界原生 UI + 第一方 DRM 底层解码画布）
-Apps/                     运行时外部应用包目录（商店下载落盘 / 免编译 HTML5 包）
-Adapters/                 外部流媒体网页频道注入适配器（与 external-apps 中的 Web 频道配套）
+       └─ system-apps/    系统核心应用（随系统发布，不可卸载，固定驻留首页 Dock）
+            ├─ nas-cinema/    NAS 影院
+            ├─ ai-arcade/     游戏工坊
+            ├─ cora-board/    Cora 看板
+            ├─ app-store/     应用商店（管理自定义市场源与应用包安装）
+            └─ tv-settings/   系统设置
+userData/CoraOS/Apps/     外部独立仓库应用包目录（从应用市场源安装：coratvos-*）
+Adapters/core/ & generic/ 通用 Web 频道内核（CoraCore / CoraAdapterKit / 通用播放器适配器）
 ```
 
-在 CoraOS 上运行的应用划分为两层（`tier: "system" | "external"`），**全部必须向系统 Cora AI 暴露语义状态与可调用工具**：
+在 CoraOS 上运行的应用划分为两层（`tier: "system" | "external"`），核心层不含任何第三方平台业务代码，**所有应用必须向系统 Cora AI 暴露语义状态与可调用工具**：
 1. **系统内置应用**（`TVWebUI/src/system-apps/<id>/` + `tier: "system"`）：随 OS 固件发布、不可卸载。
-2. **开发期外部应用**（`TVWebUI/src/external-apps/<id>/` + `tier: "external"`）：React `@cora/sdk` 应用或 Web 频道重绘应用（配套 `Adapters/<id>/`），开发阶段享 Vite 热更新与 TS 严格检查，未来通过应用商店分发。
-3. **运行时外部应用包**（`Apps/<id>/` + `app.json` + `window.CoraApp` v2）：免编译第三方独立 HTML5/JS 应用包。
+2. **独立外部应用包**（`coraos.app.v2` 独立 Git 仓库，通过[应用市场源协议](./MARKETPLACE_PROTOCOL.md)安装至 `Apps/<id>/`）：支持 `cora-react`（`@cora/sdk` 运行时扩展）、`web-channel`（配套独立 `adapter.js`/`adapter.css`）与 `web-app`（免编译 `window.CoraApp`），按需通过 `serverEntry`、`drmProvider`、`mediaProxy` 动态扩展宿主能力。
 
 ---
 

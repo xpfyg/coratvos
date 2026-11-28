@@ -44,7 +44,7 @@ export interface DrmAuthController {
 
 /**
  * 标准版权平台登录授权 Hook（`@cora/sdk` v2.3）：
- * 自动同步指定 `provider`（如 `"qqvideo"`）的宿主 Cookie 登录态，提供一键拉起官方纯扫码授权浮层与注销能力。
+ * 自动同步指定第三方扩展 `provider`（由 `drmProvider` 声明）的宿主 Cookie 登录态，提供一键拉起扫码授权浮层与注销能力。
  */
 export function useDrmAuth(provider: string): DrmAuthController {
   const [status, setStatus] = useState<DrmAuthStatus>({ provider, loggedIn: false });

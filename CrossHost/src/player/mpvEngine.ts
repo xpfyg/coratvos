@@ -4,6 +4,7 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import type { AudioDeviceInfo, NativeAudioTrack, NativePlayerTickPayload } from "../types";
+import { detectVirtualMachine } from "../system/runtimeEnv";
 
 export interface WindowBounds {
   x: number;
@@ -580,6 +581,7 @@ export class MpvEngine {
       }
     }
 
+    const isVM = detectVirtualMachine().isVM;
     const aoChain = this.resolveAoChain();
     const effAudio = this.resolveEffectiveAudioOutput();
     const { alang, slang } = this.resolveLangLists();
@@ -592,17 +594,17 @@ export class MpvEngine {
       "--no-input-default-bindings",
       "--input-vo-keyboard=no",
       "--input-cursor=no",
-      "--hwdec=auto-safe",
-      "--vo=gpu-next",
-      "--target-colorspace-hint=yes",
+      isVM ? "--hwdec=no" : "--hwdec=auto-safe",
+      isVM ? "--vo=gpu" : "--vo=gpu-next",
+      ...(isVM ? ["--gpu-api=opengl"] : ["--target-colorspace-hint=yes"]),
       "--sub-auto=fuzzy",
       "--audio-samplerate=0",
       "--volume=100",
       `--audio-delay=${(this.audioDelayMs / 1000).toFixed(3)}`,
       `--audio-device=${this.audioDevice || "auto"}`,
-      `--audio-exclusive=${effAudio.exclusive}`,
-      `--audio-channels=${effAudio.channels}`,
-      "--demuxer-max-bytes=128MiB",
+      `--audio-exclusive=${isVM ? "no" : effAudio.exclusive}`,
+      `--audio-channels=${isVM ? "auto-safe" : effAudio.channels}`,
+      isVM ? "--demuxer-max-bytes=64MiB" : "--demuxer-max-bytes=128MiB",
       "--demuxer-max-back-bytes=32MiB",
       `--input-ipc-server=${this.socketPath}`
     ];
@@ -618,7 +620,7 @@ export class MpvEngine {
     if (aoChain) {
       args.push(`--ao=${aoChain}`);
     }
-    if (effAudio.spdif) {
+    if (!isVM && effAudio.spdif) {
       args.push(`--audio-spdif=${effAudio.spdif}`);
     }
     if (authHeader) {

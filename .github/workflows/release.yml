@@ -266,7 +266,7 @@ jobs:
           - runner: ubuntu-22.04
             arch: amd64
             eb_flag: --x64
-          - runner: ubuntu-22.04-arm
+          - runner: ubuntu-24.04-arm
             arch: arm64
             eb_flag: --arm64
     runs-on: ${{ matrix.runner }}
@@ -361,10 +361,9 @@ jobs:
           path: |
             CoraOS-*-linux-${{ matrix.arch }}.deb
             CoraOS-*-linux-${{ matrix.arch }}.tar.gz
-            CoraOS-*-linux-${{ matrix.arch }}.AppImage
             CoraOS-linux-${{ matrix.arch }}.deb
             CoraOS-linux-${{ matrix.arch }}.tar.gz
-            CoraOS-linux-${{ matrix.arch }}.AppImage
+            CoraOS-*linux-${{ matrix.arch }}.AppImage
 
       - name: Publish Linux assets to GitHub Release
         if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.release_tag != '')
@@ -375,7 +374,6 @@ jobs:
           files: |
             CoraOS-*-linux-${{ matrix.arch }}.deb
             CoraOS-*-linux-${{ matrix.arch }}.tar.gz
-            CoraOS-*-linux-${{ matrix.arch }}.AppImage
             CoraOS-linux-${{ matrix.arch }}.deb
             CoraOS-linux-${{ matrix.arch }}.tar.gz
-            CoraOS-linux-${{ matrix.arch }}.AppImage
+            CoraOS-*linux-${{ matrix.arch }}.AppImage

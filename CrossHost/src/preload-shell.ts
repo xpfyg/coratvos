@@ -1,5 +1,14 @@
 import { contextBridge, ipcRenderer } from "electron";
 
+const isLowFxMode = process.argv.includes("--cora-low-fx=1");
+if (isLowFxMode) {
+  const applyLowFx = () => {
+    document.documentElement?.classList.add("cora-low-fx");
+  };
+  if (document.documentElement) applyLowFx();
+  window.addEventListener("DOMContentLoaded", applyLowFx, { once: true });
+}
+
 function subscribe<T>(channel: string, fn: (payload: T) => void): () => void {
   const handler = (_event: Electron.IpcRendererEvent, payload: T) => fn(payload);
   ipcRenderer.on(channel, handler);
@@ -7,6 +16,7 @@ function subscribe<T>(channel: string, fn: (payload: T) => void): () => void {
 }
 
 contextBridge.exposeInMainWorld("coraHost", {
+  isLowFxMode,
   postMessage(msg: Record<string, unknown>) {
     ipcRenderer.send("cora:shell-msg", msg);
   },

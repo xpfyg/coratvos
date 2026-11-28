@@ -1,21 +1,9 @@
 import type { AppManifest } from "@cora/sdk";
-import { manifest as bilibili } from "./bilibili/manifest";
-import { manifest as douban } from "./douban/manifest";
-import { manifest as youtubeTv } from "./youtube-tv/manifest";
-import { manifest as iqiyi } from "./iqiyi/manifest";
-import { manifest as qqvideo } from "./qqvideo/manifest";
-import { manifest as qishuiMusic } from "./qishui-music/manifest";
 
 /**
- * 外部应用（开发阶段源码直连列表）：
- * 这些应用在产品架构上属于从外部安装/扩展的应用，开发期间直接以标准目录存放于此，
- * 享受 Vite HMR 与 @cora/sdk 完整类型提示；桌面网格区默认挂载，也可在「应用商店」测试安装与移出。
+ * 外部应用（开发直连列表，默认留空）：
+ * 原先内置的 bilibili、douban、qishui-music、youtube-tv、iqiyi、qqvideo 已全部剥离为独立开源 Git 仓库（coratvos-*），
+ * 并由官方社区市场源 https://github.com/xpfyg/coratvos-market 统一索引。
+ * 若本地临时调试单个未发布源码，可在此按需挂载，发布版保持纯净系统核心。
  */
-export const devExternalApps: AppManifest[] = [
-  bilibili,
-  douban,
-  qishuiMusic,
-  youtubeTv,
-  iqiyi,
-  qqvideo
-];
+export const devExternalApps: AppManifest[] = [];

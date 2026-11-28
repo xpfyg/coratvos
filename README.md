@@ -26,25 +26,28 @@
 
 ```bash
 ./cora status                               # 查看系统状态与播放进度
-./cora apps                                 # 列出全部 TVOS 应用与 AI 声明工具
-./cora open bilibili                        # 打开哔哩哔哩 TV 频道
+./cora apps                                 # 列出全部 TVOS 应用及 AI 声明工具
+./cora open nas-cinema                      # 打开系统应用（或已安装的外部市场应用 ID）
 ./cora tool cora-board add_card '{"title":"今晚看阿凡达"}'
-./cora ask "打开 B 站搜一下科技视频并播放第一个"
+./cora ask "打开 NAS 影院查找最新片源"
 ```
 
 ## 核心架构
 
+CoraOS 系统核心与第三方应用彻底解耦，所有第三方应用均通过 `coraos.app.v2` 扩展包协议与市场源（`coraos.market.v1`）按需安装并由 `AppPluginHost` 动态加载：
+
 | 层 | 技术 | 位置 |
 |---|---|---|
-| 跨平台原生底座 | **Electron + mpv (JSON-IPC) + Node WS/mDNS + CoraAgentRuntime** | `CrossHost/` |
+| 跨平台原生底座 | **Electron + mpv (JSON-IPC) + Node WS/mDNS + AppPluginHost + CoraAgentRuntime** | `CrossHost/` |
 | Linux 原生 TVOS 套件 | `systemd` + `gamescope --hdr-enabled` + `labwc` + `PipeWire` + `BlueZ` + `HDMI-CEC` | `LinuxTVOS/` |
 | 大屏桌面与 AI 内核 | React + TypeScript + 语义空间焦点树 + `@cora/sdk` + `<CoraAgentHUD />` | `TVWebUI/src/system/` |
-| 系统内置核心应用 | NAS 影院、游戏工坊、Cora 看板、应用商店（预留）、系统设置（固定 Dock，不可卸载） | `TVWebUI/src/system-apps/` |
-| 开发期外部扩展应用 | 豆瓣电影、哔哩哔哩、YouTube TV、爱奇艺、腾讯视频（开发阶段直接挂载，可经商店管理） | `TVWebUI/src/external-apps/` |
-| 运行时外部安装包 | 免编译第三方 Web 应用（`app.json` + `index.html` + `window.CoraApp`）与商店下载包 | `Apps/` |
+| 系统内置核心应用 | NAS 影院、游戏工坊、Cora 看板、应用商店（支持添加社区/自定义市场源）、系统设置（固定 Dock） | `TVWebUI/src/system-apps/` |
+| 运行时外部应用包 | 通过应用商店安装到系统 `Apps/` 目录（支持 `cora-react` / `web-channel` / `web-app`、`serverEntry`、`drmProvider`、`mediaProxy`） | `Apps/` |
 | 游戏工坊作品库 | 沙盒 `iframe` + 虚拟 W3C `getGamepads()`；放入 `Games/` 即扫即玩 | `TVWebUI/src/system-apps/ai-arcade/`、`Games/` |
-| 手机变色龙遥控/手柄/AI | WebSocket PWA：触控板、媒体播控、**✦ Cora 对话配 Key**、**P1–P4 无线手柄** | `RemoteWeb/` |
-| 外部网页频道适配器 | 注入 B站 / YouTube TV / 爱奇艺 / 腾讯视频 的 `CoraCore` / `CoraAdapterKit` | `Adapters/` |
+| iOS & Web 遥控/手柄 | 原生 SwiftUI (`MacTVRemote`) + WebSocket PWA：触控板、横屏锁定陀螺仪手柄、**系统输入联动弹窗**、✦ Cora | `iOSRemoteApp/`、`RemoteWeb/` |
+| 通用网页频道内核 | `CoraCore` + `CoraAdapterKit` + 通用视频嗅探适配器 | `Adapters/core/`、`Adapters/generic/` |
+
+> 官方社区市场源与已剥离的开源外部应用（如 `coratvos-bilibili`、`coratvos-douban`、`coratvos-qishui-music`、`coratvos-qqvideo`、`coratvos-youtube-tv`、`coratvos-iqiyi`）维护于 `https://github.com/xpfyg/coratvos-market`。
 
 ## 刷成独立 Linux 原生 TVOS 主机
 
@@ -53,4 +56,4 @@ sudo bash LinuxTVOS/install-tvos.sh
 sudo reboot
 ```
 
-详见 [LinuxTVOS 部署指南](LinuxTVOS/README.md) 与 [CoraOS 应用开发规范](docs/APP_DEVELOPMENT.md)。
+详见 [LinuxTVOS 部署指南](LinuxTVOS/README.md)、[CoraOS 应用开发规范](docs/APP_DEVELOPMENT.md) 与 [应用市场源协议](docs/MARKETPLACE_PROTOCOL.md)。

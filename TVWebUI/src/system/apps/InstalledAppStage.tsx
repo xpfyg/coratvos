@@ -4,6 +4,7 @@ import { FocusEngine } from "../focus/FocusEngine";
 import { findNext, topLeftMost, type Candidate, type Direction } from "../focus/spatial";
 import { scrollElementIntoView } from "../focus/scroll";
 import { InputRouter } from "../input/InputRouter";
+import { attachTextInputDocument } from "../input/textInputBridge";
 import { NativeBridge } from "../bridge/nativeBridge";
 import { AppAIRegistry, type RuntimeToolSpec } from "../ai/AppAIRegistry";
 import type { InstalledAppManifest, LaunchParams } from "./types";
@@ -219,6 +220,7 @@ export const InstalledAppStage: React.FC<Props> = ({ app, launch, active = true,
       }
 
       win.dispatchEvent(new CustomEvent("cora:ready", { detail: { appId: app.id, launch, version: "2.0" } }));
+      cleanupsRef.current.push(attachTextInputDocument(doc));
       FocusEngine.markInput();
     } catch {
       /* 跨域安装应用静默降级 */

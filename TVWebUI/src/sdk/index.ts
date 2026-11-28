@@ -11,6 +11,7 @@ export { useParallax } from "../system/motion/useParallax";
 export { useDesignUnit } from "../system/motion/useDesignUnit";
 export { spring, ease, duration, fade, stagger } from "../system/motion/tokens";
 export { NativeBridge, isNativeHost } from "../system/bridge/nativeBridge";
+export { AppAIRegistry } from "../system/ai/AppAIRegistry";
 /** Cora 语音输出（语音大模型合成 + 光灵呼吸联动） */
 export { Speech as CoraSpeech } from "../system/ai/speech";
 export {
@@ -78,6 +79,10 @@ export type {
   GamepadButtonName,
   GamepadLayoutMode,
   InstalledAppEntry,
+  MarketAppEntry,
+  MarketAppRuntime,
+  MarketSourcesPayload,
+  StoredMarketSource,
   NativeAudioTrack,
   NativePlayerTick,
   NetworkDiagnosticsInfo,

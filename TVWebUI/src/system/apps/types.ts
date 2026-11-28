@@ -119,6 +119,8 @@ interface BaseManifest {
   ai?: AppAISpec;
   /** 多语言元数据覆盖（可选） */
   i18n?: AppLocalizedMeta;
+  /** 语义能力声明（如 ["music-player"]），避免系统壳按固定应用 ID 特判 */
+  capabilities?: string[];
   /** 是否需要 CoraOS Pro 授权 */
   proRequired?: boolean;
 }

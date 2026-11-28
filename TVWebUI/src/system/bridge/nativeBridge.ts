@@ -25,6 +25,9 @@ import type {
   HostChannelLifecycleInfo,
   HostLifecycleSnapshot,
   InstalledAppEntry,
+  MarketAppEntry,
+  MarketSourcesPayload,
+  StoredMarketSource,
   NativePlayerTick,
   NetworkDiagnosticsInfo,
   RemoteCommand,
@@ -55,6 +58,10 @@ export type {
   HostChannelLifecycleInfo,
   HostLifecycleSnapshot,
   InstalledAppEntry,
+  MarketAppEntry,
+  MarketAppRuntime,
+  MarketSourcesPayload,
+  StoredMarketSource,
   NativeAudioTrack,
   NativePlayerTick,
   NetworkDiagnosticsInfo,
@@ -433,6 +440,63 @@ export const NativeBridge = {
       } catch {
         return { ok: false, error: "卸载请求失败" };
       }
+    }
+  },
+
+  /** 去中心化市场源协议（coraos.market.v1）：添加/刷新市场源并从 Git 仓库安装应用 */
+  market: {
+    async listSources(): Promise<MarketSourcesPayload> {
+      try {
+        const res = await fetch("/api/market/sources");
+        if (!res.ok) return { officialUrl: "", sources: [] };
+        return (await res.json()) as MarketSourcesPayload;
+      } catch {
+        return { officialUrl: "", sources: [] };
+      }
+    },
+    async addSource(url: string): Promise<{
+      ok: boolean;
+      error?: string;
+      officialUrl?: string;
+      source?: StoredMarketSource;
+      sources?: StoredMarketSource[];
+    }> {
+      const res = await fetch("/api/market/sources", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url })
+      });
+      return res.json();
+    },
+    async removeSource(id: string): Promise<{ ok: boolean; officialUrl?: string; sources?: StoredMarketSource[] }> {
+      const res = await fetch(`/api/market/sources?id=${encodeURIComponent(id)}`, { method: "DELETE" });
+      return res.json();
+    },
+    async refreshSources(id?: string): Promise<{ ok: boolean; officialUrl?: string; sources?: StoredMarketSource[] }> {
+      const res = await fetch("/api/market/refresh", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(id ? { id } : {})
+      });
+      return res.json();
+    },
+    async installApp(spec: {
+      sourceId?: string;
+      app: MarketAppEntry;
+    }): Promise<{
+      ok: boolean;
+      appId?: string;
+      version?: string;
+      method?: string;
+      apps?: InstalledAppEntry[];
+      error?: string;
+    }> {
+      const res = await fetch("/api/market/install", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(spec)
+      });
+      return res.json();
     }
   },
 
@@ -913,6 +977,17 @@ export const NativeBridge = {
         /* 浏览器调试环境无原生服务 */
       }
     }
+  },
+
+  syncTextInput(payload: {
+    active: boolean;
+    sessionId: string;
+    label?: string;
+    placeholder?: string;
+    value?: string;
+    secure?: boolean;
+  }) {
+    postNative("textInput.sync", payload);
   },
 
   registerUIRpcHandler(fn: UIRpcHandler | null) {

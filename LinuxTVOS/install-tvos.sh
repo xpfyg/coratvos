@@ -48,7 +48,25 @@ chown -R tvos:tvos "$TARGET_DIR"
 
 echo "→ 安装 mpv 客厅影院与权限规则..."
 mkdir -p /home/tvos/.config/mpv
-cp "$TARGET_DIR/LinuxTVOS/config/mpv.conf" /home/tvos/.config/mpv/mpv.conf
+if command -v systemd-detect-virt >/dev/null 2>&1 && systemd-detect-virt --vm --quiet; then
+  echo "  检测到虚拟机环境，生成 OpenGL 流畅版 mpv.conf（避免 Vulkan 软渲染卡顿）..."
+  cat > /home/tvos/.config/mpv/mpv.conf <<'EOF'
+# CoraOS LinuxTVOS 虚拟机兼容配置（OpenGL 流畅模式）
+vo=gpu
+gpu-api=opengl
+hwdec=no
+ao=pipewire,pulse,alsa
+audio-exclusive=no
+audio-channels=stereo
+volume=100
+sub-auto=fuzzy
+sub-font-size=44
+cache=yes
+demuxer-max-bytes=64MiB
+EOF
+else
+  cp "$TARGET_DIR/LinuxTVOS/config/mpv.conf" /home/tvos/.config/mpv/mpv.conf
+fi
 chown -R tvos:tvos /home/tvos/.config/mpv
 
 cp "$TARGET_DIR/LinuxTVOS/config/50-cora-tvos.rules" /etc/polkit-1/rules.d/50-cora-tvos.rules || true

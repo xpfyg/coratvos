@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { devExternalApps, systemApps } from "../../appCatalog";
 import { applyCustomAppOrder, moveAppInOrder, reorderAppToTarget } from "./appLayout";
 
-describe("CoraOS system-apps / external-apps architectural split", () => {
+describe("CoraOS pure core OS + decentralized market architecture", () => {
   it("registers the 5 immutable system apps on tier=system", () => {
     expect(systemApps.map((a) => a.id)).toEqual([
       "nas-cinema",
@@ -16,20 +16,8 @@ describe("CoraOS system-apps / external-apps architectural split", () => {
     }
   });
 
-  it("registers external development apps on tier=external with no ID overlap", () => {
-    const sysIds = new Set(systemApps.map((a) => a.id));
-    expect(devExternalApps.map((a) => a.id)).toEqual([
-      "bilibili",
-      "douban",
-      "qishui-music",
-      "youtube-tv",
-      "iqiyi",
-      "qqvideo"
-    ]);
-    for (const app of devExternalApps) {
-      expect(app.tier).toBe("external");
-      expect(sysIds.has(app.id)).toBe(false);
-    }
+  it("keeps bundled third-party apps empty in core repository", () => {
+    expect(devExternalApps).toEqual([]);
   });
 
   it("applies custom saved order while preserving newly added apps at the end", () => {

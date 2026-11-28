@@ -17,9 +17,9 @@ describe("encodeQRMatrix", () => {
     expect(mat[0].length).toBe(25);
   });
 
-  it("encodes 131+ byte Bilibili QR login URLs without truncation (Version 6+, 41x41+)", () => {
+  it("encodes 131+ byte OAuth/QR login URLs without truncation (Version 6+, 41x41+)", () => {
     const url =
-      "https://account.bilibili.com/h5/account-h5/auth/scan-web?navhide=1&callback=close&qrcode_key=24fc7da70034bfe88f5df106a9516a64&from=";
+      "https://auth.example.com/h5/account-h5/auth/scan-web?navhide=1&callback=close&qrcode_key=24fc7da70034bfe88f5df106a9516a64&from=coraos";
     expect(url.length).toBeGreaterThanOrEqual(131);
     const mat = encodeQRMatrix(url);
     expect(mat.length).toBeGreaterThanOrEqual(41);

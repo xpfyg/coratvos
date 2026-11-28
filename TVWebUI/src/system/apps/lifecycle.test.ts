@@ -52,13 +52,13 @@ describe("tvOS App Lifecycle & LRU Memory Management", () => {
 
   it("removes app completely on force quit and preserves active app on quitAll", () => {
     const a1 = mockApp("nas-cinema");
-    const a2 = mockApp("bilibili", "web");
+    const a2 = mockApp("sample-channel", "web");
     let list: AppLifecycleEntry[] = [];
     list = recordAppLaunch(list, a1, {}, 100);
     list = recordAppLaunch(list, a2, {}, 200);
 
-    expect(recordAppQuit(list, "nas-cinema").map((e) => e.app.id)).toEqual(["bilibili"]);
-    expect(recordQuitAll(list, "bilibili").map((e) => e.app.id)).toEqual(["bilibili"]);
+    expect(recordAppQuit(list, "nas-cinema").map((e) => e.app.id)).toEqual(["sample-channel"]);
+    expect(recordQuitAll(list, "sample-channel").map((e) => e.app.id)).toEqual(["sample-channel"]);
     expect(recordQuitAll(list, null)).toEqual([]);
   });
 

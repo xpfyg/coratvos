@@ -1,4 +1,4 @@
-import React, { useRef } from "react";
+import React, { useEffect, useRef } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { Check, ChevronRight } from "lucide-react";
 import { Focusable, FocusGroup, FocusScope, useFocusable, type TVScrollMode } from "../system/focus/react";
@@ -286,14 +286,21 @@ export const TVTextField: React.FC<TVTextFieldProps> = ({
   className
 }) => {
   const inputRef = useRef<HTMLInputElement>(null);
+  const resolvedLabel = aiLabel || label || placeholder || "文本输入框";
   const { ref, focused, focusSelf } = useFocusable<HTMLLabelElement>({
     id,
     autoFocus,
     scroll,
-    aiLabel: aiLabel || label || placeholder || "文本输入框",
+    aiLabel: resolvedLabel,
     aiRole: "input",
     onSelect: () => inputRef.current?.focus()
   });
+
+  useEffect(() => {
+    if (!autoFocus) return;
+    const t = window.setTimeout(() => inputRef.current?.focus(), 80);
+    return () => window.clearTimeout(t);
+  }, [autoFocus]);
 
   if (layout === "inline") {
     return (
@@ -316,12 +323,13 @@ export const TVTextField: React.FC<TVTextFieldProps> = ({
             type={type}
             value={value}
             placeholder={placeholder}
+            data-cora-label={resolvedLabel}
             onChange={(e) => onChange(e.target.value)}
             onFocus={focusSelf}
             onKeyDown={(e) => {
               if (e.key === "Enter") {
-                onSubmit?.(value);
-                (e.target as HTMLInputElement).blur();
+                onSubmit?.(e.currentTarget.value);
+                e.currentTarget.blur();
               }
             }}
           />
@@ -345,12 +353,13 @@ export const TVTextField: React.FC<TVTextFieldProps> = ({
           type={type}
           value={value}
           placeholder={placeholder}
+          data-cora-label={resolvedLabel}
           onChange={(e) => onChange(e.target.value)}
           onFocus={focusSelf}
           onKeyDown={(e) => {
             if (e.key === "Enter") {
-              onSubmit?.(value);
-              (e.target as HTMLInputElement).blur();
+              onSubmit?.(e.currentTarget.value);
+              e.currentTarget.blur();
             }
           }}
         />

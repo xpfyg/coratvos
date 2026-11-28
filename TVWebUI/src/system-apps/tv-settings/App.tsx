@@ -168,15 +168,6 @@ const AUTO_SLEEP_OPTIONS = [
   { value: 120, label: "2 小时" }
 ];
 
-const STARTUP_APP_OPTIONS = [
-  { value: "home", label: "桌面首页" },
-  { value: "nas-cinema", label: "NAS 影院" },
-  { value: "ai-arcade", label: "游戏工坊" },
-  { value: "cora-board", label: "Cora 看板" },
-  { value: "bilibili", label: "哔哩哔哩 TV" },
-  { value: "youtube-tv", label: "YouTube TV" }
-];
-
 const AUDIO_LANG_OPTIONS: Array<{ value: TVSystemPrefs["preferredAudioLang"]; label: string }> = [
   { value: "zh", label: "中文优先" },
   { value: "orig", label: "原声优先" },
@@ -227,7 +218,7 @@ function formatBytes(bytes?: number | null): string {
 }
 
 export const TVSettingsApp: React.FC<AppProps> = ({ launch }) => {
-  const { toast } = useSystem();
+  const { toast, externalCatalog, isExternalInstalled } = useSystem();
   const [prefs, setPrefs] = useSystemPrefs();
   const { locale, languageSetting, localeInfo, setLanguage, t, localizeProfile } = useI18n();
   const ent = useCommercialEntitlement();
@@ -708,8 +699,9 @@ export const TVSettingsApp: React.FC<AppProps> = ({ launch }) => {
     { value: "nas-cinema", label: t("apps.nas-cinema.name") },
     { value: "ai-arcade", label: t("apps.ai-arcade.name") },
     { value: "cora-board", label: t("apps.cora-board.name") },
-    { value: "bilibili", label: t("apps.bilibili.name") },
-    { value: "youtube-tv", label: t("apps.youtube-tv.name") }
+    ...externalCatalog
+      .filter((a) => isExternalInstalled(a.id))
+      .map((a) => ({ value: a.id, label: a.name }))
   ];
 
   const activeMode = displayModes.find((m) => m.active) || displayModes[0];
@@ -1495,7 +1487,7 @@ export const TVSettingsApp: React.FC<AppProps> = ({ launch }) => {
 
               <TVSection
                 title="HTTP / SOCKS5 代理"
-                footer="若刮削海报、YouTube TV 或大模型请求受限，可配置局域网代理。"
+                footer="若刮削海报、第三方流媒体频道或大模型请求受限，可配置局域网代理。"
               >
                 <TVTextField
                   layout="inline"

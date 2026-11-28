@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
-import type { AppManifest, InstalledAppManifest, LaunchParams } from "./types";
+import type { AppManifest, InstalledAppManifest, LaunchParams, ReactAppManifest, WebAppManifest } from "./types";
 import type { Rect } from "../focus/spatial";
 import { InputRouter } from "../input/InputRouter";
 import { NativeBridge, type InstalledAppEntry } from "../bridge/nativeBridge";
@@ -9,6 +9,7 @@ import { FocusEngine } from "../focus/FocusEngine";
 import { useSystemPrefs } from "../prefs/systemPrefs";
 import { localizeAppManifest, resolveSystemLocale } from "../i18n";
 import { applyCustomAppOrder, moveAppInOrder, type MoveDirection } from "./appLayout";
+import { setDynamicMediaProxyRules } from "../../sdk/media";
 import {
   evictOldestKeepAlive,
   recordAppLaunch,
@@ -85,13 +86,96 @@ function makeInstalledIconDataUrl(name: string, tint: string): string {
   return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
 }
 
-function toInstalledManifest(entry: InstalledAppEntry): InstalledAppManifest {
+function ensureAppStyleSheet(appId: string, styleUrl?: string, version?: string) {
+  if (typeof document === "undefined" || !styleUrl) return;
+  const existing = document.querySelector<HTMLLinkElement>(`link[data-cora-app-style="${appId}"]`);
+  const href = `${styleUrl}?v=${encodeURIComponent(version || "1")}`;
+  if (existing) {
+    if (existing.getAttribute("data-href") !== href) {
+      existing.href = href;
+      existing.setAttribute("data-href", href);
+    }
+    return;
+  }
+  const link = document.createElement("link");
+  link.rel = "stylesheet";
+  link.href = href;
+  link.setAttribute("data-cora-app-style", appId);
+  link.setAttribute("data-href", href);
+  document.head.appendChild(link);
+}
+
+function removeAppStyleSheet(appId: string) {
+  if (typeof document === "undefined") return;
+  document.querySelectorAll(`link[data-cora-app-style="${appId}"]`).forEach((el) => el.remove());
+}
+
+async function loadInstalledManifest(entry: InstalledAppEntry): Promise<AppManifest> {
   const tint = entry.tint || "#0A84FF";
-  const iconSrc = entry.iconUrl || makeInstalledIconDataUrl(entry.name, tint);
-  return {
+  const fallbackLayers =
+    entry.iconLayers && entry.iconLayers.length > 0
+      ? entry.iconLayers
+      : [{ src: entry.iconUrl || makeInstalledIconDataUrl(entry.name, tint), depth: 0 }];
+
+  const rev = entry.mtimeMs ? `${entry.version || "1"}-${entry.mtimeMs}` : (entry.version || "1");
+
+  if (entry.runtime === "cora-react") {
+    try {
+      ensureAppStyleSheet(entry.id, entry.styleUrl, rev);
+      const bust = `${entry.entryUrl}${entry.entryUrl.includes("?") ? "&" : "?"}v=${encodeURIComponent(rev)}`;
+      const mod = (await import(/* @vite-ignore */ bust)) as {
+        manifest?: ReactAppManifest;
+        default?: ReactAppManifest;
+      };
+      const loaded = mod.manifest || mod.default;
+      if (loaded && loaded.kind === "react" && typeof loaded.entry === "function") {
+        return {
+          ...loaded,
+          id: entry.id,
+          tier: "external",
+          category: loaded.category || entry.category || "应用市场",
+          version: entry.version || loaded.version,
+          author: entry.author || loaded.author,
+          capabilities: loaded.capabilities || entry.capabilities,
+          i18n: (loaded.i18n || entry.i18n) as AppManifest["i18n"],
+          icon: loaded.icon?.layers?.length ? loaded.icon : { layers: fallbackLayers }
+        };
+      }
+    } catch (err) {
+      console.warn(`[CoraOS] Failed to dynamically load cora-react package "${entry.id}":`, err);
+    }
+  }
+
+  if (entry.runtime === "web-channel") {
+    const webManifest: WebAppManifest = {
+      id: entry.id,
+      tier: "external",
+      category: entry.category || "流媒体",
+      kind: "web",
+      channelId: entry.id,
+      name: entry.name.slice(0, 14),
+      description: entry.description || "CoraOS Web Channel",
+      version: entry.version,
+      author: entry.author,
+      tint,
+      icon: { layers: fallbackLayers },
+      capabilities: entry.capabilities,
+      i18n: entry.i18n as AppManifest["i18n"],
+      ai: entry.ai as AppManifest["ai"],
+      topShelf: entry.topShelfUrl
+        ? () => {
+            const bust = `${entry.topShelfUrl}${entry.topShelfUrl!.includes("?") ? "&" : "?"}v=${encodeURIComponent(rev)}`;
+            return import(/* @vite-ignore */ bust).then((m: { provider?: unknown; default?: unknown }) => (m.provider || m.default) as Awaited<ReturnType<NonNullable<WebAppManifest["topShelf"]>>>);
+          }
+        : undefined
+    };
+    return webManifest;
+  }
+
+  const sandboxManifest: InstalledAppManifest = {
     id: entry.id,
     tier: "external",
-    category: "运行时扩展包",
+    category: entry.category || "运行时扩展包",
     kind: "installed",
     name: entry.name.slice(0, 14),
     description: entry.description || "CoraOS 外部 Web 应用",
@@ -99,19 +183,22 @@ function toInstalledManifest(entry: InstalledAppEntry): InstalledAppManifest {
     entryUrl: entry.entryUrl,
     version: entry.version,
     author: entry.author,
+    capabilities: entry.capabilities,
     icon: {
-      layers: [{ src: iconSrc, depth: 0 }]
+      layers: fallbackLayers
     },
-    ai: {
+    i18n: entry.i18n as AppManifest["i18n"],
+    ai: (entry.ai as AppManifest["ai"]) || {
       summary: `${entry.name}（外部安装 TVOS Web 应用）：${entry.description || "支持通过 CoraApp SDK 读取上下文与调用应用技能"}`
     }
   };
+  return sandboxManifest;
 }
 
 export function useSystemState(rawSystemApps: AppManifest[], rawDevExternalApps: AppManifest[] = []) {
   const [prefs, updatePrefs] = useSystemPrefs();
   const locale = resolveSystemLocale(prefs.language);
-  const [installedApps, setInstalledApps] = useState<InstalledAppManifest[]>([]);
+  const [installedApps, setInstalledApps] = useState<AppManifest[]>([]);
   const [aiOpen, setAiOpenState] = useState(false);
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [controlCenterOpen, setControlCenterOpen] = useState(false);
@@ -227,7 +314,8 @@ export function useSystemState(rawSystemApps: AppManifest[], rawDevExternalApps:
 
   const refreshApps = useCallback(async (): Promise<AppManifest[]> => {
     const entries = await NativeBridge.apps.listInstalled();
-    const mapped = entries.map(toInstalledManifest);
+    setDynamicMediaProxyRules(entries.map((e) => e.mediaProxy || {}));
+    const mapped = await Promise.all(entries.map(loadInstalledManifest));
     setInstalledApps(mapped);
     const devList = rawDevExternalApps
       .filter((a) => !systemIdSet.has(a.id))
@@ -628,27 +716,34 @@ export function useSystemState(rawSystemApps: AppManifest[], rawDevExternalApps:
         return;
       }
       const target = appsRef.current.find((a) => a.id === appId);
-      if (target?.kind === "web") {
-        void NativeBridge.lifecycle.killChannel(target.channelId);
+      void NativeBridge.lifecycle.killChannel(target?.kind === "web" ? target.channelId : appId);
+      if (AudioSession.getSnapshot().ownerAppId === appId) {
+        AudioSession.stop();
       }
+      removeAppStyleSheet(appId);
+      AppAIRegistry.clearAppRuntime(appId);
       setRecentEntries((prev) => recordAppQuit(prev, appId));
       const cur = sessionRef.current;
       if (cur.app?.id === appId && cur.phase !== "home" && cur.phase !== "closing") {
         if (cur.app.kind === "react") NativeBridge.player.stop();
         setSession((s) => ({ ...s, phase: "closing", origin: s.origin ?? (s.app ? measure(s.app.id) : null) }));
       }
-      if (opts?.removePackage && target?.kind === "installed") {
+      if (opts?.removePackage) {
         const res = await NativeBridge.apps.uninstallPackage(appId);
         if (res.ok) {
+          const curUninstalled = prefs.uninstalledExternalAppIds ?? [];
+          if (curUninstalled.includes(appId)) {
+            updatePrefs({ uninstalledExternalAppIds: curUninstalled.filter((id) => id !== appId) });
+          }
           await refreshApps();
-          toast(`已彻底卸载安装包「${target.name}」`);
+          toast(`已彻底卸载安装包「${target?.name || appId}」`);
           return;
         }
       }
       uninstallExternalApp(appId);
       toast(`已从主屏幕卸载「${target?.name || appId}」`);
     },
-    [measure, refreshApps, systemIdSet, toast, uninstallExternalApp]
+    [measure, prefs.uninstalledExternalAppIds, refreshApps, systemIdSet, toast, uninstallExternalApp, updatePrefs]
   );
 
   const api: SystemApi = {

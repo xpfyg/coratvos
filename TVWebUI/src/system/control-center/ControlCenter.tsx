@@ -50,6 +50,7 @@ function formatSec(sec: number): string {
  */
 export const ControlCenter: React.FC = () => {
   const {
+    apps,
     controlCenterOpen,
     setControlCenterOpen,
     setAiOpen,
@@ -247,9 +248,9 @@ export const ControlCenter: React.FC = () => {
                         aiLabel={`打开正在播放：${audio.currentTrack.title} - ${audio.currentTrack.artist}`}
                         aiRole="button"
                         onSelect={() => {
-                          const targetAppId = audio.ownerAppId || "qishui-music";
+                          if (!audio.ownerAppId) return;
                           setControlCenterOpen(false);
-                          launch(targetAppId, { route: "now-playing" });
+                          launch(audio.ownerAppId, { route: "now-playing" });
                         }}
                       >
                         <div className="cc-np-art">
@@ -325,17 +326,23 @@ export const ControlCenter: React.FC = () => {
                         <div className="cc-tile-title">{t("cc.noMusic")}</div>
                         <div className="cc-tile-sub">{t("cc.noMusicHint")}</div>
                       </div>
-                      <TVButton
-                        scroll="none"
-                        icon={<Disc3 size="1em" />}
-                        aiLabel={t("apps.qishui-music.name")}
-                        onSelect={() => {
-                          setControlCenterOpen(false);
-                          launch("qishui-music");
-                        }}
-                      >
-                        {t("apps.qishui-music.name")}
-                      </TVButton>
+                      {(() => {
+                        const musicApp = apps.find((a) => a.capabilities?.includes("music-player"));
+                        const label = musicApp?.name || t("store.title");
+                        return (
+                          <TVButton
+                            scroll="none"
+                            icon={<Disc3 size="1em" />}
+                            aiLabel={label}
+                            onSelect={() => {
+                              setControlCenterOpen(false);
+                              launch(musicApp ? musicApp.id : "app-store");
+                            }}
+                          >
+                            {label}
+                          </TVButton>
+                        );
+                      })()}
                     </div>
                   )}
                 </div>

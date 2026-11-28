@@ -491,8 +491,8 @@
     const p = state.player || {};
     if (state.screenLocked) {
       sceneLabel.textContent = rt("top.locked", "🔒 主机已锁屏");
-    } else if (state.scene === "bilibili.play" && p.title) {
-      sceneLabel.textContent = `Bilibili · ${p.title}`;
+    } else if ((state.scene === "media.play" || state.scene === "nas.play") && p.title) {
+      sceneLabel.textContent = `${state.activeAppName || "Media"} · ${p.title}`;
     } else {
       sceneLabel.textContent = state.activeAppName || rt("top.desktop", "CoraOS 桌面");
     }
@@ -506,14 +506,15 @@
     document.getElementById("mute-label").textContent = state.isMuted ? rt("remote.muted", "已静音") : rt("remote.mute", "静音");
 
     const padHint = document.getElementById("pad-hint");
-    if (state.scene === "bilibili.play") {
-      padHint.textContent = rt("remote.padHintBili", "下滑呼出选集推荐 · 左右快进 · 长按2×倍速");
+    if (state.scene === "media.play" || state.scene === "nas.play") {
+      padHint.textContent = rt("remote.padHintMedia", "下滑呼出选集推荐 · 左右快进 · 长按2×倍速");
     } else {
       padHint.textContent = rt("remote.padHint", "轻扫移动焦点 · 单击确认");
     }
 
     renderContextDeck(state);
     renderAppsAndChannels(state);
+    syncLinkedTextInput(state.textInput);
 
     if (window.CoraGameController?.onServerState) {
       window.CoraGameController.onServerState(state);
@@ -534,7 +535,7 @@
     const deck = document.getElementById("context-deck");
     const p = state.player || {};
 
-    // Update live progress bar values in-place if already rendered in bilibili.play / video mode
+    // Update live progress bar values in-place if already rendered in media.play / video mode
     const existingSlider = document.getElementById("live-seek-slider");
     const existingTime = document.getElementById("live-seek-time");
     const existingTitle = document.getElementById("live-video-title");
@@ -562,54 +563,51 @@
     if (sig === lastRenderedDeckSignature) return;
     lastRenderedDeckSignature = sig;
 
-    if (state.scene === "bilibili.play") {
+    if (state.scene === "media.play") {
       deck.innerHTML = `
         <div class="player-mini-bar">
           <div class="player-mini-title">
-            <strong id="live-video-title">${escapeHTML(p.title || "正在播放哔哩哔哩视频")}</strong>
+            <strong id="live-video-title">${escapeHTML(p.title || "正在播放")}</strong>
             <span class="player-mini-time" id="live-seek-time">${formatTime(p.currentTime)} / ${formatTime(p.duration)}</span>
           </div>
           <input type="range" class="seek-slider" id="live-seek-slider" min="0" max="${Math.max(1, Math.floor(p.duration || 100))}" value="${Math.floor(p.currentTime || 0)}" />
         </div>
         <div class="deck-chips">
-          <button class="chip-btn" data-bili="drawer">
+          <button class="chip-btn" data-media="drawer">
             📑 选集/推荐
           </button>
-          <button class="chip-btn ${p.danmakuEnabled !== false ? "bili-on" : ""}" data-bili="danmaku.toggle">
-            ${p.danmakuEnabled !== false ? "💬 弹幕开" : "🚫 弹幕关"}
+          <button class="chip-btn ${p.danmakuEnabled !== false ? "chip-on" : ""}" data-media="subtitle.toggle">
+            ${p.danmakuEnabled !== false ? "💬 弹幕/字幕开" : "🚫 弹幕/字幕关"}
           </button>
-          <button class="chip-btn ${p.danmakuHalfScreen ? "bili-on" : ""}" data-bili="danmaku.half">
+          <button class="chip-btn ${p.danmakuHalfScreen ? "chip-on" : ""}" data-media="subtitle.secondary">
             📺 半屏防挡
           </button>
           <button class="chip-btn" id="btn-pick-quality">
             🎞️ ${escapeHTML(p.qualityText || "画质")}
           </button>
-          <button class="chip-btn ${p.liked ? "bili-on" : ""}" data-bili="like">
+          <button class="chip-btn ${p.liked ? "chip-on" : ""}" data-media="like">
             👍 点赞
           </button>
-          <button class="chip-btn" data-bili="triple">
-            🔥 一键三连
+          <button class="chip-btn" data-media="triple">
+            🔥 三连
           </button>
         </div>
       `;
       bindSeekSlider();
       const qBtn = document.getElementById("btn-pick-quality");
       if (qBtn) qBtn.addEventListener("click", openQualitySheet);
-    } else if (state.scene === "bilibili.browse") {
+    } else if (state.scene === "media.browse") {
       const tab = p.activeTab || "recommend";
       deck.innerHTML = `
         <div class="deck-chips">
-          <button class="chip-btn ${tab === "recommend" || tab === "home" ? "bili-on" : ""}" data-bilitab="home">🔥 精选</button>
-          <button class="chip-btn ${tab === "popular" ? "bili-on" : ""}" data-bilitab="popular">🏆 热门</button>
-          <button class="chip-btn ${tab === "bangumi" ? "bili-on" : ""}" data-bilitab="bangumi">🎭 番剧</button>
-          <button class="chip-btn ${tab === "dynamic" ? "bili-on" : ""}" data-bilitab="dynamic">⚡ 动态</button>
-          <button class="chip-btn ${tab === "history" ? "bili-on" : ""}" data-bilitab="history">🕒 历史</button>
-          <button class="chip-btn" data-bili="refresh">↻ 换一批</button>
-          <button class="chip-btn" id="deck-bili-search">🔍 搜索</button>
+          <button class="chip-btn ${tab === "recommend" || tab === "home" ? "chip-on" : ""}" data-mediatab="home">🔥 精选</button>
+          <button class="chip-btn ${tab === "popular" ? "chip-on" : ""}" data-mediatab="popular">🏆 热门</button>
+          <button class="chip-btn" data-media="refresh">↻ 换一批</button>
+          <button class="chip-btn" id="deck-media-search">🔍 搜索</button>
         </div>
       `;
-      document.getElementById("deck-bili-search")?.addEventListener("click", openSearchSheet);
-    } else if (state.scene === "web.generic" || state.scene === "youtube.tv") {
+      document.getElementById("deck-media-search")?.addEventListener("click", openSearchSheet);
+    } else if (state.scene === "web.generic" || state.scene === "web.tv") {
       deck.innerHTML = `
         <div class="deck-chips">
           <button class="chip-btn" id="deck-force-fs">🖥️ 强制全屏</button>
@@ -624,30 +622,31 @@
       });
       document.getElementById("deck-web-search")?.addEventListener("click", openSearchSheet);
     } else {
-      // Launcher or External App quick bar
+      // Dynamic quick bar driven by server channels (no hardcoded 3rd-party apps)
+      const chipsHtml = (state.channels || [])
+        .slice(0, 4)
+        .map((ch) => `<button class="chip-btn" data-openchannel="${escapeHTML(ch.id)}">${escapeHTML(ch.title)}</button>`)
+        .join("");
       deck.innerHTML = `
         <div class="deck-chips">
-          <button class="chip-btn bili-on" data-openchannel="ai-arcade">🎮 游戏工坊</button>
-          <button class="chip-btn" data-openchannel="nas-cinema">🎬 NAS 影院</button>
-          <button class="chip-btn" data-openchannel="bilibili">📺 哔哩哔哩 TV</button>
-          <button class="chip-btn" data-openchannel="youtube-tv">▶️ YouTube TV</button>
-          <button class="chip-btn" id="deck-quick-search">🔍 搜全网</button>
+          ${chipsHtml}
+          <button class="chip-btn" id="deck-quick-search">🔍 搜索/输入</button>
         </div>
       `;
       document.getElementById("deck-quick-search")?.addEventListener("click", openSearchSheet);
     }
 
     // Bind delegated buttons inside context deck
-    deck.querySelectorAll("[data-bili]").forEach((btn) => {
+    deck.querySelectorAll("[data-media]").forEach((btn) => {
       btn.addEventListener("click", () => {
         triggerHaptic();
-        sendCmd({ type: "bili", action: btn.dataset.bili });
+        sendCmd({ type: "media", action: btn.dataset.media });
       });
     });
-    deck.querySelectorAll("[data-bilitab]").forEach((btn) => {
+    deck.querySelectorAll("[data-mediatab]").forEach((btn) => {
       btn.addEventListener("click", () => {
         triggerHaptic();
-        sendCmd({ type: "bili", action: "tab", stringValue: btn.dataset.bilitab });
+        sendCmd({ type: "media", action: "tab", stringValue: btn.dataset.mediatab });
       });
     });
     deck.querySelectorAll("[data-openchannel]").forEach((btn) => {
@@ -792,7 +791,7 @@
     // Long press center in video playback -> 2.0x Temporary Speed Boost!
     clearTimeout(hold2xTimer);
     hold2xTimer = setTimeout(() => {
-      if (!padSwiped && (serverState.scene === "bilibili.play" || serverState.scene === "web.generic" || serverState.scene === "youtube.tv")) {
+      if (!padSwiped && (serverState.scene === "media.play" || serverState.scene === "nas.play" || serverState.scene === "web.generic" || serverState.scene === "web.tv")) {
         isHolding2x = true;
         triggerHaptic(0);
         sendCmd({ type: "player", action: "holdRateStart" });
@@ -820,7 +819,7 @@
 
       // Hold swipe to continuously glide through cards
       clearInterval(repeatNavTimer);
-      if (serverState.scene !== "bilibili.play") {
+      if (serverState.scene !== "media.play" && serverState.scene !== "nas.play") {
         repeatNavTimer = setInterval(() => {
           triggerHaptic(80);
           sendCmd({ type: "nav", key: dir });
@@ -1097,8 +1096,65 @@
 
   document.getElementById("btn-open-search")?.addEventListener("click", openSearchSheet);
 
+  let activeLinkedSessionId = "";
+  let isComposingInput = false;
+
+  function closeSearchSheetAndNotify() {
+    if (activeLinkedSessionId) {
+      const sid = activeLinkedSessionId;
+      activeLinkedSessionId = "";
+      sendCmd({ type: "text_input", action: "dismiss", target: sid });
+    }
+    searchSheet.classList.add("hidden");
+    searchInput.blur();
+  }
+
+  function syncLinkedTextInput(textInput) {
+    if (!textInput || !textInput.active) {
+      if (activeLinkedSessionId) {
+        activeLinkedSessionId = "";
+        searchSheet.classList.add("hidden");
+        searchInput.blur();
+      }
+      return;
+    }
+    if (textInput.sessionId !== activeLinkedSessionId) {
+      activeLinkedSessionId = textInput.sessionId;
+      searchInput.value = textInput.value || "";
+      searchInput.placeholder = textInput.placeholder || textInput.label || "输入内容同步到电视…";
+      searchSheet.classList.remove("hidden");
+      setTimeout(() => searchInput.focus(), 60);
+    }
+  }
+
+  searchInput.addEventListener("compositionstart", () => {
+    isComposingInput = true;
+  });
+
+  searchInput.addEventListener("compositionend", () => {
+    isComposingInput = false;
+    if (activeLinkedSessionId) {
+      sendCmd({ type: "text_input", action: "update", target: activeLinkedSessionId, text: searchInput.value });
+    }
+  });
+
+  searchInput.addEventListener("input", (e) => {
+    if (e.isComposing || isComposingInput) return;
+    if (activeLinkedSessionId) {
+      sendCmd({ type: "text_input", action: "update", target: activeLinkedSessionId, text: searchInput.value });
+    }
+  });
+
   document.getElementById("search-form")?.addEventListener("submit", (e) => {
     e.preventDefault();
+    if (activeLinkedSessionId) {
+      triggerHaptic();
+      sendCmd({ type: "text_input", action: "submit", target: activeLinkedSessionId, text: searchInput.value });
+      activeLinkedSessionId = "";
+      searchSheet.classList.add("hidden");
+      searchInput.blur();
+      return;
+    }
     const val = searchInput.value.trim();
     if (!val) return;
     triggerHaptic();
@@ -1691,7 +1747,7 @@
     listEl.querySelectorAll("[data-qval]").forEach((btn) => {
       btn.addEventListener("click", () => {
         triggerHaptic();
-        sendCmd({ type: "bili", action: "quality", stringValue: btn.dataset.qval });
+        sendCmd({ type: "media", action: "quality", stringValue: btn.dataset.qval });
         qSheet.classList.add("hidden");
       });
     });
@@ -1702,12 +1758,21 @@
   // Close sheet backdrops
   document.querySelectorAll("[data-close]").forEach((btn) => {
     btn.addEventListener("click", () => {
+      if (btn.dataset.close === "search-sheet") {
+        closeSearchSheetAndNotify();
+        return;
+      }
       document.getElementById(btn.dataset.close)?.classList.add("hidden");
     });
   });
   document.querySelectorAll(".sheet-backdrop").forEach((bd) => {
     bd.addEventListener("click", (e) => {
-      if (e.target === bd) bd.classList.add("hidden");
+      if (e.target !== bd) return;
+      if (bd.id === "search-sheet") {
+        closeSearchSheetAndNotify();
+        return;
+      }
+      bd.classList.add("hidden");
     });
   });
 

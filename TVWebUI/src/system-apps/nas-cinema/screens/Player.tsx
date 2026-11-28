@@ -97,8 +97,8 @@ export const Player: React.FC<Props> = ({
       else if (cmd.action === "holdRateEnd") NativeBridge.player.setHold2x(false);
       return true;
     }
-    if (cmd.type === "bili") {
-      if (cmd.action === "danmaku.toggle") onToggleSubtitles();
+    if (cmd.type === "media") {
+      if (cmd.action === "subtitle.toggle") onToggleSubtitles();
       else if (cmd.action === "drawer") setPanel((v) => !v);
       return true;
     }

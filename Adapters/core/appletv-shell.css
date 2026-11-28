@@ -814,7 +814,7 @@
 /* ==========================================================================
    6. Seamless Transition Curtain (Eliminates Raw Webpage Flash)
    ========================================================================== */
-#cora-bili-curtain {
+#cora-tv-curtain {
   position: fixed;
   inset: 0;
   z-index: 2147483450;
@@ -828,12 +828,12 @@
   font-family: "SF Pro Display", "PingFang SC", -apple-system, BlinkMacSystemFont, sans-serif;
 }
 
-#cora-bili-curtain.fade-out {
+#cora-tv-curtain.fade-out {
   opacity: 0;
   pointer-events: none;
 }
 
-#cora-bili-curtain.hidden {
+#cora-tv-curtain.hidden {
   display: none !important;
 }
 

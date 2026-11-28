@@ -1,4 +1,4 @@
-import { getSystemPrefs, updateSystemPrefs, type ReactAppManifest } from "@cora/sdk";
+import { getSystemPrefs, NativeBridge, type ReactAppManifest } from "@cora/sdk";
 import bg from "./icon/bg.svg";
 import mid from "./icon/mid.svg";
 import front from "./icon/front.svg";
@@ -9,7 +9,7 @@ export const manifest: ReactAppManifest = {
   category: "应用分发与商店",
   kind: "react",
   name: "应用商店",
-  description: "预留商店框架：管理外部安装应用与运行时扩展包，区分系统核心应用边界。",
+  description: "开放市场源协议（coraos.market.v1）：添加公开市场源链接，从 Git 仓库直装或更新第三方大屏应用。",
   tint: "#007AFF",
   icon: {
     layers: [
@@ -21,60 +21,87 @@ export const manifest: ReactAppManifest = {
   entry: () => import("./App"),
   ai: {
     summary:
-      "CoraOS 应用商店（架构预留 · 开发直连模式）：浏览外部应用目录与运行时 Apps/ 扩展应用，支持安装回桌面或模拟卸载外部应用，同时展示不可卸载的系统应用边界。",
-    getState() {
+      "CoraOS 开放应用商店：支持添加符合 coraos.market.v1 协议的公开市场源 URL，展示并一键安装/更新/卸载独立开源第三方应用（coratvos-*），同时展示系统核心应用与 CoraOS Pro 商业权益。",
+    async getState() {
       const prefs = getSystemPrefs();
+      const market = await NativeBridge.market.listSources();
       return {
-        mode: "dev-reserved",
+        mode: "decentralized-market",
+        sourceCount: market.sources.length,
+        sources: market.sources.map((s) => ({ id: s.id, name: s.name, url: s.url, apps: s.apps.map((a) => a.id) })),
         uninstalledExternalAppIds: prefs.uninstalledExternalAppIds ?? []
       };
     },
     tools: [
       {
         name: "list_catalog",
-        description: "打开应用商店查看当前可安装的外部应用目录与已安装的扩展应用",
-        handler(_args, ctx) {
+        description: "打开应用商店查看当前已添加的市场源、可安装应用列表与本机已安装外部应用",
+        async handler(_args, ctx) {
           ctx.launch();
+          const market = await NativeBridge.market.listSources();
           return {
             ok: true,
-            mode: "dev-reserved",
-            uninstalledExternalAppIds: getSystemPrefs().uninstalledExternalAppIds ?? []
+            sources: market.sources.map((s) => ({
+              id: s.id,
+              name: s.name,
+              url: s.url,
+              apps: s.apps.map((a) => ({ id: a.id, name: a.name, version: a.version, runtime: a.runtime }))
+            }))
           };
         }
       },
       {
-        name: "install_external_app",
-        description: "将指定 ID 的外部应用安装（挂载）到 CoraOS 桌面",
+        name: "add_market_source",
+        description: "添加一个新的公开应用市场源 URL（若不传 url 则默认添加官方开源社区源 coratvos-market）",
         parameters: {
-          appId: { type: "string", description: "外部应用 ID，例如 bilibili、douban、youtube-tv", required: true }
+          url: { type: "string", description: "公开市场源 JSON 链接（coraos.market.v1）" }
         },
-        handler(args, ctx) {
+        async handler(args, ctx) {
+          const market = await NativeBridge.market.listSources();
+          const targetUrl = String(args.url || "").trim() || market.officialUrl;
+          const res = await NativeBridge.market.addSource(targetUrl);
+          if (!res.ok) return res;
+          ctx.toast(`已添加市场源：${res.source?.name || targetUrl}`);
+          return { ok: true, source: res.source?.name, appCount: res.source?.apps.length || 0 };
+        }
+      },
+      {
+        name: "install_market_app",
+        description: "从已添加的市场源拉取 Git 仓库并安装指定 ID 的第三方应用",
+        parameters: {
+          appId: { type: "string", description: "市场源清单中列出的应用 ID", required: true }
+        },
+        async handler(args, ctx) {
           const appId = String(args.appId || "").trim();
           if (!appId) return { ok: false, error: "appId 不能为空" };
-          const cur = getSystemPrefs().uninstalledExternalAppIds ?? [];
-          updateSystemPrefs({ uninstalledExternalAppIds: cur.filter((x) => x !== appId) });
-          ctx.toast(`已安装外部应用：${appId}`);
-          return { ok: true, appId, installed: true };
+          const market = await NativeBridge.market.listSources();
+          for (const src of market.sources) {
+            const hit = src.apps.find((a) => a.id === appId);
+            if (hit) {
+              const res = await NativeBridge.market.installApp({ sourceId: src.id, app: hit });
+              if (!res.ok) return res;
+              ctx.toast(`已安装「${hit.name}」`);
+              return { ok: true, appId, version: res.version, source: src.name };
+            }
+          }
+          return { ok: false, error: `已添加的市场源中未找到应用：${appId}` };
         }
       },
       {
         name: "uninstall_external_app",
-        description: "将指定 ID 的外部应用移出 CoraOS 桌面（系统应用不可卸载）",
+        description: "卸载指定 ID 的第三方外部应用包（系统核心应用不可卸载）",
         parameters: {
           appId: { type: "string", description: "外部应用 ID", required: true }
         },
-        handler(args, ctx) {
+        async handler(args, ctx) {
           const appId = String(args.appId || "").trim();
           if (!appId) return { ok: false, error: "appId 不能为空" };
           if (["nas-cinema", "ai-arcade", "cora-board", "app-store", "tv-settings"].includes(appId)) {
             return { ok: false, error: `${appId} 属于系统核心应用，不可卸载` };
           }
-          const cur = getSystemPrefs().uninstalledExternalAppIds ?? [];
-          if (!cur.includes(appId)) {
-            updateSystemPrefs({ uninstalledExternalAppIds: [...cur, appId] });
-          }
-          ctx.toast(`已将 ${appId} 移出桌面`);
-          return { ok: true, appId, installed: false };
+          const res = await NativeBridge.apps.uninstallPackage(appId);
+          ctx.toast(`已卸载 ${appId}`);
+          return res;
         }
       }
     ]

@@ -6,10 +6,19 @@ export type TVSceneMode =
   | "game.play"
   | "app.installed"
   | "settings"
-  | "bilibili.browse"
-  | "bilibili.play"
-  | "youtube.tv"
+  | "media.browse"
+  | "media.play"
+  | "web.tv"
   | "web.generic";
+
+export interface TextInputSession {
+  active: boolean;
+  sessionId: string;
+  label: string;
+  placeholder: string;
+  value: string;
+  secure?: boolean;
+}
 
 export interface StreamingChannel {
   id: string;
@@ -21,6 +30,16 @@ export interface StreamingChannel {
   accentHex: string;
   secondaryHex: string;
   symbolName: string;
+  userAgentMode?: "smart-tv" | "desktop";
+  allowedHosts?: string[];
+  allowedPathPrefixes?: string[];
+  playPathPrefixes?: string[];
+  sceneHint?: TVSceneMode;
+  backBehavior?: "play-to-home" | "history";
+  preloadIsolation?: boolean;
+  searchUrlTemplate?: string;
+  adapterCssPath?: string;
+  adapterJsPath?: string;
 }
 
 /** 系统内置核心应用快捷入口 */
@@ -61,7 +80,7 @@ export const SYSTEM_APP_SHORTCUTS: StreamingChannel[] = [
   {
     id: "app-store",
     title: "应用商店",
-    subtitle: "管理外部扩展应用与运行时应用包",
+    subtitle: "管理外部扩展应用与市场源应用包",
     badge: "系统应用",
     url: "cora://store",
     adapterId: "native-store",
@@ -71,69 +90,7 @@ export const SYSTEM_APP_SHORTCUTS: StreamingChannel[] = [
   }
 ];
 
-/** 外部流媒体与影视扩展应用（对应 TVWebUI/src/external-apps/ + Adapters/） */
-export const EXTERNAL_STREAMING_CHANNELS: StreamingChannel[] = [
-  {
-    id: "bilibili",
-    title: "哔哩哔哩 TV",
-    subtitle: "Apple TV+ 大屏重绘 · 弹幕与选集联动",
-    badge: "外部应用",
-    url: "https://www.bilibili.com",
-    adapterId: "bilibili",
-    accentHex: "#FB7299",
-    secondaryHex: "#00AEEC",
-    symbolName: "play.tv.fill"
-  },
-  {
-    id: "youtube-tv",
-    title: "YouTube TV",
-    subtitle: "官方十尺大屏界面 · 纯遥控器焦点操控",
-    badge: "外部应用",
-    url: "https://www.youtube.com/tv",
-    adapterId: "youtube-tv",
-    accentHex: "#FF0033",
-    secondaryHex: "#99001F",
-    symbolName: "play.rectangle.fill"
-  },
-  {
-    id: "iqiyi",
-    title: "爱奇艺大屏舱",
-    subtitle: "网页会员直通 · 智能全屏嗅探",
-    badge: "外部应用",
-    url: "https://www.iqiyi.com",
-    adapterId: "generic",
-    accentHex: "#00CC4C",
-    secondaryHex: "#006B28",
-    symbolName: "film.stack.fill"
-  },
-  {
-    id: "qqvideo",
-    title: "腾讯视频",
-    subtitle: "极光视界 · 剧集选集 · 原生腾讯解码内核",
-    badge: "外部应用",
-    url: "cora://qqvideo",
-    adapterId: "native-qqvideo",
-    accentHex: "#1684FC",
-    secondaryHex: "#0A1E46",
-    symbolName: "sparkles.tv.fill"
-  },
-  {
-    id: "douban",
-    title: "豆瓣电影",
-    subtitle: "口碑热榜 · Top250 · 影评预告 · 全网联动",
-    badge: "外部应用",
-    url: "cora://douban",
-    adapterId: "native-douban",
-    accentHex: "#2E963D",
-    secondaryHex: "#174A1F",
-    symbolName: "star.bubble.fill"
-  }
-];
-
-export const DEFAULT_CHANNELS: StreamingChannel[] = [
-  ...SYSTEM_APP_SHORTCUTS,
-  ...EXTERNAL_STREAMING_CHANNELS
-];
+export const DEFAULT_CHANNELS: StreamingChannel[] = [...SYSTEM_APP_SHORTCUTS];
 
 export interface PlayerTelemetry {
   title: string;
@@ -292,6 +249,7 @@ export interface ServerStateSnapshot {
   player: PlayerTelemetry;
   channels: StreamingChannel[];
   webdavServers: Array<{ id: string; name: string; baseURL: string; username: string }>;
+  textInput?: TextInputSession | null;
 }
 
 export interface DrmMediaRequest {

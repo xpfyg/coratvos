@@ -9,6 +9,9 @@ function readArg(prefix: string): string {
 
 const adapterId = readArg("--cora-adapter=");
 const adaptersRoot = readArg("--cora-adapters-root=");
+const customAdapterCss = readArg("--cora-adapter-css=");
+const preloadIsolation = readArg("--cora-preload-isolation=") === "1";
+const searchUrlTemplate = readArg("--cora-search-tpl=");
 
 contextBridge.exposeInMainWorld("coraChannelHost", {
   postMessage(msg: Record<string, unknown>) {
@@ -19,15 +22,27 @@ contextBridge.exposeInMainWorld("coraChannelHost", {
   }
 });
 
-if (adapterId === "bilibili" && adaptersRoot) {
+if (searchUrlTemplate) {
+  contextBridge.exposeInMainWorld("__CORA_CHANNEL_META__", {
+    adapterId,
+    searchUrlTemplate
+  });
+}
+
+if (preloadIsolation && (adaptersRoot || customAdapterCss)) {
   const cssParts: string[] = [];
-  for (const rel of [
-    path.join("core", "tv-core.css"),
-    path.join("core", "appletv-shell.css"),
-    path.join("bilibili", "adapter.css")
-  ]) {
-    const full = path.join(adaptersRoot, rel);
-    if (fs.existsSync(full)) {
+  const candidateFiles: string[] = [];
+  if (adaptersRoot) {
+    candidateFiles.push(path.join(adaptersRoot, "core", "tv-core.css"));
+    candidateFiles.push(path.join(adaptersRoot, "core", "appletv-shell.css"));
+  }
+  if (customAdapterCss) {
+    candidateFiles.push(customAdapterCss);
+  } else if (adaptersRoot && adapterId) {
+    candidateFiles.push(path.join(adaptersRoot, adapterId, "adapter.css"));
+  }
+  for (const full of candidateFiles) {
+    if (full && fs.existsSync(full)) {
       try {
         cssParts.push(fs.readFileSync(full, "utf8"));
       } catch {
@@ -37,20 +52,22 @@ if (adapterId === "bilibili" && adaptersRoot) {
   }
   const combinedCss = cssParts.join("\n");
 
+  const rawPrefixes = readArg("--cora-play-prefixes=");
+  const playPrefixes = rawPrefixes ? rawPrefixes.split(",").filter(Boolean) : [];
   const isPlayPath = (pathname: string): boolean =>
-    pathname.startsWith("/video/") || pathname.startsWith("/bangumi/play/") || pathname.startsWith("/festival/");
+    playPrefixes.some((p) => pathname.startsWith(p));
 
   const applyEarlyIsolation = () => {
     const root = document.documentElement;
     if (!root) return false;
-    root.classList.add("cora-bili-isolated");
+    root.classList.add("cora-tv-isolated");
     const playing = isPlayPath(window.location.pathname || "");
     if (playing) {
-      root.classList.add("mactv-bili-cinema");
-      root.classList.remove("cora-bili-browse", "cora-bili-booting");
+      root.classList.add("cora-tv-cinema");
+      root.classList.remove("cora-tv-browse");
     } else {
-      root.classList.add("cora-bili-browse");
-      root.classList.remove("mactv-bili-cinema", "cora-bili-booting");
+      root.classList.add("cora-tv-browse");
+      root.classList.remove("cora-tv-cinema");
     }
 
     if (combinedCss && !document.getElementById("cora-preload-adapter-css")) {

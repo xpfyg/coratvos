@@ -108,13 +108,7 @@ const APP_STRINGS_KEYS: Record<
   "ai-arcade": { name: "apps.ai-arcade.name", desc: "apps.ai-arcade.desc", category: "apps.ai-arcade.category" },
   "cora-board": { name: "apps.cora-board.name", desc: "apps.cora-board.desc", category: "apps.cora-board.category" },
   "app-store": { name: "apps.app-store.name", desc: "apps.app-store.desc", category: "apps.app-store.category" },
-  "tv-settings": { name: "apps.tv-settings.name", desc: "apps.tv-settings.desc", category: "apps.tv-settings.category" },
-  bilibili: { name: "apps.bilibili.name", desc: "apps.bilibili.desc", category: "apps.bilibili.category" },
-  douban: { name: "apps.douban.name", desc: "apps.douban.desc", category: "apps.douban.category" },
-  "qishui-music": { name: "apps.qishui-music.name", desc: "apps.qishui-music.desc", category: "apps.qishui-music.category" },
-  "youtube-tv": { name: "apps.youtube-tv.name", desc: "apps.youtube-tv.desc", category: "apps.youtube-tv.category" },
-  iqiyi: { name: "apps.iqiyi.name", desc: "apps.iqiyi.desc", category: "apps.iqiyi.category" },
-  qqvideo: { name: "apps.qqvideo.name", desc: "apps.qqvideo.desc", category: "apps.qqvideo.category" }
+  "tv-settings": { name: "apps.tv-settings.name", desc: "apps.tv-settings.desc", category: "apps.tv-settings.category" }
 };
 
 export function localizeAppManifest<T extends AppManifest>(app: T, locale: ResolvedLocale): T {

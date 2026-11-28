@@ -305,3 +305,73 @@
   gap: calc(10 * var(--u));
   flex-shrink: 0;
 }
+
+.store-empty-market {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: calc(24 * var(--u));
+  padding: calc(28 * var(--u)) calc(32 * var(--u));
+  border-radius: calc(24 * var(--u));
+  background: rgba(10, 132, 255, 0.1);
+  border: calc(1 * var(--u)) dashed rgba(124, 196, 255, 0.36);
+}
+
+.store-empty-copy {
+  display: flex;
+  flex-direction: column;
+  gap: calc(8 * var(--u));
+  max-width: calc(920 * var(--u));
+}
+
+.store-empty-title {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(10 * var(--u));
+  font-size: calc(28 * var(--u));
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.store-empty-desc {
+  font-size: calc(21 * var(--u));
+  color: rgba(255, 255, 255, 0.72);
+  line-height: 1.45;
+}
+
+.store-empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: calc(12 * var(--u));
+  flex-shrink: 0;
+}
+
+.store-sources-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: calc(16 * var(--u));
+}
+
+.store-source-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: calc(10 * var(--u));
+}
+
+.store-source-card {
+  align-items: center;
+}
+
+.store-source-url {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: calc(17 * var(--u));
+  color: rgba(255, 255, 255, 0.44);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.store-source-err {
+  font-size: calc(18 * var(--u));
+  color: #ff6961;
+}

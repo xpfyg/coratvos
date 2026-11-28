@@ -1,13 +1,17 @@
-import React, { useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  ArrowUpCircle,
   Check,
   Crown,
   Download,
   FolderOpen,
   Gamepad2,
+  GitBranch,
+  Globe,
   KeyRound,
   Lock,
   Moon,
+  Plus,
   RefreshCw,
   ShieldCheck,
   Sparkles,
@@ -27,42 +31,190 @@ import {
   useRemoteProfile,
   useSystem,
   type AppManifest,
-  type AppProps
+  type AppProps,
+  type MarketAppEntry,
+  type StoredMarketSource
 } from "@cora/sdk";
+import {
+  compareVersions,
+  localizeMarketApp,
+  localizeMarketSource,
+  OFFICIAL_MARKET_SOURCE_URL
+} from "../../system/apps/marketProtocol";
 import "./store.css";
 
-export const AppStoreApp: React.FC<AppProps> = () => {
+interface CatalogItem {
+  sourceId: string;
+  sourceName: string;
+  app: MarketAppEntry;
+}
+
+export const AppStoreApp: React.FC<AppProps> = ({ launch: launchParams }) => {
   const {
     systemApps,
     externalCatalog,
     isExternalInstalled,
     installExternalApp,
-    uninstallExternalApp,
+    deleteExternalApp,
     refreshApps,
     launch,
     toast
   } = useSystem();
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const ent = useCommercialEntitlement();
+
+  const [sources, setSources] = useState<StoredMarketSource[]>([]);
+  const [officialUrl, setOfficialUrl] = useState(OFFICIAL_MARKET_SOURCE_URL);
+  const [selectedSourceId, setSelectedSourceId] = useState<string>("all");
+  const [syncingSources, setSyncingSources] = useState(false);
+  const [installingId, setInstallingId] = useState<string | null>(null);
+
+  const [addSourceOpen, setAddSourceOpen] = useState(false);
+  const [sourceUrlInput, setSourceUrlInput] = useState("");
+  const [sourceError, setSourceError] = useState<string | null>(null);
+  const [addingSource, setAddingSource] = useState(false);
 
   const [licenseOpen, setLicenseOpen] = useState(false);
   const [keyInput, setKeyInput] = useState("");
   const [keyError, setKeyError] = useState<string | null>(null);
 
+  const loadSources = useCallback(async () => {
+    const data = await NativeBridge.market.listSources();
+    if (data.officialUrl) setOfficialUrl(data.officialUrl);
+    setSources(Array.isArray(data.sources) ? data.sources : []);
+  }, []);
+
+  useEffect(() => {
+    void loadSources();
+  }, [loadSources]);
+
+  useEffect(() => {
+    if (launchParams?.route === "add-source") {
+      setAddSourceOpen(true);
+    }
+  }, [launchParams?.route]);
+
+  const localizedSources = useMemo(
+    () => sources.map((s) => localizeMarketSource(s, locale)),
+    [sources, locale]
+  );
+
+  const installedById = useMemo(() => {
+    const map = new Map<string, AppManifest>();
+    for (const app of externalCatalog) {
+      map.set(app.id, app);
+    }
+    return map;
+  }, [externalCatalog]);
+
+  const marketCatalogItems = useMemo<CatalogItem[]>(() => {
+    const filtered =
+      selectedSourceId === "all"
+        ? localizedSources
+        : localizedSources.filter((s) => s.id === selectedSourceId);
+    const items: CatalogItem[] = [];
+    for (const src of filtered) {
+      for (const app of src.apps || []) {
+        items.push({
+          sourceId: src.id,
+          sourceName: src.name,
+          app: localizeMarketApp(app, locale)
+        });
+      }
+    }
+    return items;
+  }, [localizedSources, selectedSourceId, locale]);
+
+  const totalMarketAppCount = useMemo(
+    () => localizedSources.reduce((sum, s) => sum + (s.apps?.length || 0), 0),
+    [localizedSources]
+  );
+
   useRemoteProfile({ scene: "app.installed", activeAppName: t("store.title") });
 
   useAIContext({
-    mode: "commercial-store",
+    mode: "market-store",
     edition: ent.edition,
     plan: ent.plan,
     systemAppIds: systemApps.map((a) => a.id),
-    externalApps: externalCatalog.map((a) => ({
+    marketSources: localizedSources.map((s) => ({ id: s.id, name: s.name, url: s.url, appCount: s.apps.length })),
+    installedExternalApps: externalCatalog.map((a) => ({
       id: a.id,
       name: a.name,
+      version: a.version,
       kind: a.kind,
-      installed: isExternalInstalled(a.id)
+      mounted: isExternalInstalled(a.id)
     }))
   });
+
+  const handleAddSourceUrl = async (rawUrl: string) => {
+    const trimmed = rawUrl.trim();
+    if (!trimmed) return;
+    setAddingSource(true);
+    setSourceError(null);
+    try {
+      const res = await NativeBridge.market.addSource(trimmed);
+      if (!res.ok || !res.source) {
+        setSourceError(res.error || "Invalid market source URL");
+        return;
+      }
+      if (Array.isArray(res.sources)) setSources(res.sources);
+      setAddSourceOpen(false);
+      setSourceUrlInput("");
+      setSelectedSourceId(res.source.id);
+      toast(
+        t("store.toastSourceAdded", {
+          name: localizeMarketSource(res.source, locale).name,
+          count: res.source.apps.length
+        })
+      );
+    } catch (err) {
+      setSourceError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setAddingSource(false);
+    }
+  };
+
+  const handleRefreshSources = async (id?: string) => {
+    setSyncingSources(true);
+    try {
+      const res = await NativeBridge.market.refreshSources(id);
+      if (Array.isArray(res.sources)) setSources(res.sources);
+      await refreshApps();
+      toast(t("store.toastSourcesRefreshed"));
+    } finally {
+      setSyncingSources(false);
+    }
+  };
+
+  const handleRemoveSource = async (src: StoredMarketSource) => {
+    const res = await NativeBridge.market.removeSource(src.id);
+    if (Array.isArray(res.sources)) setSources(res.sources);
+    if (selectedSourceId === src.id) setSelectedSourceId("all");
+    toast(t("store.toastSourceRemoved", { name: src.name }));
+  };
+
+  const handleInstallMarketApp = async (item: CatalogItem) => {
+    setInstallingId(item.app.id);
+    toast(t("store.toastInstalling", { name: item.app.name }));
+    try {
+      const res = await NativeBridge.market.installApp({
+        sourceId: item.sourceId,
+        app: item.app
+      });
+      if (!res.ok) {
+        toast(t("store.toastInstallFailed", { error: res.error || "Unknown error" }));
+        return;
+      }
+      installExternalApp(item.app.id);
+      await refreshApps();
+      toast(t("store.toastPkgInstalled", { name: item.app.name }));
+    } catch (err) {
+      toast(t("store.toastInstallFailed", { error: err instanceof Error ? err.message : String(err) }));
+    } finally {
+      setInstallingId(null);
+    }
+  };
 
   const handleActivateKey = () => {
     const res = ent.activateLicenseKey(keyInput);
@@ -117,13 +269,23 @@ export const AppStoreApp: React.FC<AppProps> = () => {
         <FocusGroup id="store-toolbar" className="store-header-actions">
           <TVButton
             autoFocus
-            icon={<RefreshCw />}
-            aiLabel={t("store.btnScan")}
+            icon={<Plus />}
+            aiLabel={t("store.btnAddSource")}
             onSelect={() => {
-              void refreshApps().then(() => toast(t("store.toastScan")));
+              setSourceError(null);
+              setAddSourceOpen(true);
             }}
           >
-            {t("store.btnScan")}
+            {t("store.btnAddSource")}
+          </TVButton>
+          <TVButton
+            icon={<RefreshCw />}
+            aiLabel={t("store.btnRefreshSources")}
+            onSelect={() => {
+              void handleRefreshSources();
+            }}
+          >
+            {syncingSources ? "…" : t("store.btnRefreshSources")}
           </TVButton>
           <TVButton
             icon={<FolderOpen />}
@@ -137,6 +299,249 @@ export const AppStoreApp: React.FC<AppProps> = () => {
           </TVButton>
         </FocusGroup>
       </div>
+
+      {/* Market Sources Section */}
+      <div className="store-section">
+        <div className="store-section-head">
+          <div className="store-section-title">{t("store.sourcesTitle")}</div>
+          <div className="store-section-meta">{t("store.sourcesMeta", { count: localizedSources.length })}</div>
+        </div>
+
+        {localizedSources.length === 0 ? (
+          <div className="store-empty-market">
+            <div className="store-empty-copy">
+              <div className="store-empty-title">
+                <Globe size="1.05em" /> {t("store.sourcesEmptyTitle")}
+              </div>
+              <div className="store-empty-desc">{t("store.sourcesEmptyDesc")}</div>
+            </div>
+            <FocusGroup id="store-empty-actions" className="store-empty-actions">
+              <TVButton
+                icon={<Sparkles />}
+                onSelect={() => {
+                  void handleAddSourceUrl(officialUrl);
+                }}
+              >
+                {t("store.btnAddOfficialSource")}
+              </TVButton>
+              <TVButton
+                icon={<Plus />}
+                onSelect={() => {
+                  setSourceError(null);
+                  setAddSourceOpen(true);
+                }}
+              >
+                {t("store.btnCustomSource")}
+              </TVButton>
+            </FocusGroup>
+          </div>
+        ) : (
+          <div className="store-sources-wrap">
+            <FocusGroup id="store-source-filters" className="store-source-pills">
+              <TVButton
+                size="md"
+                active={selectedSourceId === "all"}
+                onSelect={() => setSelectedSourceId("all")}
+              >
+                {t("store.allSourcesFilter", { count: totalMarketAppCount })}
+              </TVButton>
+              {localizedSources.map((src) => (
+                <TVButton
+                  key={src.id}
+                  size="md"
+                  active={selectedSourceId === src.id}
+                  onSelect={() => setSelectedSourceId(src.id)}
+                >
+                  {`${src.name} (${src.apps.length})`}
+                </TVButton>
+              ))}
+            </FocusGroup>
+
+            <FocusGroup id="store-source-cards" className="store-cards-grid">
+              {localizedSources.map((src) => (
+                <div key={src.id} className="store-app-card store-source-card">
+                  <div className="store-app-text" style={{ flex: 1 }}>
+                    <div className="store-app-name-row">
+                      <span className="store-app-name">{src.name}</span>
+                      <span className="store-app-badge">{`${src.apps.length} apps`}</span>
+                    </div>
+                    <div className="store-app-desc">{src.description || src.url}</div>
+                    {src.lastError && (
+                      <div className="store-source-err">
+                        {t("store.sourceErrorPrefix")}
+                        {src.lastError}
+                      </div>
+                    )}
+                    <div className="store-source-url">{src.url}</div>
+                  </div>
+                  <div className="store-card-actions">
+                    <TVButton size="md" icon={<RefreshCw />} onSelect={() => void handleRefreshSources(src.id)}>
+                      {t("common.refresh")}
+                    </TVButton>
+                    <TVButton size="md" icon={<Trash2 />} onSelect={() => void handleRemoveSource(src)}>
+                      {t("common.remove")}
+                    </TVButton>
+                  </div>
+                </div>
+              ))}
+            </FocusGroup>
+          </div>
+        )}
+      </div>
+
+      {/* Market Apps Grid */}
+      {localizedSources.length > 0 && (
+        <div className="store-section">
+          <div className="store-section-head">
+            <div className="store-section-title">{t("store.marketAppsTitle")}</div>
+            <div className="store-section-meta">
+              {t("store.marketAppsMeta", { count: marketCatalogItems.length })}
+            </div>
+          </div>
+
+          {marketCatalogItems.length === 0 ? (
+            <div className="store-arch-desc">{t("store.marketAppsEmpty")}</div>
+          ) : (
+            <FocusGroup id="store-market-apps" className="store-cards-grid">
+              {marketCatalogItems.map(({ sourceId, sourceName, app }) => {
+                const existing = installedById.get(app.id);
+                const mounted = Boolean(existing && isExternalInstalled(app.id));
+                const hasUpdate = Boolean(existing && compareVersions(app.version, existing.version) > 0);
+                const isBusy = installingId === app.id;
+                const layers =
+                  app.iconLayers && app.iconLayers.length > 0
+                    ? app.iconLayers
+                    : app.iconUrl
+                      ? [{ src: app.iconUrl, depth: 0 }]
+                      : [];
+
+                return (
+                  <div key={`${sourceId}:${app.id}`} className="store-app-card">
+                    <div className="store-app-info">
+                      <div className="store-app-thumb" style={{ background: app.tint || "#0A84FF" }}>
+                        {layers.map((l, idx) => (
+                          <img key={idx} src={l.src} alt="" />
+                        ))}
+                      </div>
+                      <div className="store-app-text">
+                        <div className="store-app-name-row">
+                          <span className="store-app-name">{app.name}</span>
+                          <span className="store-app-badge">{app.category || app.runtime}</span>
+                          <span className="store-tier-chip is-free">{`v${app.version}`}</span>
+                          {mounted && (
+                            <span className="store-tier-chip is-unlocked">
+                              <Check size="0.8em" /> {t("common.installed")}
+                            </span>
+                          )}
+                        </div>
+                        <div className="store-app-desc">{app.description || app.id}</div>
+                        <div className="store-source-url">
+                          <GitBranch size="0.85em" style={{ verticalAlign: "-0.15em", marginRight: 5 }} />
+                          {`${sourceName} · ${app.repoUrl || app.gitUrl}`}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="store-card-actions">
+                      {mounted ? (
+                        <>
+                          {hasUpdate && (
+                            <TVButton
+                              size="md"
+                              icon={<ArrowUpCircle />}
+                              onSelect={() => {
+                                if (!isBusy) void handleInstallMarketApp({ sourceId, sourceName, app });
+                              }}
+                            >
+                              {isBusy ? t("store.btnInstalling") : t("store.btnUpdate")}
+                            </TVButton>
+                          )}
+                          <TVButton aiLabel={`${t("common.open")} ${app.name}`} onSelect={() => launch(app.id)}>
+                            {t("common.open")}
+                          </TVButton>
+                          <TVButton
+                            icon={<Trash2 />}
+                            aiLabel={`${t("common.remove")} ${app.name}`}
+                            onSelect={() => {
+                              void deleteExternalApp(app.id, { removePackage: true });
+                            }}
+                          >
+                            {t("common.remove")}
+                          </TVButton>
+                        </>
+                      ) : (
+                        <TVButton
+                          icon={<Download />}
+                          aiLabel={`${t("common.install")} ${app.name}`}
+                          onSelect={() => {
+                            if (!isBusy) void handleInstallMarketApp({ sourceId, sourceName, app });
+                          }}
+                        >
+                          {isBusy ? t("store.btnInstalling") : t("common.install")}
+                        </TVButton>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </FocusGroup>
+          )}
+        </div>
+      )}
+
+      {/* Installed Local External Apps (from Apps/) */}
+      {externalCatalog.length > 0 && (
+        <div className="store-section">
+          <div className="store-section-head">
+            <div className="store-section-title">
+              {t("store.localInstalledTitle", { count: externalCatalog.length })}
+            </div>
+            <div className="store-section-meta">{t("store.externalMeta", { count: externalCatalog.length })}</div>
+          </div>
+
+          <FocusGroup id="store-external-list" className="store-cards-grid">
+            {externalCatalog.map((app) => {
+              const mounted = isExternalInstalled(app.id);
+              return (
+                <StoreCard
+                  key={app.id}
+                  app={app}
+                  badge={app.category || t("home.tierExternalTag")}
+                  priceTag={app.version ? `v${app.version}` : mounted ? t("common.installed") : t("common.free")}
+                >
+                  {mounted ? (
+                    <>
+                      <TVButton aiLabel={`${t("common.open")} ${app.name}`} onSelect={() => launch(app.id)}>
+                        {t("common.open")}
+                      </TVButton>
+                      <TVButton
+                        icon={<Trash2 />}
+                        aiLabel={`${t("common.remove")} ${app.name}`}
+                        onSelect={() => {
+                          void deleteExternalApp(app.id, { removePackage: true });
+                        }}
+                      >
+                        {t("common.remove")}
+                      </TVButton>
+                    </>
+                  ) : (
+                    <TVButton
+                      icon={<Download />}
+                      aiLabel={`${t("common.install")} ${app.name}`}
+                      onSelect={() => {
+                        installExternalApp(app.id);
+                        toast(t("store.toastInstalled", { name: app.name }));
+                      }}
+                    >
+                      {t("common.install")}
+                    </TVButton>
+                  )}
+                </StoreCard>
+              );
+            })}
+          </FocusGroup>
+        </div>
+      )}
 
       {/* Commercial Pro Banner */}
       <div className={`store-pro-hero ${ent.isPro ? "is-unlocked" : ""}`}>
@@ -242,56 +647,7 @@ export const AppStoreApp: React.FC<AppProps> = () => {
         </FocusGroup>
       </div>
 
-      <div className="store-section">
-        <div className="store-section-head">
-          <div className="store-section-title">{t("store.externalTitle")}</div>
-          <div className="store-section-meta">{t("store.externalMeta", { count: externalCatalog.length })}</div>
-        </div>
-
-        <FocusGroup id="store-external-list" className="store-cards-grid">
-          {externalCatalog.map((app) => {
-            const installed = isExternalInstalled(app.id);
-            return (
-              <StoreCard
-                key={app.id}
-                app={app}
-                badge={app.category || t("home.tierExternalTag")}
-                priceTag={installed ? t("common.installed") : t("common.free")}
-              >
-                {installed ? (
-                  <>
-                    <TVButton aiLabel={`${t("common.open")} ${app.name}`} onSelect={() => launch(app.id)}>
-                      {t("common.open")}
-                    </TVButton>
-                    <TVButton
-                      icon={<Trash2 />}
-                      aiLabel={`${t("common.remove")} ${app.name}`}
-                      onSelect={() => {
-                        uninstallExternalApp(app.id);
-                        toast(t("store.toastRemoved", { name: app.name }));
-                      }}
-                    >
-                      {t("common.remove")}
-                    </TVButton>
-                  </>
-                ) : (
-                  <TVButton
-                    icon={<Download />}
-                    aiLabel={`${t("common.install")} ${app.name}`}
-                    onSelect={() => {
-                      installExternalApp(app.id);
-                      toast(t("store.toastInstalled", { name: app.name }));
-                    }}
-                  >
-                    {t("common.install")}
-                  </TVButton>
-                )}
-              </StoreCard>
-            );
-          })}
-        </FocusGroup>
-      </div>
-
+      {/* Core System Apps */}
       <div className="store-section">
         <div className="store-section-head">
           <div className="store-section-title">{t("store.systemTitle")}</div>
@@ -315,6 +671,55 @@ export const AppStoreApp: React.FC<AppProps> = () => {
         </FocusGroup>
       </div>
 
+      {/* Add Market Source Sheet */}
+      <Sheet
+        id="store-add-source-sheet"
+        open={addSourceOpen}
+        onClose={() => setAddSourceOpen(false)}
+        title={t("store.modalAddTitle")}
+        subtitle={t("store.modalAddSub")}
+      >
+        <div style={{ display: "flex", flexDirection: "column", gap: "calc(18 * var(--u))" }}>
+          <FocusGroup id="store-source-url-field">
+            <TVTextField
+              label={t("store.modalAddLabel")}
+              value={sourceUrlInput}
+              onChange={(v) => {
+                setSourceUrlInput(v);
+                setSourceError(null);
+              }}
+              placeholder={t("store.modalAddPlaceholder")}
+              autoFocus
+              onSubmit={() => {
+                if (!addingSource) void handleAddSourceUrl(sourceUrlInput);
+              }}
+            />
+          </FocusGroup>
+          {sourceError && <div style={{ color: "#ff6961", fontSize: "calc(22 * var(--u))" }}>{sourceError}</div>}
+          <FocusGroup id="store-source-url-btns" style={{ display: "flex", flexWrap: "wrap", gap: "calc(14 * var(--u))" }}>
+            <TVButton
+              icon={<Plus />}
+              onSelect={() => {
+                if (!addingSource) void handleAddSourceUrl(sourceUrlInput);
+              }}
+            >
+              {addingSource ? "…" : t("store.modalAddSubmit")}
+            </TVButton>
+            <TVButton
+              icon={<Sparkles />}
+              onSelect={() => {
+                setSourceUrlInput(officialUrl);
+                setSourceError(null);
+              }}
+            >
+              {t("store.modalAddFillOfficial")}
+            </TVButton>
+            <TVButton onSelect={() => setAddSourceOpen(false)}>{t("common.cancel")}</TVButton>
+          </FocusGroup>
+        </div>
+      </Sheet>
+
+      {/* Pro Activation Sheet */}
       <Sheet
         id="store-license-sheet"
         open={licenseOpen}

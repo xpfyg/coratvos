@@ -24,9 +24,14 @@ async function resolveBaseUrl(): Promise<string> {
 }
 
 async function reqJson(base: string, pathname: string, method = "GET", body?: unknown): Promise<unknown> {
+  const headers: Record<string, string> = {};
+  if (body) headers["Content-Type"] = "application/json";
+  const adminToken = process.env.CORA_ADMIN_TOKEN?.trim();
+  if (adminToken) headers["X-Cora-Token"] = adminToken;
+
   const res = await fetch(`${base}${pathname}`, {
     method,
-    headers: body ? { "Content-Type": "application/json" } : undefined,
+    headers: Object.keys(headers).length > 0 ? headers : undefined,
     body: body ? JSON.stringify(body) : undefined,
     signal: AbortSignal.timeout(60_000)
   });
@@ -52,7 +57,7 @@ function showHelp() {
 用法：
   cora status                                查看系统状态、当前应用与播放进度
   cora apps                                  列出全部 TVOS 应用及 AI 声明能力
-  cora open <appId> [route]                  启动指定 TV 应用（如 nas-cinema / bilibili / cora-board）
+  cora open <appId> [route]                  启动指定 TV 应用（如 nas-cinema / app-store / cora-board）
   cora home                                  返回 CoraOS 桌面首页
   cora back                                  发送返回键
   cora focus [list|up|down|left|right|select|target <名称>]
