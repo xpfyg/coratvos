@@ -18,7 +18,6 @@ import { DepsManager } from "./system/depsManager";
 import { DisplayBridge } from "./system/displayBridge";
 import { OSBridge } from "./system/osBridge";
 import { detectMemoryProfile, detectVirtualMachine, isLowFxGraphicsMode, setHostFetchImpl } from "./system/runtimeEnv";
-import { ServiceHostManager } from "./system/serviceManager";
 import { sysLog } from "./system/systemLogger";
 import { testAIConnection } from "./ai/llmClient";
 import {
@@ -100,7 +99,6 @@ class CrossHostApp {
   private cecBridge = new CecBridge();
   private displayBridge!: DisplayBridge;
   private depsManager!: DepsManager;
-  private serviceManager!: ServiceHostManager;
 
   private scene: TVSceneMode = "launcher";
   private gamepadLayout: "classic" | "fps" = "classic";
@@ -130,7 +128,6 @@ class CrossHostApp {
     }
 
     this.displayBridge = new DisplayBridge(path.join(userDataDir, "bin"));
-    this.serviceManager = new ServiceHostManager(userDataDir);
     this.depsManager = new DepsManager(this.projectRoot, () => {
       this.player.refreshBinaries();
       if (!this.cecBridge.supported) this.cecBridge.start();
@@ -413,12 +410,7 @@ class CrossHostApp {
       getLifecycle: () => this.getLifecycleSnapshot(),
       lifecycleAction: (spec) => this.handleLifecycleAction(spec.action, spec.id),
       listDeps: () => this.depsManager.listDeps(),
-      installDep: (id) => this.depsManager.installDep(id),
-      getServices: () => this.serviceManager.getOverview(this.controlServer.lanIPs[0] || "127.0.0.1"),
-      controlContainer: (spec) => this.serviceManager.controlContainer(spec.id, spec.action),
-      deployServicePreset: (spec) =>
-        this.serviceManager.deployPreset(spec.presetId, this.controlServer.lanIPs[0] || "127.0.0.1"),
-      controlHostUnit: (spec) => this.serviceManager.controlHostUnit(spec.unit, spec.action)
+      installDep: (id) => this.depsManager.installDep(id)
     };
 
     const port = await this.controlServer.start(8765);
