@@ -82,6 +82,7 @@ import {
   type UpdateCheckResult
 } from "@cora/sdk";
 import { QRCodeSVG } from "./qrCode";
+import type { ServiceHostOverview } from "../../system/bridge/types";
 import "./settings.css";
 
 type TabId = "ai" | "display" | "media" | "controllers" | "network" | "storage" | "system";
@@ -244,6 +245,8 @@ export const TVSettingsApp: React.FC<AppProps> = ({ launch }) => {
   const [speedResult, setSpeedResult] = useState<SpeedTestResult | null>(null);
   const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
   const [logs, setLogs] = useState<SystemLogEntry[]>([]);
+  const [services, setServices] = useState<ServiceHostOverview | null>(null);
+  const [serviceBusyId, setServiceBusyId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   // Picker & Action Sheets
@@ -298,6 +301,17 @@ export const TVSettingsApp: React.FC<AppProps> = ({ launch }) => {
       /* 浏览器纯调试模式无宿主接口 */
     }
   }, []);
+
+  const refreshServices = useCallback(async () => {
+    const overview = await NativeBridge.system.getServices().catch(() => null);
+    if (overview) setServices(overview);
+  }, []);
+
+  useEffect(() => {
+    if (tab === "network") {
+      void refreshServices();
+    }
+  }, [tab, refreshServices]);
 
   useEffect(() => {
     void refreshStatus();
@@ -1487,7 +1501,7 @@ export const TVSettingsApp: React.FC<AppProps> = ({ launch }) => {
 
               <TVSection
                 title="HTTP / SOCKS5 代理"
-                footer="若刮削海报、第三方流媒体频道或大模型请求受限，可配置局域网代理。"
+                footer="代理配置自动透传至网页频道、mpv 播放器与 AI 请求，局域网设备与 NAS 自动直连绕过。"
               >
                 <TVTextField
                   layout="inline"
@@ -1504,7 +1518,7 @@ export const TVSettingsApp: React.FC<AppProps> = ({ launch }) => {
                   value={prefs.proxyURL || "直连"}
                   onSelect={() => {
                     setPrefs({ proxyURL: proxyDraft.trim() });
-                    toast(proxyDraft.trim() ? "代理已生效" : "已清除代理设置");
+                    toast(proxyDraft.trim() ? "代理已生效（含 mpv / AI / 网页）" : "已清除代理设置");
                   }}
                 />
                 {prefs.proxyURL && (
@@ -1519,6 +1533,124 @@ export const TVSettingsApp: React.FC<AppProps> = ({ launch }) => {
                     }}
                   />
                 )}
+              </TVSection>
+
+              <TVSection
+                title="家庭 NAS 与容器服务 (Docker / systemd)"
+                footer={
+                  services?.runtimeHint ||
+                  "自动按 4GB/8GB/16GB+ 内存档位限制后台容器内存上限，保障前台影院流畅。"
+                }
+              >
+                <TVListRow
+                  icon={<RefreshCw />}
+                  title="刷新容器与系统服务状态"
+                  subtitle={
+                    services
+                      ? `引擎：${services.runtime === "none" ? "未安装" : `${services.runtime} ${services.runtimeVersion || ""}`} · 内存档位：${services.memoryTier}`
+                      : "检测本机 Docker / Podman 与 NAS 服务"
+                  }
+                  value={services?.runtimeReady ? `${services.containers.filter((c) => c.state === "running").length} 运行中` : "未就绪"}
+                  onSelect={() => {
+                    void refreshServices().then(() => toast("服务状态已刷新"));
+                  }}
+                />
+
+                {services?.presets.map((preset) => {
+                  const isWorking = serviceBusyId === preset.id;
+                  return (
+                    <TVListRow
+                      key={preset.id}
+                      icon={<HardDrive />}
+                      title={preset.title}
+                      subtitle={`${preset.description} · 上限 ${preset.memoryLimitMb}MB${preset.webUrl ? ` · ${preset.webUrl}` : ""}`}
+                      value={
+                        isWorking
+                          ? "处理中…"
+                          : preset.running
+                            ? "运行中（点击停止）"
+                            : preset.installed
+                              ? "已停止（点击启动）"
+                              : services.runtimeReady
+                                ? "一键部署"
+                                : "需容器引擎"
+                      }
+                      tone={preset.running ? "primary" : undefined}
+                      onSelect={() => {
+                        if (!services.runtimeReady) {
+                          toast(services.runtimeHint);
+                          return;
+                        }
+                        if (isWorking) return;
+                        setServiceBusyId(preset.id);
+                        const op = preset.running
+                          ? NativeBridge.system.controlContainer(preset.containerName, "stop")
+                          : NativeBridge.system.deployServicePreset(preset.id);
+                        void op
+                          .then(async (res) => {
+                            toast(res.message);
+                            await refreshServices();
+                          })
+                          .finally(() => setServiceBusyId(null));
+                      }}
+                    />
+                  );
+                })}
+
+                {services?.containers
+                  .filter((c) => !c.presetId)
+                  .map((c) => {
+                    const isWorking = serviceBusyId === c.id;
+                    const running = c.state === "running";
+                    return (
+                      <TVListRow
+                        key={c.id}
+                        icon={<Cpu />}
+                        title={`容器 · ${c.name}`}
+                        subtitle={`${c.image} · ${c.status}${c.webUrl ? ` · ${c.webUrl}` : ""}`}
+                        value={isWorking ? "处理中…" : running ? "运行中（点击停止）" : "已停止（点击启动）"}
+                        tone={running ? "primary" : undefined}
+                        onSelect={() => {
+                          if (isWorking) return;
+                          setServiceBusyId(c.id);
+                          void NativeBridge.system
+                            .controlContainer(c.id, running ? "stop" : "start")
+                            .then(async (res) => {
+                              toast(res.message);
+                              await refreshServices();
+                            })
+                            .finally(() => setServiceBusyId(null));
+                        }}
+                      />
+                    );
+                  })}
+
+                {services?.hostUnits
+                  .filter((u) => u.installed)
+                  .map((u) => {
+                    const isWorking = serviceBusyId === `unit:${u.unit}`;
+                    return (
+                      <TVListRow
+                        key={u.unit}
+                        icon={<ShieldCheck />}
+                        title={`系统服务 · ${u.title}`}
+                        subtitle={`${u.unit}.service · ${u.status}`}
+                        value={isWorking ? "处理中…" : u.active ? "运行中（点击重启）" : "已停止（点击启动）"}
+                        tone={u.active ? "primary" : undefined}
+                        onSelect={() => {
+                          if (isWorking) return;
+                          setServiceBusyId(`unit:${u.unit}`);
+                          void NativeBridge.system
+                            .controlHostUnit(u.unit, u.active ? "restart" : "start")
+                            .then(async (res) => {
+                              toast(res.message);
+                              await refreshServices();
+                            })
+                            .finally(() => setServiceBusyId(null));
+                        }}
+                      />
+                    );
+                  })}
               </TVSection>
             </>
           )}

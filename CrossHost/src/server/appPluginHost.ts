@@ -92,7 +92,7 @@ function resolveSafePluginPath(appDir: string, rel: string | undefined): string 
  */
 export class AppPluginHost {
   private packages = new Map<string, PluginPackageDescriptor>();
-  private serviceInstances = new Map<string, { entryPath: string; instance: AppServerPluginInstance }>();
+  private serviceInstances = new Map<string, { entryPath: string; instance: AppServerPluginInstance; lastUsedAt: number }>();
   private mediaRules: Array<{ appId: string; imageHosts: string[]; mediaHosts: string[]; headers: Record<string, string>; defaultMediaMime: string }> = [];
   private electronBridge: HostElectronBridge | null = null;
 
@@ -231,11 +231,34 @@ export class AppPluginHost {
         safeStorage: this.electronBridge?.safeStorage
       };
       const instance = factory(ctx);
-      rec = { entryPath, instance };
+      rec = { entryPath, instance, lastUsedAt: Date.now() };
       this.serviceInstances.set(appId, rec);
+    } else {
+      rec.lastUsedAt = Date.now();
     }
 
     return await rec.instance.handleRequest(operation, params);
+  }
+
+  /**
+   * Dispose and unload idle server plugin instances on 4–8GB memory tiers to reclaim Node heap.
+   */
+  public reapIdleServices(maxIdleMs: number): string[] {
+    if (maxIdleMs <= 0) return [];
+    const now = Date.now();
+    const reaped: string[] = [];
+    for (const [appId, active] of Array.from(this.serviceInstances.entries())) {
+      if (now - active.lastUsedAt < maxIdleMs) continue;
+      try {
+        active.instance.dispose?.();
+      } catch {
+        /* ignore dispose error */
+      }
+      this.serviceInstances.delete(appId);
+      this.evictModuleCache(active.entryPath);
+      reaped.push(appId);
+    }
+    return reaped;
   }
 
   private evictModuleCache(filePath: string): void {

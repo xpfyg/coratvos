@@ -5,6 +5,7 @@ import https from "node:https";
 import os from "node:os";
 import path from "node:path";
 import { WebSocket, WebSocketServer } from "ws";
+import { hostFetch } from "../system/runtimeEnv";
 import { sysLog } from "../system/systemLogger";
 import type { ConnectedPlayerInfo, GameManifestItem, RemoteCommand, ServerStateSnapshot, StreamingChannel, TVSceneMode } from "../types";
 import { AppPluginHost, type AppMediaProxyConfig, type PluginPackageDescriptor } from "./appPluginHost";
@@ -199,6 +200,10 @@ export interface SystemRouteHandlers {
   lifecycleAction?: (spec: { action: string; id?: string }) => Record<string, unknown>;
   listDeps?: () => unknown[];
   installDep?: (id: string) => Promise<unknown>;
+  getServices?: () => Promise<unknown>;
+  controlContainer?: (spec: { id: string; action: "start" | "stop" | "restart" }) => Promise<unknown>;
+  deployServicePreset?: (spec: { presetId: string }) => Promise<unknown>;
+  controlHostUnit?: (spec: { unit: string; action: "start" | "stop" | "restart" }) => Promise<unknown>;
 }
 
 interface ClientSession {
@@ -458,7 +463,7 @@ export class LocalControlServer {
           return sendJSON(res, 403, { ok: false, status: 403, body: "", error: "Blocked unsafe proxy target" });
         }
         try {
-          const upstream = await fetch(spec.url, {
+          const upstream = await hostFetch(spec.url, {
             method: spec.method || "GET",
             headers: spec.headers,
             body: spec.body
@@ -1010,6 +1015,66 @@ export class LocalControlServer {
           );
         }
       }
+      if (pathname === "/api/system/services" && req.method === "GET") {
+        return sendJSON(
+          res,
+          200,
+          (await this.systemHandlers?.getServices?.()) ?? {
+            runtime: "none",
+            runtimeVersion: null,
+            runtimeReady: false,
+            runtimeHint: "服务管理模块未启用",
+            memoryTier: "balanced",
+            recommendedServicesBudgetMB: 2048,
+            containers: [],
+            presets: [],
+            hostUnits: []
+          }
+        );
+      }
+      if (pathname === "/api/system/services/container" && req.method === "POST") {
+        if (!this.isHostAdminAuthorized(req)) {
+          return sendJSON(res, 403, { ok: false, message: "Unauthorized" });
+        }
+        const body = JSON.parse((await readBody(req)) || "{}") as { id?: string; action?: "start" | "stop" | "restart" };
+        return sendJSON(
+          res,
+          200,
+          (await this.systemHandlers?.controlContainer?.({
+            id: body.id || "",
+            action: body.action || "restart"
+          })) ?? { ok: false, message: "容器控制不可用" }
+        );
+      }
+      if (pathname === "/api/system/services/deploy" && req.method === "POST") {
+        if (!this.isHostAdminAuthorized(req)) {
+          return sendJSON(res, 403, { ok: false, message: "Unauthorized" });
+        }
+        const body = JSON.parse((await readBody(req)) || "{}") as { presetId?: string };
+        return sendJSON(
+          res,
+          200,
+          (await this.systemHandlers?.deployServicePreset?.({ presetId: body.presetId || "" })) ?? {
+            ok: false,
+            message: "预设部署不可用"
+          }
+        );
+      }
+      if (pathname === "/api/system/services/unit" && req.method === "POST") {
+        if (!this.isHostAdminAuthorized(req)) {
+          return sendJSON(res, 403, { ok: false, message: "Unauthorized" });
+        }
+        const body = JSON.parse((await readBody(req)) || "{}") as { unit?: string; action?: "start" | "stop" | "restart" };
+        return sendJSON(
+          res,
+          200,
+          (await this.systemHandlers?.controlHostUnit?.({
+            unit: body.unit || "",
+            action: body.action || "restart"
+          })) ?? { ok: false, message: "系统服务控制不可用" }
+        );
+      }
+
       if (pathname === "/api/system/update/check" && req.method === "GET") {
         return sendJSON(
           res,
@@ -1524,7 +1589,7 @@ export class LocalControlServer {
       pending = (async () => {
         try {
           const headers: Record<string, string> = dynamicImgRule?.headers ? { ...dynamicImgRule.headers } : {};
-          const upstream = await fetch(rawUrl, { headers, credentials: "omit", signal: AbortSignal.timeout(15000) });
+          const upstream = await hostFetch(rawUrl, { headers, credentials: "omit", signal: AbortSignal.timeout(15000) });
           if (!upstream.ok) return null;
           const ct = upstream.headers.get("content-type")?.split(";")[0].trim().toLowerCase() || "";
           const mime = ct.startsWith("image/") ? ct : fallbackMime;

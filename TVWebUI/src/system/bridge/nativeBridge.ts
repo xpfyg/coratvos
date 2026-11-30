@@ -32,6 +32,7 @@ import type {
   NetworkDiagnosticsInfo,
   RemoteCommand,
   RuntimeDepInfo,
+  ServiceHostOverview,
   SpeedTestResult,
   SystemLogEntry,
   SystemStatusSnapshot,
@@ -67,6 +68,7 @@ export type {
   NetworkDiagnosticsInfo,
   RemoteCommand,
   RuntimeDepInfo,
+  ServiceHostOverview,
   SpeedTestResult,
   SystemLogEntry,
   SystemStatusSnapshot,
@@ -853,6 +855,47 @@ export const NativeBridge = {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ id })
+      });
+      return res.json();
+    },
+    async getServices(): Promise<ServiceHostOverview | null> {
+      try {
+        const res = await fetch("/api/system/services");
+        if (!res.ok) return null;
+        return (await res.json()) as ServiceHostOverview;
+      } catch {
+        return null;
+      }
+    },
+    async controlContainer(
+      id: string,
+      action: "start" | "stop" | "restart"
+    ): Promise<{ ok: boolean; message: string }> {
+      const res = await fetch("/api/system/services/container", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id, action })
+      });
+      return res.json();
+    },
+    async deployServicePreset(
+      presetId: string
+    ): Promise<{ ok: boolean; message: string; containerName?: string; webUrl?: string }> {
+      const res = await fetch("/api/system/services/deploy", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ presetId })
+      });
+      return res.json();
+    },
+    async controlHostUnit(
+      unit: string,
+      action: "start" | "stop" | "restart"
+    ): Promise<{ ok: boolean; message: string }> {
+      const res = await fetch("/api/system/services/unit", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ unit, action })
       });
       return res.json();
     }

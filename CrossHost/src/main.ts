@@ -17,7 +17,8 @@ import { CecBridge } from "./system/cecBridge";
 import { DepsManager } from "./system/depsManager";
 import { DisplayBridge } from "./system/displayBridge";
 import { OSBridge } from "./system/osBridge";
-import { detectVirtualMachine, isLowFxGraphicsMode } from "./system/runtimeEnv";
+import { detectMemoryProfile, detectVirtualMachine, isLowFxGraphicsMode, setHostFetchImpl } from "./system/runtimeEnv";
+import { ServiceHostManager } from "./system/serviceManager";
 import { sysLog } from "./system/systemLogger";
 import { testAIConnection } from "./ai/llmClient";
 import {
@@ -99,6 +100,7 @@ class CrossHostApp {
   private cecBridge = new CecBridge();
   private displayBridge!: DisplayBridge;
   private depsManager!: DepsManager;
+  private serviceManager!: ServiceHostManager;
 
   private scene: TVSceneMode = "launcher";
   private gamepadLayout: "classic" | "fps" = "classic";
@@ -128,12 +130,17 @@ class CrossHostApp {
     }
 
     this.displayBridge = new DisplayBridge(path.join(userDataDir, "bin"));
+    this.serviceManager = new ServiceHostManager(userDataDir);
     this.depsManager = new DepsManager(this.projectRoot, () => {
       this.player.refreshBinaries();
       if (!this.cecBridge.supported) this.cecBridge.start();
     });
     this.depsManager.autoBootstrapOnFirstRun(userDataDir);
-    sysLog.info("Boot", `CoraOS 跨平台宿主启动 (${process.platform}/${process.arch})`);
+    const bootMem = detectMemoryProfile();
+    sysLog.info(
+      "Boot",
+      `CoraOS 跨平台宿主启动 (${process.platform}/${process.arch} · 内存档位=${bootMem.tier}/${bootMem.totalMB}MB · 后台池上限=${bootMem.maxSuspendedChannels} · mpv缓存=${bootMem.mpvDemuxerMaxMiB}MiB)`
+    );
     const audioSettingsFile = path.join(userDataDir, "audio_settings.json");
     const systemPrefsFile = path.join(userDataDir, "system_prefs.json");
     this.loadPersistedAudioSettings(audioSettingsFile);
@@ -162,6 +169,7 @@ class CrossHostApp {
       extraAppsRoot: userAppsDir,
       userDataDir
     });
+    setHostFetchImpl((url, init) => session.defaultSession.fetch(url, init));
     this.controlServer.pluginHost.setElectronBridge({
       sessionFetch: (url, init) => session.defaultSession.fetch(url, init),
       cookies: {
@@ -405,7 +413,12 @@ class CrossHostApp {
       getLifecycle: () => this.getLifecycleSnapshot(),
       lifecycleAction: (spec) => this.handleLifecycleAction(spec.action, spec.id),
       listDeps: () => this.depsManager.listDeps(),
-      installDep: (id) => this.depsManager.installDep(id)
+      installDep: (id) => this.depsManager.installDep(id),
+      getServices: () => this.serviceManager.getOverview(this.controlServer.lanIPs[0] || "127.0.0.1"),
+      controlContainer: (spec) => this.serviceManager.controlContainer(spec.id, spec.action),
+      deployServicePreset: (spec) =>
+        this.serviceManager.deployPreset(spec.presetId, this.controlServer.lanIPs[0] || "127.0.0.1"),
+      controlHostUnit: (spec) => this.serviceManager.controlHostUnit(spec.unit, spec.action)
     };
 
     const port = await this.controlServer.start(8765);
@@ -425,7 +438,15 @@ class CrossHostApp {
       this.mainWindow?.webContents.send("cora:fallback-video", dir);
     };
 
-    this.player.onWindowModeChange = () => this.syncUnderlayWindowMode();
+    this.player.onWindowModeChange = () => {
+      if (this.player.mpv.isActive && detectMemoryProfile().evictSuspendedOnNativePlay) {
+        const freed = this.channelMgr?.evictAllSuspended() ?? 0;
+        if (freed > 0) {
+          sysLog.info("Memory", `进入原生视频播放，已释放 ${freed} 个后台频道渲染进程`);
+        }
+      }
+      this.syncUnderlayWindowMode();
+    };
 
     this.drmPlayer.onTick = (tick) => {
       this.mainWindow?.webContents.send("cora:drm-tick", tick);
@@ -1213,12 +1234,18 @@ class CrossHostApp {
     }
     const channels = this.channelMgr?.sampleMemory(pidMemMB) ?? [];
     const memStats = this.osBridge.getMemoryStats();
+    const memProfile = detectMemoryProfile();
+    const memoryCritical = memStats.pressureCritical || memStats.availableMB < memProfile.criticalFreeMB;
+    const memoryWarn = !memoryCritical && memStats.availableMB < memProfile.warnFreeMB;
     return {
       channels,
       hostMemoryMB: Math.round(hostMemKB / 1024),
       systemFreeMB: memStats.availableMB,
       systemTotalMB: memStats.totalMB,
-      lowMemory: memStats.pressureCritical
+      lowMemory: memoryCritical,
+      memoryWarn,
+      memoryTier: memProfile.tier,
+      maxSuspendedChannels: memProfile.maxSuspendedChannels
     };
   }
 
@@ -1243,17 +1270,39 @@ class CrossHostApp {
   private startMemoryWatchdog() {
     if (this.memoryWatchdogTimer) clearInterval(this.memoryWatchdogTimer);
     this.memoryWatchdogTimer = setInterval(() => {
+      const memProfile = detectMemoryProfile();
+
+      // 1. Periodic idle eviction for suspended channels and idle plugin server instances
+      const idleEvicted = this.channelMgr?.evictIdleSuspended() ?? [];
+      if (idleEvicted.length > 0) {
+        sysLog.info("Memory", `后台频道空闲超时自动释放 (${memProfile.tier}): ${idleEvicted.join(", ")}`);
+      }
+      const reapedPlugins = this.controlServer.pluginHost.reapIdleServices(memProfile.pluginIdleTtlMs);
+      if (reapedPlugins.length > 0) {
+        sysLog.info("Memory", `空闲插件服务已休眠释放 (${memProfile.tier}): ${reapedPlugins.join(", ")}`);
+      }
+
+      // 2. Active pressure mitigation (warn -> single LRU evict; critical -> drain pool + flush caches)
       const snap = this.getLifecycleSnapshot();
       if (snap.lowMemory) {
-        const evicted = this.channelMgr?.evictOldestSuspended() ?? null;
-        if (evicted || Date.now() - this.lastLowMemNotifyAt > 30_000) {
+        const evictedCount = this.channelMgr?.evictAllSuspended() ?? 0;
+        this.controlServer.pluginHost.reapIdleServices(30_000);
+        void session.defaultSession.clearCache().catch(() => {});
+        if (evictedCount > 0 || Date.now() - this.lastLowMemNotifyAt > 30_000) {
           this.lastLowMemNotifyAt = Date.now();
-          sysLog.warn("Memory", `系统可用内存偏低 (${snap.systemFreeMB}MB)，触发后台应用 LRU 回收${evicted ? `: ${evicted}` : ""}`);
+          sysLog.warn(
+            "Memory",
+            `系统可用内存告急 (${snap.systemFreeMB}MB/${snap.systemTotalMB}MB · ${memProfile.tier})，已回收 ${evictedCount} 个后台频道并清理缓存`
+          );
           this.mainWindow?.webContents.send("cora:remote-cmd", {
             type: "multitask",
-            action: "memory_pressure",
-            channelId: evicted ?? undefined
+            action: "memory_pressure"
           });
+        }
+      } else if (snap.memoryWarn) {
+        const evicted = this.channelMgr?.evictOldestSuspended() ?? null;
+        if (evicted) {
+          sysLog.info("Memory", `内存偏紧 (${snap.systemFreeMB}MB)，提前回收最旧后台频道: ${evicted}`);
         }
       }
     }, 8000);
@@ -1535,6 +1584,7 @@ class CrossHostApp {
 
   private async applyProxyFromPrefs() {
     const rawProxy = typeof this.systemPrefs.proxyURL === "string" ? this.systemPrefs.proxyURL.trim() : "";
+    this.player.mpv.setProxyUrl(rawProxy);
     try {
       if (rawProxy) {
         await session.defaultSession.setProxy({
@@ -1564,10 +1614,14 @@ process.on("unhandledRejection", (reason) => {
 
 const host = new CrossHostApp();
 const bootVmInfo = detectVirtualMachine();
+const bootMemProfile = detectMemoryProfile();
 
 app.commandLine.appendSwitch("ignore-gpu-blocklist");
-app.commandLine.appendSwitch("force-gpu-mem-available-mb", "1024");
-if (!bootVmInfo.isVM) {
+app.commandLine.appendSwitch("force-gpu-mem-available-mb", String(bootMemProfile.gpuMemMb));
+app.commandLine.appendSwitch("renderer-process-limit", String(bootMemProfile.rendererProcessLimit));
+app.commandLine.appendSwitch("js-flags", `--max-old-space-size=${bootMemProfile.v8MaxOldSpaceMb}`);
+app.commandLine.appendSwitch("disk-cache-size", String(bootMemProfile.diskCacheSizeMb * 1024 * 1024));
+if (!bootVmInfo.isVM && bootMemProfile.tier !== "compact") {
   app.commandLine.appendSwitch("enable-unsafe-webgpu");
 }
 if (process.platform === "linux") {

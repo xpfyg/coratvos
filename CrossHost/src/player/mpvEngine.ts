@@ -4,7 +4,7 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import type { AudioDeviceInfo, NativeAudioTrack, NativePlayerTickPayload } from "../types";
-import { detectVirtualMachine } from "../system/runtimeEnv";
+import { detectMemoryProfile, detectVirtualMachine } from "../system/runtimeEnv";
 
 export interface WindowBounds {
   x: number;
@@ -52,6 +52,7 @@ export class MpvEngine {
   public audioPassthrough = true;
   public audioDevice = "auto";
   public audioDelayMs = 0;
+  public proxyUrl = "";
   public preferredAudioLang: "zh" | "en" | "orig" = "zh";
   public preferredSubLang: "zh" | "en" | "off" = "zh";
   public onTick?: (tick: NativePlayerTickPayload) => void;
@@ -508,6 +509,27 @@ export class MpvEngine {
     }
   }
 
+  public setProxyUrl(url: string) {
+    this.proxyUrl = (url || "").trim();
+  }
+
+  private static isLanOrLocalUrl(rawUrl: string): boolean {
+    try {
+      const host = new URL(rawUrl).hostname.toLowerCase();
+      if (!host) return true;
+      if (host === "localhost" || host === "127.0.0.1" || host === "::1" || host.endsWith(".local")) return true;
+      if (host.startsWith("192.168.") || host.startsWith("10.")) return true;
+      const m = host.match(/^172\.(\d+)\./);
+      if (m) {
+        const oct = Number(m[1]);
+        if (oct >= 16 && oct <= 31) return true;
+      }
+      return false;
+    } catch {
+      return true;
+    }
+  }
+
   public setAudioDevice(deviceId: string) {
     this.audioDevice = deviceId || "auto";
     if (this.proc && this.ipcClient) {
@@ -582,6 +604,9 @@ export class MpvEngine {
     }
 
     const isVM = detectVirtualMachine().isVM;
+    const memProfile = detectMemoryProfile();
+    const demuxerMaxMiB = isVM ? Math.min(64, memProfile.mpvDemuxerMaxMiB) : memProfile.mpvDemuxerMaxMiB;
+    const demuxerBackMiB = isVM ? Math.min(16, memProfile.mpvDemuxerBackMiB) : memProfile.mpvDemuxerBackMiB;
     const aoChain = this.resolveAoChain();
     const effAudio = this.resolveEffectiveAudioOutput();
     const { alang, slang } = this.resolveLangLists();
@@ -604,8 +629,8 @@ export class MpvEngine {
       `--audio-device=${this.audioDevice || "auto"}`,
       `--audio-exclusive=${isVM ? "no" : effAudio.exclusive}`,
       `--audio-channels=${isVM ? "auto-safe" : effAudio.channels}`,
-      isVM ? "--demuxer-max-bytes=64MiB" : "--demuxer-max-bytes=128MiB",
-      "--demuxer-max-back-bytes=32MiB",
+      `--demuxer-max-bytes=${demuxerMaxMiB}MiB`,
+      `--demuxer-max-back-bytes=${demuxerBackMiB}MiB`,
       `--input-ipc-server=${this.socketPath}`
     ];
 
@@ -635,9 +660,23 @@ export class MpvEngine {
     if (bounds) {
       args.push(`--geometry=${MpvEngine.buildGeometryArg(bounds)}`);
     }
+    const spawnEnv: NodeJS.ProcessEnv = { ...process.env };
+    if (this.proxyUrl) {
+      const noProxy = "127.0.0.1,localhost,.local,192.168.0.0/16,10.0.0.0/8,172.16.0.0/12";
+      spawnEnv.HTTP_PROXY = this.proxyUrl;
+      spawnEnv.HTTPS_PROXY = this.proxyUrl;
+      spawnEnv.ALL_PROXY = this.proxyUrl;
+      spawnEnv.NO_PROXY = noProxy;
+      spawnEnv.http_proxy = this.proxyUrl;
+      spawnEnv.https_proxy = this.proxyUrl;
+      spawnEnv.no_proxy = noProxy;
+      if (!MpvEngine.isLanOrLocalUrl(url) && /^https?:\/\//i.test(this.proxyUrl)) {
+        args.push(`--http-proxy=${this.proxyUrl}`);
+      }
+    }
     args.push(url);
 
-    const proc = spawn(this.binaryPath!, args, { stdio: ["ignore", "ignore", "pipe"] });
+    const proc = spawn(this.binaryPath!, args, { stdio: ["ignore", "ignore", "pipe"], env: spawnEnv });
     this.proc = proc;
     let aoFallbackTriggered = false;
     proc.stderr?.on("data", (chunk: Buffer) => {

@@ -1,3 +1,4 @@
+import { hostFetch } from "../system/runtimeEnv";
 import type { StoredAIConfig } from "./aiConfig";
 
 export interface LLMToolDefinition {
@@ -202,7 +203,7 @@ async function callOpenAI(
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   if (config.apiKey) headers.Authorization = `Bearer ${config.apiKey}`;
 
-  const res = await fetch(url, {
+  const res = await hostFetch(url, {
     method: "POST",
     headers,
     body: JSON.stringify(body),
@@ -302,7 +303,7 @@ async function callAnthropic(
     }));
   }
 
-  const res = await fetch(url, {
+  const res = await hostFetch(url, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -393,7 +394,7 @@ async function callGemini(
     ];
   }
 
-  const res = await fetch(url, {
+  const res = await hostFetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),

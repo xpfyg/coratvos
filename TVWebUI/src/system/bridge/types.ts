@@ -427,6 +427,55 @@ export interface HostLifecycleSnapshot {
   systemFreeMB: number;
   systemTotalMB: number;
   lowMemory?: boolean;
+  memoryWarn?: boolean;
+  memoryTier?: "compact" | "balanced" | "full";
+  maxSuspendedChannels?: number;
+}
+
+export interface ManagedContainerInfo {
+  id: string;
+  name: string;
+  image: string;
+  state: "running" | "exited" | "paused" | "created" | "restarting" | "other";
+  status: string;
+  ports: string;
+  webUrl: string | null;
+  presetId: string | null;
+}
+
+export interface ManagedHostUnitInfo {
+  unit: string;
+  title: string;
+  category: "proxy" | "nas" | "network" | "container";
+  installed: boolean;
+  active: boolean;
+  status: string;
+}
+
+export interface ServicePresetInfo {
+  id: string;
+  title: string;
+  category: "nas" | "media" | "proxy" | "smarthome";
+  description: string;
+  image: string;
+  containerName: string;
+  defaultPort: number;
+  memoryLimitMb: number;
+  installed: boolean;
+  running: boolean;
+  webUrl: string | null;
+}
+
+export interface ServiceHostOverview {
+  runtime: "docker" | "podman" | "none";
+  runtimeVersion: string | null;
+  runtimeReady: boolean;
+  runtimeHint: string;
+  memoryTier: "compact" | "balanced" | "full";
+  recommendedServicesBudgetMB: number;
+  containers: ManagedContainerInfo[];
+  presets: ServicePresetInfo[];
+  hostUnits: ManagedHostUnitInfo[];
 }
 
 export interface FallbackVideoDirective {

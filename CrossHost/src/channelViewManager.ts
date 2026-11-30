@@ -1,14 +1,13 @@
 import { WebContentsView, type BrowserWindow } from "electron";
 import fs from "node:fs";
 import path from "node:path";
+import { detectMemoryProfile } from "./system/runtimeEnv";
 import type { PlayerTelemetry, RemoteCommand, StreamingChannel, TVSceneMode } from "./types";
 
 const SMART_TV_UA =
   "Mozilla/5.0 (SMART-TV; Linux; Tizen 6.5) AppleWebKit/537.36 (KHTML, like Gecko) Version/6.5 TV Safari/537.36";
 const DESKTOP_UA =
   "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36";
-
-const MAX_SUSPENDED_CHANNELS = 3;
 
 function isAllowedChannelUrl(channel: StreamingChannel, rawUrl: string): boolean {
   const hosts = channel.allowedHosts;
@@ -284,6 +283,14 @@ export class ChannelViewManager {
       return;
     }
 
+    const memProfile = detectMemoryProfile();
+    // On 4GB compact hardware (maxSuspendedChannels === 0), immediately release the heavy
+    // video renderer process instead of keeping it alive in the background pool.
+    if (memProfile.maxSuspendedChannels <= 0) {
+      this.destroyEntry(id);
+      return;
+    }
+
     entry.lastActiveAt = Date.now();
     const wc = entry.view.webContents;
 
@@ -329,22 +336,49 @@ export class ChannelViewManager {
       const raw = await entry.view.webContents.capturePage();
       if (raw.isEmpty()) return null;
       const size = raw.getSize();
-      const resized = size.width > 480 ? raw.resize({ width: 480 }) : raw;
-      return `data:image/jpeg;base64,${resized.toJPEG(62).toString("base64")}`;
+      const maxWidth = detectMemoryProfile().previewMaxWidth;
+      const resized = size.width > maxWidth ? raw.resize({ width: maxWidth }) : raw;
+      return `data:image/jpeg;base64,${resized.toJPEG(60).toString("base64")}`;
     } catch {
       return null;
     }
   }
 
   private trimPool() {
+    const maxSuspended = detectMemoryProfile().maxSuspendedChannels;
     const suspended = Array.from(this.entries.entries())
       .filter(([id]) => id !== this.activeId)
       .sort((a, b) => a[1].lastActiveAt - b[1].lastActiveAt);
 
-    while (suspended.length > MAX_SUSPENDED_CHANNELS) {
+    while (suspended.length > maxSuspended) {
       const oldest = suspended.shift();
       if (oldest) this.destroyEntry(oldest[0]);
     }
+  }
+
+  public evictIdleSuspended(maxIdleMs?: number): string[] {
+    const ttl = typeof maxIdleMs === "number" ? maxIdleMs : detectMemoryProfile().suspendedIdleTtlMs;
+    if (ttl <= 0) return [];
+    const now = Date.now();
+    const evicted: string[] = [];
+    for (const [id, entry] of Array.from(this.entries.entries())) {
+      if (id === this.activeId) continue;
+      if (now - entry.lastActiveAt >= ttl) {
+        this.destroyEntry(id);
+        evicted.push(id);
+      }
+    }
+    return evicted;
+  }
+
+  public evictAllSuspended(): number {
+    let count = 0;
+    for (const id of Array.from(this.entries.keys())) {
+      if (id === this.activeId) continue;
+      this.destroyEntry(id);
+      count += 1;
+    }
+    return count;
   }
 
   public evictOldestSuspended(): string | null {

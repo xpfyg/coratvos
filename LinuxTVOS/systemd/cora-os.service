@@ -17,6 +17,7 @@ TTYVHangup=yes
 TTYVTDisallocate=yes
 Restart=always
 RestartSec=2
+OOMScoreAdjust=-500
 Environment=XDG_RUNTIME_DIR=/run/user/%U
 Environment=CORA_TVOS=1
 ExecStart=/opt/coraos/LinuxTVOS/session/cora-session.sh
