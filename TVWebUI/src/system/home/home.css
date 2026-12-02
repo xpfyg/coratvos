@@ -283,11 +283,141 @@ html[data-reduce-motion="true"] .aurora-blob {
   }
 }
 
+/* ---------------- Dynamic Home Wallpaper ---------------- */
+.home-wallpaper {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+  background: #05070e;
+  will-change: opacity, filter;
+}
+html.native-video-playing .home-wallpaper {
+  display: none;
+}
+.home-wallpaper-video,
+.home-wallpaper-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.home-wallpaper-preset {
+  position: absolute;
+  inset: -12%;
+  overflow: hidden;
+}
+.home-wallpaper-mesh {
+  position: absolute;
+  inset: 0;
+  opacity: 0.92;
+  background-size: 200% 200%;
+  animation: wallpaper-mesh-pan 28s ease-in-out infinite alternate;
+}
+.home-wallpaper-preset.is-preset-aurora-flow .home-wallpaper-mesh {
+  background: radial-gradient(circle at 20% 25%, rgba(10, 132, 255, 0.42), transparent 55%),
+    radial-gradient(circle at 78% 30%, rgba(48, 209, 88, 0.34), transparent 52%),
+    linear-gradient(135deg, #040918 0%, #09182e 50%, #060916 100%);
+}
+.home-wallpaper-preset.is-preset-cyber-prism .home-wallpaper-mesh {
+  background: radial-gradient(circle at 18% 30%, rgba(0, 245, 212, 0.36), transparent 52%),
+    radial-gradient(circle at 80% 24%, rgba(255, 42, 133, 0.38), transparent 54%),
+    linear-gradient(135deg, #090314 0%, #170a2e 50%, #050a18 100%);
+}
+.home-wallpaper-preset.is-preset-deep-ocean .home-wallpaper-mesh {
+  background: radial-gradient(circle at 28% 22%, rgba(0, 180, 216, 0.42), transparent 55%),
+    radial-gradient(circle at 75% 60%, rgba(0, 119, 182, 0.38), transparent 58%),
+    linear-gradient(160deg, #020814 0%, #041e3b 52%, #020712 100%);
+}
+.home-wallpaper-preset.is-preset-molten-gold .home-wallpaper-mesh {
+  background: radial-gradient(circle at 24% 26%, rgba(255, 159, 10, 0.38), transparent 52%),
+    radial-gradient(circle at 76% 35%, rgba(255, 55, 95, 0.32), transparent 52%),
+    linear-gradient(140deg, #120806 0%, #241016 52%, #09060d 100%);
+}
+.wallpaper-orb {
+  position: absolute;
+  width: 58%;
+  height: 66%;
+  border-radius: 50%;
+  filter: blur(calc(115 * var(--u))) saturate(140%);
+  mix-blend-mode: screen;
+  opacity: 0.56;
+  will-change: transform;
+}
+.wallpaper-orb.o0 {
+  left: -6%;
+  top: -8%;
+  animation: drift0 20s ease-in-out infinite alternate;
+}
+.wallpaper-orb.o1 {
+  right: -8%;
+  top: 4%;
+  opacity: 0.44;
+  animation: drift1 24s ease-in-out infinite alternate;
+}
+.wallpaper-orb.o2 {
+  left: 22%;
+  bottom: -16%;
+  opacity: 0.36;
+  animation: drift2 28s ease-in-out infinite alternate;
+}
+.home-wallpaper-caustics {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(ellipse 90% 55% at 50% 18%, rgba(255, 255, 255, 0.08), transparent 70%);
+  mix-blend-mode: overlay;
+  animation: wallpaper-breathe 14s ease-in-out infinite alternate;
+}
+.home-wallpaper-vignette {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    180deg,
+    rgba(5, 5, 7, 0.22) 0%,
+    rgba(5, 5, 7, 0.04) 40%,
+    rgba(5, 5, 7, 0.46) 76%,
+    rgba(5, 5, 7, 0.78) 100%
+  );
+}
+.home-wallpaper.is-paused .wallpaper-orb,
+.home-wallpaper.is-paused .home-wallpaper-mesh,
+.home-wallpaper.is-paused .home-wallpaper-caustics,
+.home-wallpaper.is-paused .kenburns,
+html[data-reduce-motion="true"] .wallpaper-orb,
+html[data-reduce-motion="true"] .home-wallpaper-mesh,
+html[data-reduce-motion="true"] .home-wallpaper-caustics {
+  animation-play-state: paused;
+}
+@keyframes wallpaper-mesh-pan {
+  from {
+    transform: scale(1) translate3d(0, 0, 0);
+  }
+  to {
+    transform: scale(1.08) translate3d(-2%, 1.5%, 0);
+  }
+}
+@keyframes wallpaper-breathe {
+  from {
+    opacity: 0.45;
+  }
+  to {
+    opacity: 0.9;
+  }
+}
+
 /* ---------------- Top Shelf ---------------- */
 .top-shelf {
   position: absolute;
   inset: 0;
   will-change: opacity, filter;
+}
+.shelf-dock-vignette {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(180deg, transparent 58%, rgba(5, 5, 7, 0.66) 86%, rgba(5, 5, 7, 0.88) 100%);
 }
 .shelf-ambient {
   position: absolute;
@@ -377,6 +507,45 @@ html[data-reduce-motion="true"] .aurora-blob {
   background:
     linear-gradient(90deg, rgba(5, 5, 7, 0.78) 0%, rgba(5, 5, 7, 0.38) 38%, rgba(5, 5, 7, 0) 65%),
     linear-gradient(180deg, rgba(5, 5, 7, 0.35) 0%, rgba(5, 5, 7, 0) 22%, rgba(5, 5, 7, 0) 45%, rgba(5, 5, 7, 0.72) 66%, rgba(5, 5, 7, 0.96) 86%);
+}
+.shelf-scrim.is-smart-scrim {
+  background:
+    radial-gradient(ellipse 56% 52% at 24% 48%, rgba(5, 5, 7, 0.62) 0%, rgba(5, 5, 7, 0.25) 55%, rgba(5, 5, 7, 0) 82%),
+    linear-gradient(180deg, rgba(5, 5, 7, 0.18) 0%, rgba(5, 5, 7, 0) 24%, rgba(5, 5, 7, 0) 56%, rgba(5, 5, 7, 0.56) 78%, rgba(5, 5, 7, 0.86) 100%);
+}
+.shelf-smart-preview {
+  position: absolute;
+  right: var(--safe-x);
+  bottom: calc((1080 - 636) * var(--u));
+  width: calc(430 * var(--u));
+  aspect-ratio: 16 / 9;
+  border-radius: calc(22 * var(--u));
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(16, 18, 26, 0.68);
+  backdrop-filter: blur(22px) saturate(140%);
+  box-shadow: 0 calc(24 * var(--u)) calc(52 * var(--u)) rgba(0, 0, 0, 0.58);
+  pointer-events: none;
+}
+.shelf-smart-preview img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.shelf-smart-preview-badge {
+  position: absolute;
+  left: calc(14 * var(--u));
+  right: calc(14 * var(--u));
+  bottom: calc(12 * var(--u));
+  padding: calc(6 * var(--u)) calc(12 * var(--u));
+  border-radius: calc(10 * var(--u));
+  background: rgba(6, 8, 14, 0.68);
+  backdrop-filter: blur(14px);
+  color: rgba(255, 255, 255, 0.94);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .shelf-glow {
@@ -554,10 +723,13 @@ html[data-reduce-motion="true"] .aurora-blob {
   opacity: 0;
   translate: 0 calc(-20 * var(--u));
 }
-.home-row {
+.home-row,
+.home-grid-items {
   display: grid;
   grid-template-columns: repeat(5, var(--icon-w));
-  gap: var(--icon-gap-x);
+  grid-auto-rows: var(--icon-h);
+  column-gap: var(--icon-gap-x);
+  row-gap: var(--icon-gap-y);
 }
 
 .app-icon-cell {
@@ -714,6 +886,20 @@ html[data-reduce-motion="true"] .aurora-blob {
   box-shadow: 0 calc(16 * var(--u)) calc(42 * var(--u)) rgba(0, 0, 0, 0.52);
   font-size: calc(22 * var(--u));
   color: rgba(255, 255, 255, 0.92);
+}
+
+.home-edit-reset {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(6 * var(--u));
+  padding: calc(7 * var(--u)) calc(16 * var(--u));
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.12);
+  color: rgba(255, 255, 255, 0.94);
+  font-size: calc(20 * var(--u));
+  font-weight: 550;
+  cursor: pointer;
 }
 
 .home-edit-done {

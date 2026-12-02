@@ -13,6 +13,8 @@ import type {
   CompanionConfigUpdate,
   CompanionMood,
   CompanionTrigger,
+  CoraCloudPairSession,
+  CoraCloudStatus,
   DrmAuthStatus,
   DrmKernelTick,
   DrmMediaRequest,
@@ -79,6 +81,8 @@ export type {
   CompanionConfigUpdate,
   CompanionMood,
   CompanionTrigger,
+  CoraCloudPairSession,
+  CoraCloudStatus,
   DrmAuthStatus,
   DrmKernelTick,
   DrmMediaRequest,
@@ -854,6 +858,103 @@ export const NativeBridge = {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ id })
       });
+      return res.json();
+    },
+    async pickWallpaperFile(): Promise<{
+      ok: boolean;
+      canceled?: boolean;
+      url?: string;
+      kind?: "video" | "image";
+      name?: string;
+      sizeBytes?: number;
+      error?: string;
+    }> {
+      const res = await fetch("/api/system/wallpaper/pick", { method: "POST" });
+      return res.json();
+    },
+    async uploadWallpaperFile(file: File): Promise<{
+      ok: boolean;
+      url?: string;
+      kind?: "video" | "image";
+      name?: string;
+      sizeBytes?: number;
+      error?: string;
+    }> {
+      const res = await fetch(`/api/system/wallpaper/upload?name=${encodeURIComponent(file.name)}`, {
+        method: "POST",
+        headers: { "Content-Type": file.type || "application/octet-stream" },
+        body: file
+      });
+      return res.json();
+    },
+    async clearWallpaperFile(): Promise<{ ok: boolean }> {
+      const res = await fetch("/api/system/wallpaper", { method: "DELETE" });
+      return res.json();
+    }
+  },
+
+  /** Cora Cloud 官网账号：扫码绑定、一键激活 Pro 与云端 AI 网关免配 */
+  cloud: {
+    async getStatus(): Promise<CoraCloudStatus> {
+      try {
+        const res = await fetch("/api/cloud/status");
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.json();
+      } catch {
+        return {
+          loggedIn: false,
+          cloudUrl: "https://coratvos.netlify.app",
+          email: "",
+          displayName: "",
+          proPlan: "none",
+          proExpiresAt: null,
+          licenseKey: null,
+          aiCreditsBalance: 0,
+          aiCreditsUsed: 0,
+          aiGatewayBaseURL: "",
+          aiModel: "cora-omni",
+          lastSyncedAt: 0
+        };
+      }
+    },
+    async startPairing(cloudUrl?: string): Promise<CoraCloudPairSession> {
+      const res = await fetch("/api/cloud/pair/start", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(cloudUrl ? { cloudUrl } : {})
+      });
+      return res.json();
+    },
+    async pollPairing(deviceSecret: string): Promise<{
+      status: "pending" | "approved" | "expired" | "error";
+      accountStatus?: CoraCloudStatus;
+      error?: string;
+    }> {
+      const res = await fetch("/api/cloud/pair/poll", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ deviceSecret })
+      });
+      return res.json();
+    },
+    async login(spec: {
+      email: string;
+      password: string;
+      cloudUrl?: string;
+    }): Promise<{ ok: boolean; status?: CoraCloudStatus; error?: string }> {
+      const res = await fetch("/api/cloud/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(spec)
+      });
+      return res.json();
+    },
+    async sync(): Promise<{ ok: boolean; status: CoraCloudStatus; error?: string }> {
+      const res = await fetch("/api/cloud/sync", { method: "POST" });
+      return res.json();
+    },
+    async logout(): Promise<{ ok: boolean; status: CoraCloudStatus }> {
+      const res = await fetch("/api/cloud/logout", { method: "POST" });
       return res.json();
     }
   },

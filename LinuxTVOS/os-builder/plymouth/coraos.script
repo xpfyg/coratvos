@@ -1,0 +1,21 @@
+Window.SetBackgroundTopColor(0.02, 0.02, 0.028);
+Window.SetBackgroundBottomColor(0.02, 0.02, 0.028);
+
+logo_img = Image("logo.png");
+if (logo_img) {
+  logo_sprite = Sprite(logo_img);
+  logo_sprite.SetX(Window.GetWidth() / 2 - logo_img.GetWidth() / 2);
+  logo_sprite.SetY(Window.GetHeight() / 2 - logo_img.GetHeight() / 2 - 20);
+  logo_sprite.SetOpacity(1);
+}
+
+progress = 0;
+fun refresh_callback() {
+  progress = progress + 1;
+  if (logo_sprite) {
+    pulse = 0.78 + 0.22 * Math.Sin(progress * 0.06);
+    logo_sprite.SetOpacity(pulse);
+  }
+}
+
+Plymouth.SetRefreshFunction(refresh_callback);

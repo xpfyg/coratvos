@@ -19,7 +19,8 @@ export {
   updateSystemPrefs,
   triggerScreensaverNow,
   getActiveProfile,
-  getSystemPrefs
+  getSystemPrefs,
+  inferWallpaperKindFromUrl
 } from "../system/prefs/systemPrefs";
 export {
   useI18n,
@@ -68,6 +69,8 @@ export type {
   CompanionConfigSnapshot,
   CompanionConfigUpdate,
   CompanionMood,
+  CoraCloudPairSession,
+  CoraCloudStatus,
   DrmAuthStatus,
   DrmKernelTick,
   DrmMediaRequest,
@@ -96,7 +99,13 @@ export type {
   TVUserProfile,
   UpdateCheckResult
 } from "../system/bridge/nativeBridge";
-export type { ScreensaverStyle, RuntimeDepInfo } from "../system/bridge/types";
+export type {
+  ScreensaverStyle,
+  RuntimeDepInfo,
+  DynamicWallpaperStyle,
+  WallpaperTopShelfMode,
+  CustomWallpaperKind
+} from "../system/bridge/types";
 export type {
   AppTier,
   AppManifest,

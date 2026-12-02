@@ -11,13 +11,17 @@ import {
   Crown,
   Eye,
   FileText,
+  Film,
+  FolderOpen,
   FolderPlus,
   Gamepad2,
   Gauge,
   Globe,
   HardDrive,
+  Image,
   KeyRound,
   Languages,
+  Layers,
   Lock,
   Monitor,
   Power,
@@ -51,6 +55,8 @@ import {
   TVTextField,
   TVToggleRow,
   getActiveProfile,
+  inferWallpaperKindFromUrl,
+  isNativeHost,
   triggerScreensaverNow,
   useAIAction,
   useAIContext,
@@ -66,6 +72,9 @@ import {
   type AppProps,
   type CompanionConfigSnapshot,
   type CompanionConfigUpdate,
+  type CoraCloudPairSession,
+  type CoraCloudStatus,
+  type DynamicWallpaperStyle,
   type TTSProvider,
   CoraSpeech,
   type DisplayModeInfo,
@@ -79,7 +88,8 @@ import {
   type TVSystemPrefs,
   type TVUserProfile,
   type TranslationKey,
-  type UpdateCheckResult
+  type UpdateCheckResult,
+  type WallpaperTopShelfMode
 } from "@cora/sdk";
 import { QRCodeSVG } from "./qrCode";
 import "./settings.css";
@@ -161,6 +171,21 @@ const SCREENSAVER_STYLE_OPTIONS: Array<{ value: ScreensaverStyle; label: string 
   { value: "minimal", label: "OLED 极简时钟" }
 ];
 
+const WALLPAPER_STYLE_OPTIONS: Array<{ value: DynamicWallpaperStyle; label: string }> = [
+  { value: "off", label: "跟随焦点应用 (默认)" },
+  { value: "aurora-flow", label: "流光极光渐变" },
+  { value: "cyber-prism", label: "霓虹赛博棱镜" },
+  { value: "deep-ocean", label: "深海静谧浮光" },
+  { value: "molten-gold", label: "暖金暗夜熔流" },
+  { value: "custom", label: "自定义视频 / 动图壁纸" }
+];
+
+const WALLPAPER_TOPSHELF_OPTIONS: Array<{ value: WallpaperTopShelfMode; label: string }> = [
+  { value: "smart", label: "智能融合（常驻壁纸 + 悬浮推荐卡）" },
+  { value: "shelf_priority", label: "海报优先（无剧照或下滑时显示壁纸）" },
+  { value: "wallpaper_only", label: "纯净壁纸（隐藏 TopShelf 推荐内容）" }
+];
+
 const AUTO_SLEEP_OPTIONS = [
   { value: 0, label: "从不" },
   { value: 30, label: "30 分钟" },
@@ -218,7 +243,7 @@ function formatBytes(bytes?: number | null): string {
 }
 
 export const TVSettingsApp: React.FC<AppProps> = ({ launch }) => {
-  const { toast, externalCatalog, isExternalInstalled } = useSystem();
+  const { toast, externalCatalog, isExternalInstalled, resetAppOrder } = useSystem();
   const [prefs, setPrefs] = useSystemPrefs();
   const { locale, languageSetting, localeInfo, setLanguage, t, localizeProfile } = useI18n();
   const ent = useCommercialEntitlement();
@@ -255,6 +280,8 @@ export const TVSettingsApp: React.FC<AppProps> = ({ launch }) => {
   const [wifiTarget, setWifiTarget] = useState<string | null>(null);
   const [wifiPwd, setWifiPwd] = useState("");
   const [proxyDraft, setProxyDraft] = useState(prefs.proxyURL);
+  const [wallpaperUrlDraft, setWallpaperUrlDraft] = useState(prefs.customWallpaperUrl || "");
+  const wallpaperFileInputRef = useRef<HTMLInputElement>(null);
   const [confirmPower, setConfirmPower] = useState<"reboot" | "poweroff" | null>(null);
   const [smbOpen, setSmbOpen] = useState(false);
   const [smbUrl, setSmbUrl] = useState("smb://192.168.1.10/Media");
@@ -265,6 +292,17 @@ export const TVSettingsApp: React.FC<AppProps> = ({ launch }) => {
   const [proModalOpen, setProModalOpen] = useState(false);
   const [proKeyDraft, setProKeyDraft] = useState("");
   const [proKeyErr, setProKeyErr] = useState<string | null>(null);
+
+  // Cora Cloud account & QR pairing modal
+  const [cloudStatus, setCloudStatus] = useState<CoraCloudStatus | null>(null);
+  const [cloudModalOpen, setCloudModalOpen] = useState(false);
+  const [cloudLoginMode, setCloudLoginMode] = useState<"qr" | "password">("qr");
+  const [pairSession, setPairSession] = useState<CoraCloudPairSession | null>(null);
+  const [cloudUrlDraft, setCloudUrlDraft] = useState("https://coratvos.netlify.app");
+  const [cloudEmail, setCloudEmail] = useState("");
+  const [cloudPwd, setCloudPwd] = useState("");
+  const [cloudBusy, setCloudBusy] = useState(false);
+  const [cloudErr, setCloudErr] = useState<string | null>(null);
 
   // Profiles & PIN modal
   const [addProfileOpen, setAddProfileOpen] = useState(false);
@@ -281,6 +319,10 @@ export const TVSettingsApp: React.FC<AppProps> = ({ launch }) => {
   useEffect(() => {
     setProxyDraft(prefs.proxyURL);
   }, [prefs.proxyURL]);
+
+  useEffect(() => {
+    setWallpaperUrlDraft(prefs.customWallpaperUrl || "");
+  }, [prefs.customWallpaperUrl]);
 
   const refreshStatus = useCallback(async () => {
     try {
@@ -303,19 +345,94 @@ export const TVSettingsApp: React.FC<AppProps> = ({ launch }) => {
     void refreshStatus();
   }, [refreshStatus]);
 
-  useEffect(() => {
-    void NativeBridge.ai
-      .getConfig()
-      .then((cfg) => {
-        setAiConfig(cfg);
-        setAiProvider(cfg.provider);
-        setAiBaseURL(cfg.baseURL);
-        setAiModel(cfg.model);
-        setAiEnableCli(cfg.enableHostCli);
-        setAiVisionMode(cfg.visionMode || "auto");
-      })
-      .catch(() => {});
+  const reloadAiConfig = useCallback(async () => {
+    try {
+      const cfg = await NativeBridge.ai.getConfig();
+      setAiConfig(cfg);
+      setAiProvider(cfg.provider);
+      setAiBaseURL(cfg.baseURL);
+      setAiModel(cfg.model);
+      setAiEnableCli(cfg.enableHostCli);
+      setAiVisionMode(cfg.visionMode || "auto");
+    } catch {
+      /* ignore */
+    }
   }, []);
+
+  const refreshCloudStatus = useCallback(async () => {
+    try {
+      const st = await NativeBridge.cloud.getStatus();
+      setCloudStatus(st);
+      if (st.cloudUrl) setCloudUrlDraft(st.cloudUrl);
+    } catch {
+      /* ignore */
+    }
+  }, []);
+
+  const applyProvisionedCloud = useCallback(
+    async (st?: CoraCloudStatus | null) => {
+      if (!st) return;
+      setCloudStatus(st);
+      if (st.licenseKey) {
+        setPrefs({ licenseKey: st.licenseKey });
+      }
+      await reloadAiConfig();
+    },
+    [reloadAiConfig, setPrefs]
+  );
+
+  const openCloudModal = useCallback(
+    async (mode: "qr" | "password" = "qr", overrideCloudUrl?: string) => {
+      setCloudLoginMode(mode);
+      setCloudErr(null);
+      setCloudModalOpen(true);
+      if (mode === "qr") {
+        setPairSession(null);
+        setCloudBusy(true);
+        const res = await NativeBridge.cloud.startPairing(overrideCloudUrl || cloudUrlDraft);
+        setCloudBusy(false);
+        if (!res.ok) {
+          setCloudErr(res.error || "申请电视扫码配对码失败");
+        } else {
+          setPairSession(res);
+        }
+      }
+    },
+    [cloudUrlDraft]
+  );
+
+  useEffect(() => {
+    if (!cloudModalOpen || cloudLoginMode !== "qr" || !pairSession?.deviceSecret) return;
+    let cancelled = false;
+    const intervalMs = Math.max(2500, (pairSession.intervalSeconds || 3) * 1000);
+    const timer = window.setInterval(() => {
+      void NativeBridge.cloud.pollPairing(pairSession.deviceSecret!).then(async (res) => {
+        if (cancelled) return;
+        if (res.status === "approved" && res.accountStatus) {
+          await applyProvisionedCloud(res.accountStatus);
+          setCloudModalOpen(false);
+          setPairSession(null);
+          toast(
+            res.accountStatus.licenseKey
+              ? "官网账号已绑定！已一键激活 Pro 并配置好云端 AI 算力"
+              : "官网账号已绑定！已自动接入云端 AI 算力"
+          );
+        } else if (res.status === "expired") {
+          setCloudErr(res.error || "配对码已过期，请点击刷新");
+          setPairSession(null);
+        }
+      });
+    }, intervalMs);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [cloudModalOpen, cloudLoginMode, pairSession, applyProvisionedCloud, toast]);
+
+  useEffect(() => {
+    void reloadAiConfig();
+    void refreshCloudStatus();
+  }, [reloadAiConfig, refreshCloudStatus]);
 
   useAIContext({
     activeTab: tab,
@@ -663,6 +780,94 @@ export const TVSettingsApp: React.FC<AppProps> = ({ launch }) => {
     }
   };
 
+  const handlePickLocalWallpaper = async () => {
+    if (!isNativeHost()) {
+      wallpaperFileInputRef.current?.click();
+      return;
+    }
+    setBusy(true);
+    try {
+      const res = await NativeBridge.system.pickWallpaperFile();
+      if (res.canceled) return;
+      if (!res.ok || !res.url) {
+        toast(res.error || "设置自定义壁纸失败");
+        return;
+      }
+      setPrefs({
+        wallpaperStyle: "custom",
+        customWallpaperUrl: res.url,
+        customWallpaperKind: res.kind || inferWallpaperKindFromUrl(res.url),
+        customWallpaperName: res.name || "本机动态壁纸"
+      });
+      toast(`已应用自定义壁纸：${res.name || "本机文件"}`);
+    } catch {
+      toast("读取本机壁纸文件失败");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleUploadWallpaperFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    setBusy(true);
+    try {
+      const res = await NativeBridge.system.uploadWallpaperFile(file);
+      if (!res.ok || !res.url) {
+        toast(res.error || "上传自定义壁纸失败");
+        return;
+      }
+      setPrefs({
+        wallpaperStyle: "custom",
+        customWallpaperUrl: res.url,
+        customWallpaperKind: res.kind || inferWallpaperKindFromUrl(file.name),
+        customWallpaperName: res.name || file.name
+      });
+      toast(`已应用自定义壁纸：${res.name || file.name}`);
+    } catch {
+      toast("上传壁纸文件失败");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleApplyWallpaperUrl = () => {
+    const raw = wallpaperUrlDraft.trim();
+    if (!raw) {
+      toast("请输入有效的视频或图片直链 URL");
+      return;
+    }
+    if (!/^(https?:\/\/|\/api\/|data:)/i.test(raw)) {
+      toast("请输入以 http(s):// 开头的在线地址或使用本机文件选择");
+      return;
+    }
+    const kind = inferWallpaperKindFromUrl(raw);
+    const derivedName = raw.split("/").pop()?.split("?")[0]?.slice(0, 48) || "在线动态壁纸";
+    setPrefs({
+      wallpaperStyle: "custom",
+      customWallpaperUrl: raw,
+      customWallpaperKind: kind,
+      customWallpaperName: derivedName
+    });
+    toast(`已应用在线${kind === "video" ? "视频" : "图像"}壁纸`);
+  };
+
+  const handleClearCustomWallpaper = async () => {
+    try {
+      await NativeBridge.system.clearWallpaperFile();
+    } catch {
+      /* ignore */
+    }
+    setWallpaperUrlDraft("");
+    setPrefs({
+      wallpaperStyle: prefs.wallpaperStyle === "custom" ? "off" : prefs.wallpaperStyle,
+      customWallpaperUrl: "",
+      customWallpaperName: ""
+    });
+    toast("已清除自定义壁纸文件");
+  };
+
   const visionModeOptions: Array<{ value: AIVisionMode; label: string }> = [
     { value: "auto", label: t("settings.visionAuto") },
     { value: "always", label: t("settings.visionAlways") },
@@ -881,11 +1086,68 @@ export const TVSettingsApp: React.FC<AppProps> = ({ launch }) => {
               </div>
 
               <TVSection
-                title="大模型接入"
+                title="Cora Cloud 官网账号（一键激活 Pro & 免配 AI 算力）"
+                footer="手机扫码或登录官网账号后，自动下发 Pro 授权与官方多模态算力网关，无需手动填写 API Key。"
+              >
+                {cloudStatus?.loggedIn ? (
+                  <>
+                    <TVListRow
+                      autoFocus
+                      icon={<Crown />}
+                      title={`${cloudStatus.displayName || cloudStatus.email}（已连接）`}
+                      subtitle={`${cloudStatus.email} · 算力余额 ${cloudStatus.aiCreditsBalance.toLocaleString()} · 模型 ${cloudStatus.aiModel || "cora-omni"}`}
+                      value={cloudStatus.proPlan === "none" ? "社区版" : cloudStatus.proPlan.toUpperCase()}
+                      checked
+                      onSelect={() => {
+                        void NativeBridge.cloud.sync().then(async (res) => {
+                          await applyProvisionedCloud(res.status);
+                          toast(res.ok ? "云端授权与算力额度已同步" : res.error || "同步失败");
+                        });
+                      }}
+                    />
+                    <TVListRow
+                      icon={<RefreshCw />}
+                      title="同步云端最新额度与授权"
+                      subtitle={`剩余 ${cloudStatus.aiCreditsBalance.toLocaleString()} 积分 · 已消耗 ${cloudStatus.aiCreditsUsed.toLocaleString()}`}
+                      value="立即同步"
+                      onSelect={() => {
+                        void NativeBridge.cloud.sync().then(async (res) => {
+                          await applyProvisionedCloud(res.status);
+                          toast(res.ok ? "云端状态已刷新" : res.error || "同步失败");
+                        });
+                      }}
+                    />
+                    <TVListRow
+                      tone="destructive"
+                      icon={<Trash2 />}
+                      title="退出 Cora Cloud 官网账号"
+                      onSelect={() => {
+                        void NativeBridge.cloud.logout().then((res) => {
+                          setCloudStatus(res.status);
+                          toast("已解绑当前电视的官网账号");
+                        });
+                      }}
+                    />
+                  </>
+                ) : (
+                  <TVListRow
+                    autoFocus
+                    tone="primary"
+                    icon={<Sparkles />}
+                    title="扫码或登录 Cora Cloud 官网账号"
+                    subtitle="登录即自动激活 Pro 许可证并免配置连通官网 AI 算力"
+                    value="一键绑定"
+                    chevron
+                    onSelect={() => void openCloudModal("qr")}
+                  />
+                )}
+              </TVSection>
+
+              <TVSection
+                title="大模型接入（自定义 / 本地模型覆盖）"
                 footer="按住遥控器 AI 键即可语音/文字控片与切台；终端也可运行 ./cora ask。"
               >
                 <TVListRow
-                  autoFocus
                   icon={<Sparkles />}
                   title="模型预设"
                   value={matchedPreset ? matchedPreset.label : `自定义 (${aiProvider})`}
@@ -968,7 +1230,7 @@ export const TVSettingsApp: React.FC<AppProps> = ({ launch }) => {
                 />
               </TVSection>
 
-              <CompanionSettingsCard toast={toast} />
+              <CompanionSettingsCard toast={toast} syncTick={cloudStatus?.lastSyncedAt || 0} />
             </>
           )}
 
@@ -1044,6 +1306,121 @@ export const TVSettingsApp: React.FC<AppProps> = ({ launch }) => {
                   value="进入屏保"
                   chevron
                   onSelect={() => triggerScreensaverNow()}
+                />
+              </TVSection>
+
+              <TVSection
+                title="主屏幕布局与动态壁纸"
+                footer="开启自定义动态壁纸后，默认采用「智能融合」模式：全局展示动态壁纸，同时将首行应用的 TopShelf 推荐转为悬浮毛玻璃卡片，互不遮挡冲突。长按主屏幕任意应用即可拖动/跨行调序。"
+              >
+                <input
+                  ref={wallpaperFileInputRef}
+                  type="file"
+                  accept="video/mp4,video/webm,video/quicktime,video/x-m4v,image/gif,image/webp,image/png,image/jpeg,image/avif"
+                  style={{ display: "none" }}
+                  onChange={(e) => void handleUploadWallpaperFile(e)}
+                />
+                {prefs.wallpaperStyle && prefs.wallpaperStyle !== "off" && (
+                  <div className="settings-wallpaper-preview">
+                    <div className="settings-wallpaper-thumb">
+                      {prefs.wallpaperStyle === "custom" && prefs.customWallpaperUrl ? (
+                        (prefs.customWallpaperKind || inferWallpaperKindFromUrl(prefs.customWallpaperUrl)) === "video" ? (
+                          <video
+                            src={prefs.customWallpaperUrl}
+                            autoPlay
+                            loop
+                            muted
+                            playsInline
+                          />
+                        ) : (
+                          <img src={prefs.customWallpaperUrl} alt="" />
+                        )
+                      ) : (
+                        <div className={`settings-wallpaper-swatch is-${prefs.wallpaperStyle === "custom" ? "aurora-flow" : prefs.wallpaperStyle}`} />
+                      )}
+                    </div>
+                    <div className="settings-wallpaper-meta">
+                      <div className="t-callout" style={{ fontWeight: 650 }}>
+                        {WALLPAPER_STYLE_OPTIONS.find((o) => o.value === prefs.wallpaperStyle)?.label}
+                      </div>
+                      <div className="t-footnote t-secondary">
+                        {prefs.wallpaperStyle === "custom"
+                          ? prefs.customWallpaperName || prefs.customWallpaperUrl || "未选择媒体，暂回退流光极光"
+                          : "GPU 合成实时动效壁纸 · 进入视频播放或离开桌面自动暂停节能"}
+                      </div>
+                      <div className="t-footnote" style={{ color: "#64d2ff" }}>
+                        TopShelf 协同：{WALLPAPER_TOPSHELF_OPTIONS.find((o) => o.value === (prefs.wallpaperTopShelfMode || "smart"))?.label}
+                      </div>
+                    </div>
+                  </div>
+                )}
+                <TVCycleRow
+                  icon={<Image />}
+                  title="动态壁纸主题"
+                  subtitle="支持内置流光主题或本地 4K MP4/WebM/MOV/GIF 自定义壁纸"
+                  options={WALLPAPER_STYLE_OPTIONS}
+                  value={prefs.wallpaperStyle || "off"}
+                  onChange={(v) => setPrefs({ wallpaperStyle: v })}
+                />
+                <TVListRow
+                  tone="primary"
+                  icon={<FolderOpen />}
+                  title={busy ? "正在处理壁纸文件…" : "从本机选择视频或动图壁纸…"}
+                  subtitle="支持 MP4 / WebM / MOV / M4V / GIF / WebP / 高清静态图"
+                  value={prefs.customWallpaperName || (prefs.customWallpaperUrl ? "已配置" : "浏览文件")}
+                  disabled={busy}
+                  onSelect={() => void handlePickLocalWallpaper()}
+                />
+                <TVTextField
+                  layout="inline"
+                  icon={<Globe />}
+                  label="在线壁纸直链 URL"
+                  value={wallpaperUrlDraft}
+                  onChange={setWallpaperUrlDraft}
+                  placeholder="https://example.com/loop.mp4 或 .gif / .jpg"
+                />
+                <TVListRow
+                  icon={<Check />}
+                  title="应用在线壁纸 URL"
+                  value={wallpaperUrlDraft.trim() ? "应用直链" : "请输入 URL"}
+                  onSelect={handleApplyWallpaperUrl}
+                />
+                <TVCycleRow
+                  icon={<Layers />}
+                  title="与 TopShelf 协同模式"
+                  subtitle="控制动态壁纸与首行应用 TopShelf 剧照/推荐卡的显示优先级"
+                  options={WALLPAPER_TOPSHELF_OPTIONS}
+                  value={prefs.wallpaperTopShelfMode || "smart"}
+                  onChange={(v) => setPrefs({ wallpaperTopShelfMode: v })}
+                />
+                {prefs.wallpaperStyle === "custom" &&
+                  Boolean(prefs.customWallpaperUrl) &&
+                  (prefs.customWallpaperKind || inferWallpaperKindFromUrl(prefs.customWallpaperUrl || "")) === "video" && (
+                    <TVToggleRow
+                      icon={<Film />}
+                      title="动态壁纸环境原声"
+                      subtitle="仅在桌面首页且未播放音乐时低音量播放"
+                      checked={Boolean(prefs.wallpaperSound)}
+                      onToggle={() => setPrefs({ wallpaperSound: !prefs.wallpaperSound })}
+                    />
+                  )}
+                {Boolean(prefs.customWallpaperUrl) && (
+                  <TVListRow
+                    tone="destructive"
+                    icon={<Trash2 />}
+                    title="清除自定义壁纸文件"
+                    onSelect={() => void handleClearCustomWallpaper()}
+                  />
+                )}
+                <TVListRow
+                  icon={<RotateCcw />}
+                  title="重置主屏幕图标默认顺序"
+                  subtitle="恢复系统应用与三方应用初始位置（三方与系统应用可自由跨行混排）"
+                  value="恢复默认"
+                  onSelect={() => {
+                    resetAppOrder();
+                    toast("已恢复主屏幕应用默认排列");
+                  }}
                 />
               </TVSection>
 
@@ -1670,6 +2047,23 @@ export const TVSettingsApp: React.FC<AppProps> = ({ launch }) => {
                     setProModalOpen(true);
                   }}
                 />
+                <TVListRow
+                  icon={<Globe />}
+                  title={cloudStatus?.loggedIn ? `官网账号已登录 (${cloudStatus.email})` : "使用 Cora Cloud 官网账号扫码激活"}
+                  subtitle={
+                    cloudStatus?.loggedIn
+                      ? `AI 算力余额 ${cloudStatus.aiCreditsBalance.toLocaleString()} · 点击同步或管理`
+                      : "无需手输激活码与 API Key，手机扫码瞬间同步 Pro 与算力"
+                  }
+                  chevron
+                  onSelect={() => {
+                    if (cloudStatus?.loggedIn) {
+                      setTab("ai");
+                    } else {
+                      void openCloudModal("qr");
+                    }
+                  }}
+                />
                 <TVToggleRow
                   icon={<Sparkles />}
                   title={t("settings.proDevPreviewTitle")}
@@ -1858,16 +2252,23 @@ export const TVSettingsApp: React.FC<AppProps> = ({ launch }) => {
                 ))}
               </TVSection>
 
-              <TVSection title="关于本机与系统维护">
+              <TVSection
+                title="关于本机与系统维护"
+                footer={
+                  updateInfo?.releaseNotes
+                    ? `${updateInfo.latestVersion ? `最新版本 v${updateInfo.latestVersion}：` : ""}${updateInfo.releaseNotes}`
+                    : "通过官网私有 Release 加密代理通道检查更新，自动校验 SHA-256 并下载安装对应架构安装包。"
+                }
+              >
                 <TVListRow
                   icon={<ArrowUpCircle />}
                   title="软件更新"
                   subtitle={
                     updateInfo
-                      ? `${updateInfo.message}${updateInfo.currentCommit ? ` (${updateInfo.currentCommit})` : ""}`
-                      : `当前设备：${status.hostname} (${status.arch})`
+                      ? `${updateInfo.message}${updateInfo.assetName ? ` · ${updateInfo.assetName} (${formatBytes(updateInfo.assetSize)})` : updateInfo.currentCommit ? ` (${updateInfo.currentCommit})` : ""}`
+                      : `当前设备：${status.hostname} (${status.arch}) · 官网云端分发通道`
                   }
-                  value={busy ? "检查中…" : "检查更新"}
+                  value={busy ? "检查中…" : updateInfo?.hasUpdate ? `v${updateInfo.latestVersion}` : "检查更新"}
                   disabled={busy}
                   onSelect={() => void handleCheckUpdate()}
                 />
@@ -1875,7 +2276,9 @@ export const TVSettingsApp: React.FC<AppProps> = ({ launch }) => {
                   <TVListRow
                     tone="primary"
                     icon={<ArrowUpCircle />}
-                    title="立即安装可用更新"
+                    title={busy ? "正在下载并校验安装包…" : `立即下载并升级至 v${updateInfo.latestVersion || ""}`}
+                    subtitle={updateInfo.assetName ? `${updateInfo.assetName} · ${formatBytes(updateInfo.assetSize)}` : undefined}
+                    value={busy ? "下载中" : "立即升级"}
                     disabled={busy}
                     onSelect={() => void handleApplyUpdate()}
                   />
@@ -2298,6 +2701,141 @@ export const TVSettingsApp: React.FC<AppProps> = ({ launch }) => {
           </FocusGroup>
         </div>
       </Sheet>
+
+      {/* Cora Cloud 官网账号扫码绑定 & 密码登录弹窗 */}
+      <Sheet
+        id="cloud-login-sheet"
+        open={cloudModalOpen}
+        title="登录 Cora Cloud 官网账号"
+        subtitle="绑定后将自动同步 Pro 授权与官网云端 AI 算力（免填 API Key）"
+        onClose={() => {
+          setCloudModalOpen(false);
+          setPairSession(null);
+        }}
+      >
+        <div className="settings-sheet-body">
+          <FocusGroup id="cloud-mode-switch" className="settings-btn-row">
+            <TVButton
+              autoFocus
+              icon={<Sparkles />}
+              onSelect={() => void openCloudModal("qr")}
+            >
+              {cloudLoginMode === "qr" ? "● 扫码快速绑定（推荐）" : "扫码快速绑定"}
+            </TVButton>
+            <TVButton
+              icon={<KeyRound />}
+              onSelect={() => {
+                setCloudLoginMode("password");
+                setCloudErr(null);
+              }}
+            >
+              {cloudLoginMode === "password" ? "● 邮箱密码登录" : "邮箱密码登录"}
+            </TVButton>
+          </FocusGroup>
+
+          {cloudLoginMode === "qr" ? (
+            <div className="tvos-qr-card" style={{ marginTop: 12 }}>
+              <div className="tvos-qr-frame">
+                {pairSession?.verificationUrl ? (
+                  <QRCodeSVG value={pairSession.verificationUrl} />
+                ) : (
+                  <div style={{ width: 188, height: 188, display: "flex", alignItems: "center", justifyContent: "center", color: "#444" }}>
+                    {cloudBusy ? "生成中…" : "点击下方刷新"}
+                  </div>
+                )}
+              </div>
+              <div className="tvos-qr-info">
+                <div className="tvos-qr-label">
+                  {pairSession?.userCode ? `配对码：${pairSession.userCode}` : "正在连接 Cora Cloud…"}
+                </div>
+                <div className="tvos-qr-sub">
+                  用手机扫描左侧二维码，或在官网「绑定电视」页面输入上方 6 位配对码并确认。
+                </div>
+                {pairSession?.verificationUrl && (
+                  <div className="tvos-qr-url">{pairSession.verificationUrl}</div>
+                )}
+              </div>
+            </div>
+          ) : (
+            <FocusGroup id="cloud-pwd-fields" style={{ display: "flex", flexDirection: "column", gap: 10, marginTop: 12 }}>
+              <TVTextField
+                layout="inline"
+                icon={<Globe />}
+                label="官网服务器"
+                value={cloudUrlDraft}
+                onChange={setCloudUrlDraft}
+                placeholder="https://coratvos.netlify.app"
+              />
+              <TVTextField
+                layout="inline"
+                icon={<User />}
+                label="官网邮箱"
+                value={cloudEmail}
+                onChange={setCloudEmail}
+                placeholder="name@example.com"
+              />
+              <TVTextField
+                layout="inline"
+                icon={<Lock />}
+                label="登录密码"
+                type="password"
+                value={cloudPwd}
+                onChange={setCloudPwd}
+                placeholder="输入官网密码"
+              />
+            </FocusGroup>
+          )}
+
+          {cloudErr && <div className="tvos-inline-note" style={{ color: "#ff6961", marginTop: 8 }}>{cloudErr}</div>}
+
+          <FocusGroup id="cloud-action-btns" className="settings-btn-row" style={{ marginTop: 14 }}>
+            {cloudLoginMode === "qr" ? (
+              <TVButton
+                icon={<RefreshCw />}
+                onSelect={() => void openCloudModal("qr")}
+              >
+                {cloudBusy ? "生成中…" : "刷新二维码"}
+              </TVButton>
+            ) : (
+              <TVButton
+                icon={<Check />}
+                onSelect={() => {
+                  if (cloudBusy) return;
+                  setCloudBusy(true);
+                  setCloudErr(null);
+                  void NativeBridge.cloud
+                    .login({ email: cloudEmail, password: cloudPwd, cloudUrl: cloudUrlDraft })
+                    .then(async (res) => {
+                      if (!res.ok || !res.status) {
+                        setCloudErr(res.error || "登录失败");
+                        return;
+                      }
+                      await applyProvisionedCloud(res.status);
+                      setCloudModalOpen(false);
+                      setCloudPwd("");
+                      toast(
+                        res.status.licenseKey
+                          ? "登录成功！已自动激活 Pro 并接入云端 AI"
+                          : "登录成功！已自动接入云端 AI 算力"
+                      );
+                    })
+                    .finally(() => setCloudBusy(false));
+                }}
+              >
+                {cloudBusy ? "登录中…" : "立即登录并配置 AI"}
+              </TVButton>
+            )}
+            <TVButton
+              onSelect={() => {
+                setCloudModalOpen(false);
+                setPairSession(null);
+              }}
+            >
+              {t("common.cancel")}
+            </TVButton>
+          </FocusGroup>
+        </div>
+      </Sheet>
     </div>
   );
 };
@@ -2415,12 +2953,16 @@ const WATCH_ALONG_OPTIONS = [
 ];
 const TTS_PROVIDER_OPTIONS: Array<{ value: TTSProvider; label: string }> = [
   { value: "off", label: "仅文字" },
+  { value: "cloud", label: "Cora Cloud 云端" },
   { value: "mimo", label: "小米 MiMo" },
   { value: "doubao", label: "豆包语音" }
 ];
 
 /** Cora 电视伴侣：Apple tvOS 分组设置区块 */
-const CompanionSettingsCard: React.FC<{ toast: (msg: string) => void }> = ({ toast }) => {
+const CompanionSettingsCard: React.FC<{ toast: (msg: string) => void; syncTick?: number }> = ({
+  toast,
+  syncTick = 0
+}) => {
   const [cfg, setCfg] = useState<CompanionConfigSnapshot | null>(null);
   const [mimoKey, setMimoKey] = useState("");
   const [mimoVoice, setMimoVoice] = useState("冰糖");
@@ -2441,7 +2983,7 @@ const CompanionSettingsCard: React.FC<{ toast: (msg: string) => void }> = ({ toa
         setDoubaoVoice(c.doubao.voiceType);
       })
       .catch(() => {});
-  }, []);
+  }, [syncTick]);
 
   const patch = async (p: CompanionConfigUpdate, note?: string) => {
     try {
@@ -2534,6 +3076,26 @@ const CompanionSettingsCard: React.FC<{ toast: (msg: string) => void }> = ({ toa
             title="问答回复语音朗读"
             checked={cfg.speakReplies}
             onToggle={() => void patch({ speakReplies: !cfg.speakReplies })}
+          />
+        )}
+        {provider === "cloud" && (
+          <TVListRow
+            icon={<Globe />}
+            title={cfg.cloud?.hasApiKey ? "Cora Cloud 高可用语音网关已就绪" : "尚未登录 Cora Cloud 官网账号"}
+            subtitle={
+              cfg.cloud?.hasApiKey
+                ? `${cfg.cloud.baseURL} · 支持云端多TTS自动切换与本地备选降级`
+                : "在上方绑定官网账号后自动下发云端语音合成能力，无需填写任何 Key"
+            }
+            value={cfg.cloud?.hasApiKey ? "已免配连通" : "待绑定"}
+            checked={Boolean(cfg.cloud?.hasApiKey)}
+            onSelect={() => {
+              toast(
+                cfg.cloud?.hasApiKey
+                  ? "Cora Cloud 云端语音网关已连通，可直接点击下方「合成试听」"
+                  : "请点击上方「扫码或登录 Cora Cloud 官网账号」完成绑定"
+              );
+            }}
           />
         )}
         {provider === "mimo" && (

@@ -35,7 +35,8 @@ export interface SystemApi {
   installExternalApp: (appId: string) => void;
   uninstallExternalApp: (appId: string) => void;
   deleteExternalApp: (appId: string, opts?: { removePackage?: boolean }) => Promise<void>;
-  reorderApps: (tier: "system" | "external", orderedIds: string[]) => void;
+  reorderApps: (orderedIds: string[]) => void;
+  resetAppOrder: () => void;
   swapOrMoveApp: (appId: string, dir: MoveDirection, cols?: number) => boolean;
   phase: SystemPhase;
   activeApp: AppManifest | null;
@@ -219,12 +220,12 @@ export function useSystemState(rawSystemApps: AppManifest[], rawDevExternalApps:
   const sessionRef = useRef(session);
   sessionRef.current = session;
 
-  const systemApps = useMemo(() => {
-    const base = rawSystemApps.map((a) => localizeAppManifest({ ...a, tier: "system" as const }, locale));
-    return applyCustomAppOrder(base, prefs.dockAppOrder);
-  }, [rawSystemApps, prefs.dockAppOrder, locale]);
+  const baseSystemApps = useMemo(
+    () => rawSystemApps.map((a) => localizeAppManifest({ ...a, tier: "system" as const }, locale)),
+    [rawSystemApps, locale]
+  );
 
-  const systemIdSet = useMemo(() => new Set(systemApps.map((a) => a.id)), [systemApps]);
+  const systemIdSet = useMemo(() => new Set(baseSystemApps.map((a) => a.id)), [baseSystemApps]);
 
   const externalCatalog = useMemo(() => {
     const devList = rawDevExternalApps
@@ -242,14 +243,19 @@ export function useSystemState(rawSystemApps: AppManifest[], rawDevExternalApps:
     [prefs.uninstalledExternalAppIds]
   );
 
-  const externalMountedApps = useMemo(
-    () => applyCustomAppOrder(externalCatalog.filter((a) => !uninstalledSet.has(a.id)), prefs.externalAppOrder),
-    [externalCatalog, uninstalledSet, prefs.externalAppOrder]
+  const mountedExternalApps = useMemo(
+    () => externalCatalog.filter((a) => !uninstalledSet.has(a.id)),
+    [externalCatalog, uninstalledSet]
   );
 
   const apps = useMemo(
-    () => [...systemApps, ...externalMountedApps],
-    [systemApps, externalMountedApps]
+    () => applyCustomAppOrder([...baseSystemApps, ...mountedExternalApps], prefs.homeAppOrder),
+    [baseSystemApps, mountedExternalApps, prefs.homeAppOrder]
+  );
+
+  const systemApps = useMemo(
+    () => apps.filter((a) => a.tier === "system"),
+    [apps]
   );
 
   const appsRef = useRef(apps);
@@ -282,34 +288,25 @@ export function useSystemState(rawSystemApps: AppManifest[], rawDevExternalApps:
   );
 
   const reorderApps = useCallback(
-    (tier: "system" | "external", orderedIds: string[]) => {
-      if (tier === "system") {
-        updatePrefs({ dockAppOrder: orderedIds });
-      } else {
-        updatePrefs({ externalAppOrder: orderedIds });
-      }
+    (orderedIds: string[]) => {
+      updatePrefs({ homeAppOrder: orderedIds });
     },
     [updatePrefs]
   );
 
+  const resetAppOrder = useCallback(() => {
+    updatePrefs({ homeAppOrder: [], dockAppOrder: [], externalAppOrder: [] });
+  }, [updatePrefs]);
+
   const swapOrMoveApp = useCallback(
     (appId: string, dir: MoveDirection, cols = 5): boolean => {
-      const isSys = systemIdSet.has(appId);
-      if (isSys) {
-        if (dir === "up" || dir === "down") return false;
-        const ids = systemApps.map((a) => a.id);
-        const next = moveAppInOrder(ids, appId, dir, cols);
-        if (!next) return false;
-        reorderApps("system", next);
-        return true;
-      }
-      const ids = externalMountedApps.map((a) => a.id);
+      const ids = appsRef.current.map((a) => a.id);
       const next = moveAppInOrder(ids, appId, dir, cols);
       if (!next) return false;
-      reorderApps("external", next);
+      reorderApps(next);
       return true;
     },
-    [externalMountedApps, reorderApps, systemApps, systemIdSet]
+    [reorderApps]
   );
 
   const refreshApps = useCallback(async (): Promise<AppManifest[]> => {
@@ -322,10 +319,13 @@ export function useSystemState(rawSystemApps: AppManifest[], rawDevExternalApps:
       .map((a) => ({ ...a, tier: "external" as const }));
     const seen = new Set(devList.map((a) => a.id));
     const catalog = [...devList, ...mapped.filter((a) => !systemIdSet.has(a.id) && !seen.has(a.id))];
-    const merged = [...systemApps, ...catalog.filter((a) => !uninstalledSet.has(a.id))];
+    const merged = applyCustomAppOrder(
+      [...baseSystemApps, ...catalog.filter((a) => !uninstalledSet.has(a.id))],
+      prefs.homeAppOrder
+    );
     AppAIRegistry.setApps(merged);
     return merged;
-  }, [systemApps, rawDevExternalApps, systemIdSet, uninstalledSet]);
+  }, [baseSystemApps, prefs.homeAppOrder, rawDevExternalApps, systemIdSet, uninstalledSet]);
 
   useEffect(() => {
     void refreshApps();
@@ -755,6 +755,7 @@ export function useSystemState(rawSystemApps: AppManifest[], rawDevExternalApps:
     uninstallExternalApp,
     deleteExternalApp,
     reorderApps,
+    resetAppOrder,
     swapOrMoveApp,
     phase: session.phase,
     activeApp: session.app,

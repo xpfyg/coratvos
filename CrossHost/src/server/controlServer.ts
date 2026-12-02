@@ -132,6 +132,36 @@ const MIME_MAP: Record<string, string> = {
   ".m4s": "video/iso.segment"
 };
 
+const WALLPAPER_VIDEO_MIME: Record<string, string> = {
+  ".mp4": "video/mp4",
+  ".m4v": "video/mp4",
+  ".webm": "video/webm",
+  ".mov": "video/quicktime",
+  ".ogg": "video/ogg",
+  ".ogv": "video/ogg"
+};
+
+const WALLPAPER_IMAGE_MIME: Record<string, string> = {
+  ".gif": "image/gif",
+  ".webp": "image/webp",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".avif": "image/avif",
+  ".svg": "image/svg+xml"
+};
+
+const MAX_WALLPAPER_UPLOAD_BYTES = 128 * 1024 * 1024;
+
+interface WallpaperMeta {
+  filePath: string;
+  fileName: string;
+  ext: string;
+  kind: "video" | "image";
+  sizeBytes: number;
+  updatedAt: number;
+}
+
 export interface ServerRoots {
   remoteWebRoot: string;
   tvWebUIRoot: string;
@@ -200,6 +230,16 @@ export interface SystemRouteHandlers {
   lifecycleAction?: (spec: { action: string; id?: string }) => Record<string, unknown>;
   listDeps?: () => unknown[];
   installDep?: (id: string) => Promise<unknown>;
+  pickWallpaperFile?: () => Promise<{ ok: boolean; canceled?: boolean; filePath?: string; error?: string }>;
+}
+
+export interface CloudRouteHandlers {
+  getStatus: () => unknown;
+  startPairing: (spec: { cloudUrl?: string }) => Promise<unknown>;
+  pollPairing: (spec: { deviceSecret: string }) => Promise<unknown>;
+  login: (spec: { email: string; password: string; cloudUrl?: string }) => Promise<unknown>;
+  sync: () => Promise<unknown>;
+  logout: () => Promise<unknown>;
 }
 
 interface ClientSession {
@@ -214,6 +254,7 @@ export class LocalControlServer {
   private wss: WebSocketServer | null = null;
   private clients = new Map<string, ClientSession>();
   private readonly artworkCacheDir: string;
+  private readonly wallpapersDir: string;
   private inFlightArtwork = new Map<string, Promise<{ filePath: string; mime: string } | null>>();
   public readonly pluginHost: AppPluginHost;
   public readonly marketService: MarketService;
@@ -230,11 +271,14 @@ export class LocalControlServer {
   public systemHandlers?: SystemRouteHandlers;
   public aiHandlers?: AIRouteHandlers;
   public companionHandlers?: CompanionRouteHandlers;
+  public cloudHandlers?: CloudRouteHandlers;
 
   constructor(private readonly roots: ServerRoots) {
     fs.mkdirSync(this.roots.userDataDir, { recursive: true });
     this.artworkCacheDir = path.join(this.roots.userDataDir, "artwork_cache");
     fs.mkdirSync(this.artworkCacheDir, { recursive: true });
+    this.wallpapersDir = path.join(this.roots.userDataDir, "wallpapers");
+    fs.mkdirSync(this.wallpapersDir, { recursive: true });
     this.pluginHost = new AppPluginHost(this.roots.userDataDir);
     const installRoot = this.roots.extraAppsRoot || path.join(this.roots.userDataDir, "Apps");
     fs.mkdirSync(installRoot, { recursive: true });
@@ -1011,6 +1055,100 @@ export class LocalControlServer {
           );
         }
       }
+      if (pathname === "/api/cloud/status" && req.method === "GET") {
+        return sendJSON(res, 200, this.cloudHandlers?.getStatus() ?? { loggedIn: false, cloudUrl: "" });
+      }
+      if (pathname === "/api/cloud/pair/start" && req.method === "POST") {
+        if (!this.isHostAdminAuthorized(req)) {
+          return sendJSON(res, 403, { ok: false, error: "Unauthorized" });
+        }
+        const body = JSON.parse((await readBody(req)) || "{}") as { cloudUrl?: string };
+        return sendJSON(
+          res,
+          200,
+          (await this.cloudHandlers?.startPairing({ cloudUrl: body.cloudUrl })) ?? { ok: false, error: "云服务模块未就绪" }
+        );
+      }
+      if (pathname === "/api/cloud/pair/poll" && req.method === "POST") {
+        if (!this.isHostAdminAuthorized(req)) {
+          return sendJSON(res, 403, { status: "error", error: "Unauthorized" });
+        }
+        const body = JSON.parse((await readBody(req)) || "{}") as { deviceSecret?: string };
+        return sendJSON(
+          res,
+          200,
+          (await this.cloudHandlers?.pollPairing({ deviceSecret: body.deviceSecret || "" })) ?? { status: "error" }
+        );
+      }
+      if (pathname === "/api/cloud/login" && req.method === "POST") {
+        if (!this.isHostAdminAuthorized(req)) {
+          return sendJSON(res, 403, { ok: false, error: "Unauthorized" });
+        }
+        const body = JSON.parse((await readBody(req)) || "{}") as {
+          email?: string;
+          password?: string;
+          cloudUrl?: string;
+        };
+        return sendJSON(
+          res,
+          200,
+          (await this.cloudHandlers?.login({
+            email: body.email || "",
+            password: body.password || "",
+            cloudUrl: body.cloudUrl
+          })) ?? { ok: false, error: "云服务模块未就绪" }
+        );
+      }
+      if (pathname === "/api/cloud/sync" && req.method === "POST") {
+        if (!this.isHostAdminAuthorized(req)) {
+          return sendJSON(res, 403, { ok: false, error: "Unauthorized" });
+        }
+        return sendJSON(res, 200, (await this.cloudHandlers?.sync()) ?? { ok: false });
+      }
+      if (pathname === "/api/cloud/logout" && req.method === "POST") {
+        if (!this.isHostAdminAuthorized(req)) {
+          return sendJSON(res, 403, { ok: false, error: "Unauthorized" });
+        }
+        return sendJSON(res, 200, (await this.cloudHandlers?.logout()) ?? { ok: false });
+      }
+
+      if (pathname === "/api/system/wallpaper/pick" && req.method === "POST") {
+        if (!this.isHostAdminAuthorized(req)) {
+          return sendJSON(res, 403, { ok: false, error: "Unauthorized" });
+        }
+        const picked = await this.systemHandlers?.pickWallpaperFile?.();
+        if (!picked || !picked.ok || !picked.filePath) {
+          return sendJSON(res, 200, {
+            ok: false,
+            canceled: Boolean(picked?.canceled),
+            error: picked?.error
+          });
+        }
+        const registered = this.registerWallpaperFile(picked.filePath);
+        return sendJSON(res, registered.ok ? 200 : 400, registered);
+      }
+
+      if (pathname === "/api/system/wallpaper/upload" && req.method === "POST") {
+        if (!this.isHostAdminAuthorized(req)) {
+          return sendJSON(res, 403, { ok: false, error: "Unauthorized" });
+        }
+        const rawName = urlObj.searchParams.get("name") || "wallpaper.mp4";
+        const uploaded = await this.handleWallpaperUpload(req, rawName);
+        return sendJSON(res, uploaded.ok ? 200 : 400, uploaded);
+      }
+
+      if (pathname === "/api/system/wallpaper" && req.method === "DELETE") {
+        if (!this.isHostAdminAuthorized(req)) {
+          return sendJSON(res, 403, { ok: false, error: "Unauthorized" });
+        }
+        this.clearWallpaperFiles();
+        return sendJSON(res, 200, { ok: true });
+      }
+
+      if (pathname === "/api/system/wallpaper/media" && (req.method === "GET" || req.method === "HEAD")) {
+        return this.serveWallpaperMedia(req, res);
+      }
+
       if (pathname === "/api/system/update/check" && req.method === "GET") {
         return sendJSON(
           res,
@@ -1826,6 +1964,253 @@ export class LocalControlServer {
 
     sysLog.info("Network", `测速完成：NAS=${nasMbps ?? "N/A"}Mbps, TMDB=${tmdbRttMs ?? "超时"}ms, Fanart=${fanartRttMs ?? "超时"}ms`);
     return { nasTarget, nasMbps, tmdbRttMs, fanartRttMs };
+  }
+
+  private get wallpaperMetaPath(): string {
+    return path.join(this.wallpapersDir, "wallpaper_meta.json");
+  }
+
+  private resolveWallpaperSpec(filePath: string): { ext: string; kind: "video" | "image"; mime: string } | null {
+    const ext = path.extname(filePath).toLowerCase();
+    if (WALLPAPER_VIDEO_MIME[ext]) {
+      return { ext, kind: "video", mime: WALLPAPER_VIDEO_MIME[ext] };
+    }
+    if (WALLPAPER_IMAGE_MIME[ext]) {
+      return { ext, kind: "image", mime: WALLPAPER_IMAGE_MIME[ext] };
+    }
+    return null;
+  }
+
+  private clearStaleUploadedWallpapers(keepPath?: string) {
+    try {
+      for (const name of fs.readdirSync(this.wallpapersDir)) {
+        if (!name.startsWith("uploaded_wallpaper")) continue;
+        const full = path.join(this.wallpapersDir, name);
+        if (keepPath && path.resolve(full) === path.resolve(keepPath)) continue;
+        try {
+          fs.unlinkSync(full);
+        } catch {
+          /* ignore */
+        }
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+
+  private writeWallpaperMeta(meta: WallpaperMeta) {
+    fs.writeFileSync(this.wallpaperMetaPath, JSON.stringify(meta, null, 2), "utf8");
+  }
+
+  private registerWallpaperFile(filePath: string): {
+    ok: boolean;
+    url?: string;
+    kind?: "video" | "image";
+    name?: string;
+    sizeBytes?: number;
+    error?: string;
+  } {
+    const resolved = path.resolve(String(filePath || "").trim());
+    if (!resolved || !fs.existsSync(resolved)) {
+      return { ok: false, error: "所选壁纸文件不存在" };
+    }
+    const st = fs.statSync(resolved);
+    if (!st.isFile()) {
+      return { ok: false, error: "所选路径不是有效文件" };
+    }
+    const spec = this.resolveWallpaperSpec(resolved);
+    if (!spec) {
+      return { ok: false, error: "不支持该壁纸格式（支持 mp4 / webm / mov / m4v / gif / webp / png / jpg / avif）" };
+    }
+    const fileName = path.basename(resolved);
+    const updatedAt = Date.now();
+    this.writeWallpaperMeta({
+      filePath: resolved,
+      fileName,
+      ext: spec.ext,
+      kind: spec.kind,
+      sizeBytes: st.size,
+      updatedAt
+    });
+    return {
+      ok: true,
+      url: `/api/system/wallpaper/media?v=${updatedAt}`,
+      kind: spec.kind,
+      name: fileName,
+      sizeBytes: st.size
+    };
+  }
+
+  private handleWallpaperUpload(
+    req: http.IncomingMessage,
+    rawName: string
+  ): Promise<{
+    ok: boolean;
+    url?: string;
+    kind?: "video" | "image";
+    name?: string;
+    sizeBytes?: number;
+    error?: string;
+  }> {
+    return new Promise((resolve) => {
+      const safeName = path.basename(rawName || "wallpaper.mp4").replace(/[^a-zA-Z0-9._\-\u4e00-\u9fa5]/g, "_") || "wallpaper.mp4";
+      const spec = this.resolveWallpaperSpec(safeName);
+      if (!spec) {
+        req.resume();
+        resolve({ ok: false, error: "不支持该壁纸格式（支持 mp4 / webm / mov / m4v / gif / webp / png / jpg / avif）" });
+        return;
+      }
+
+      const destPath = path.join(this.wallpapersDir, `uploaded_wallpaper${spec.ext}`);
+      const tmpPath = `${destPath}.tmp.${Date.now()}`;
+      const ws = fs.createWriteStream(tmpPath);
+      let total = 0;
+      let settled = false;
+
+      const fail = (error: string) => {
+        if (settled) return;
+        settled = true;
+        ws.destroy();
+        try {
+          if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+        } catch {
+          /* ignore */
+        }
+        resolve({ ok: false, error });
+      };
+
+      req.on("data", (chunk: Buffer) => {
+        if (settled) return;
+        total += chunk.length;
+        if (total > MAX_WALLPAPER_UPLOAD_BYTES) {
+          req.pause();
+          fail("壁纸文件超过 128 MB 上限");
+          return;
+        }
+        if (!ws.write(chunk)) {
+          req.pause();
+        }
+      });
+      ws.on("drain", () => {
+        if (!settled) req.resume();
+      });
+      req.on("end", () => {
+        if (settled) return;
+        ws.end(() => {
+          if (settled) return;
+          try {
+            fs.renameSync(tmpPath, destPath);
+            this.clearStaleUploadedWallpapers(destPath);
+            const updatedAt = Date.now();
+            this.writeWallpaperMeta({
+              filePath: destPath,
+              fileName: safeName,
+              ext: spec.ext,
+              kind: spec.kind,
+              sizeBytes: total,
+              updatedAt
+            });
+            settled = true;
+            resolve({
+              ok: true,
+              url: `/api/system/wallpaper/media?v=${updatedAt}`,
+              kind: spec.kind,
+              name: safeName,
+              sizeBytes: total
+            });
+          } catch (err) {
+            fail(err instanceof Error ? err.message : String(err));
+          }
+        });
+      });
+      req.on("error", (err) => fail(err.message));
+      ws.on("error", (err) => fail(err.message));
+    });
+  }
+
+  private clearWallpaperFiles() {
+    try {
+      if (fs.existsSync(this.wallpaperMetaPath)) fs.unlinkSync(this.wallpaperMetaPath);
+    } catch {
+      /* ignore */
+    }
+    this.clearStaleUploadedWallpapers();
+  }
+
+  private serveWallpaperMedia(req: http.IncomingMessage, res: http.ServerResponse) {
+    let meta: WallpaperMeta | null = null;
+    try {
+      if (fs.existsSync(this.wallpaperMetaPath)) {
+        meta = JSON.parse(fs.readFileSync(this.wallpaperMetaPath, "utf8")) as WallpaperMeta;
+      }
+    } catch {
+      meta = null;
+    }
+    if (!meta?.filePath || !fs.existsSync(meta.filePath)) {
+      res.writeHead(404);
+      res.end("Wallpaper Not Found");
+      return;
+    }
+    const stat = fs.statSync(meta.filePath);
+    if (!stat.isFile()) {
+      res.writeHead(404);
+      res.end("Wallpaper Not Found");
+      return;
+    }
+    const spec = this.resolveWallpaperSpec(meta.filePath);
+    const contentType = spec?.mime || "application/octet-stream";
+    const total = stat.size;
+    const rangeHeader = req.headers.range;
+
+    if (rangeHeader && total > 0) {
+      const m = /^bytes=(\d*)-(\d*)$/i.exec(String(rangeHeader).trim());
+      if (!m) {
+        res.writeHead(416, { "Content-Range": `bytes */${total}` });
+        res.end();
+        return;
+      }
+      const start = m[1] ? Number.parseInt(m[1], 10) : 0;
+      const end = m[2] ? Math.min(total - 1, Number.parseInt(m[2], 10)) : total - 1;
+      if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || start > end || start >= total) {
+        res.writeHead(416, { "Content-Range": `bytes */${total}` });
+        res.end();
+        return;
+      }
+      const chunkSize = end - start + 1;
+      res.writeHead(206, {
+        "Content-Range": `bytes ${start}-${end}/${total}`,
+        "Accept-Ranges": "bytes",
+        "Content-Length": chunkSize,
+        "Content-Type": contentType,
+        "Cache-Control": "private, max-age=3600"
+      });
+      if (req.method === "HEAD") {
+        res.end();
+        return;
+      }
+      const stream = fs.createReadStream(meta.filePath, { start, end });
+      stream.on("error", () => {
+        if (!res.writableEnded) res.destroy();
+      });
+      stream.pipe(res);
+      return;
+    }
+
+    res.writeHead(200, {
+      "Content-Type": contentType,
+      "Content-Length": total,
+      "Accept-Ranges": "bytes",
+      "Cache-Control": "private, max-age=3600"
+    });
+    if (req.method === "HEAD") {
+      res.end();
+      return;
+    }
+    const stream = fs.createReadStream(meta.filePath);
+    stream.on("error", () => {
+      if (!res.writableEnded) res.destroy();
+    });
+    stream.pipe(res);
   }
 
   public static primaryLANAddress(): string {

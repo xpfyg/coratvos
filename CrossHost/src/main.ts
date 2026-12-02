@@ -14,9 +14,11 @@ import { DrmKernelEngine } from "./player/drmKernelEngine";
 import { PlayerCoordinator } from "./player/playerCoordinator";
 import { LocalControlServer } from "./server/controlServer";
 import { CecBridge } from "./system/cecBridge";
+import { CoraCloudClient } from "./cloud/coraCloudClient";
 import { DepsManager } from "./system/depsManager";
 import { DisplayBridge } from "./system/displayBridge";
 import { OSBridge } from "./system/osBridge";
+import { applyOtaUpdate, checkOtaUpdate, readClientPackageVersion } from "./system/otaUpdater";
 import { detectMemoryProfile, detectVirtualMachine, isLowFxGraphicsMode, setHostFetchImpl } from "./system/runtimeEnv";
 import { sysLog } from "./system/systemLogger";
 import { testAIConnection } from "./ai/llmClient";
@@ -99,6 +101,7 @@ class CrossHostApp {
   private cecBridge = new CecBridge();
   private displayBridge!: DisplayBridge;
   private depsManager!: DepsManager;
+  private cloudClient!: CoraCloudClient;
 
   private scene: TVSceneMode = "launcher";
   private gamepadLayout: "classic" | "fps" = "classic";
@@ -179,6 +182,38 @@ class CrossHostApp {
         isEncryptionAvailable: () => safeStorage.isEncryptionAvailable(),
         encryptString: (plainText) => safeStorage.encryptString(plainText),
         decryptString: (encrypted) => safeStorage.decryptString(encrypted)
+      }
+    });
+    this.cloudClient = new CoraCloudClient(userDataDir, {
+      safeStorage: {
+        isEncryptionAvailable: () => safeStorage.isEncryptionAvailable(),
+        encryptString: (plainText) => safeStorage.encryptString(plainText),
+        decryptString: (encrypted) => safeStorage.decryptString(encrypted)
+      },
+      onProvisioned: async (payload) => {
+        if (payload.account.licenseKey) {
+          this.systemPrefs = { ...this.systemPrefs, licenseKey: payload.account.licenseKey };
+          this.savePersistedSystemPrefs(systemPrefsFile);
+        }
+        this.aiConfigStore.update({
+          provider: payload.aiGateway.provider,
+          baseURL: payload.aiGateway.baseURL,
+          apiKey: payload.aiGateway.apiKey,
+          model: payload.aiGateway.model
+        });
+        const curCompanion = this.companionConfig.getRaw();
+        this.companionConfig.update({
+          cloud: {
+            baseURL: payload.aiGateway.baseURL,
+            apiKey: payload.aiGateway.apiKey || payload.cloudToken || ""
+          },
+          ...(curCompanion.ttsProvider === "off" ? { ttsProvider: "cloud" } : {})
+        });
+        sysLog.info(
+          "Cloud",
+          `官网账号已同步 (${payload.account.email} · 方案=${payload.account.proPlan} · AI算力=${payload.account.aiCreditsBalance})`
+        );
+        this.pushState();
       }
     });
     this.refreshChannels();
@@ -270,7 +305,9 @@ class CrossHostApp {
           return { ok: false, skipped: true, error: "未开启回答语音播报" };
         }
         const override =
-          spec.provider === "mimo" || spec.provider === "doubao" ? (spec.provider as TTSProvider) : undefined;
+          spec.provider === "cloud" || spec.provider === "mimo" || spec.provider === "doubao"
+            ? (spec.provider as TTSProvider)
+            : undefined;
         return synthesizeSpeech(cfg, spec.text, { mood: spec.mood, providerOverride: override });
       },
       getMemory: () => {
@@ -405,13 +442,79 @@ class CrossHostApp {
           mountRootDir: path.join(userDataDir, "mounts")
         }),
       getNetworkInfo: () => this.osBridge.getNetworkDiagnostics() as unknown as Record<string, unknown>,
-      checkUpdate: () => this.osBridge.checkGitUpdate(this.projectRoot),
-      applyUpdate: () => this.osBridge.applyGitUpdate(this.projectRoot),
+      checkUpdate: () =>
+        checkOtaUpdate({
+          cloudUrl: this.cloudClient.getPublicStatus().cloudUrl,
+          currentVersion: readClientPackageVersion(app.getVersion()),
+          platform: process.platform,
+          arch: process.arch
+        }) as unknown as Promise<Record<string, unknown>>,
+      applyUpdate: () =>
+        applyOtaUpdate({
+          cloudUrl: this.cloudClient.getPublicStatus().cloudUrl,
+          currentVersion: readClientPackageVersion(app.getVersion()),
+          platform: process.platform,
+          arch: process.arch,
+          userDataDir,
+          openInstaller: async (filePath) => {
+            const openErr = await shell.openPath(filePath);
+            if (openErr) shell.showItemInFolder(filePath);
+            return openErr;
+          }
+        }),
       getLifecycle: () => this.getLifecycleSnapshot(),
       lifecycleAction: (spec) => this.handleLifecycleAction(spec.action, spec.id),
       listDeps: () => this.depsManager.listDeps(),
-      installDep: (id) => this.depsManager.installDep(id)
+      installDep: (id) => this.depsManager.installDep(id),
+      pickWallpaperFile: async () => {
+        if (!this.mainWindow || this.mainWindow.isDestroyed()) {
+          return { ok: false, error: "窗口未就绪" };
+        }
+        const res = await dialog.showOpenDialog(this.mainWindow, {
+          title: "选择自定义动态壁纸（视频 / 动图 / 图片）",
+          buttonLabel: "设为壁纸",
+          properties: ["openFile"],
+          filters: [
+            {
+              name: "动态视频与图像壁纸",
+              extensions: ["mp4", "webm", "mov", "m4v", "gif", "webp", "png", "jpg", "jpeg", "avif"]
+            }
+          ]
+        });
+        return {
+          ok: !res.canceled && Boolean(res.filePaths[0]),
+          canceled: res.canceled,
+          filePath: res.filePaths[0]
+        };
+      }
     };
+
+    this.controlServer.cloudHandlers = {
+      getStatus: () => this.cloudClient.getPublicStatus(),
+      startPairing: (spec) =>
+        this.cloudClient.startDevicePairing({
+          deviceId: this.controlServer.deviceId,
+          deviceName: os.hostname().replace(/\.local$/, "") || "CoraOS 主机",
+          platform: process.platform,
+          cloudUrl: spec.cloudUrl
+        }),
+      pollPairing: (spec) => this.cloudClient.pollDevicePairing(spec.deviceSecret),
+      login: (spec) =>
+        this.cloudClient.loginWithPassword({
+          email: spec.email,
+          password: spec.password,
+          cloudUrl: spec.cloudUrl,
+          deviceId: this.controlServer.deviceId,
+          deviceName: os.hostname().replace(/\.local$/, "") || "CoraOS 主机",
+          platform: process.platform
+        }),
+      sync: () => this.cloudClient.syncAccount(),
+      logout: () => this.cloudClient.logout()
+    };
+
+    if (this.cloudClient.isLoggedIn) {
+      void this.cloudClient.syncAccount().catch(() => {});
+    }
 
     const port = await this.controlServer.start(8765);
     this.player.setLocalHTTPPort(port);

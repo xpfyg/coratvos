@@ -1,5 +1,13 @@
 import { useCallback, useSyncExternalStore } from "react";
-import type { ScreensaverStyle, SystemLocaleSetting, TVSystemPrefs, TVUserProfile } from "../bridge/types";
+import type {
+  CustomWallpaperKind,
+  DynamicWallpaperStyle,
+  ScreensaverStyle,
+  SystemLocaleSetting,
+  TVSystemPrefs,
+  TVUserProfile,
+  WallpaperTopShelfMode
+} from "../bridge/types";
 import {
   getSoundPlaySeq,
   playTvSound,
@@ -7,7 +15,16 @@ import {
   type TVSoundKind,
 } from "../sound/tvSoundEngine";
 
-export { getSoundPlaySeq, type PlayTvSoundOptions, type TVSoundKind, type ScreensaverStyle, type SystemLocaleSetting };
+export {
+  getSoundPlaySeq,
+  type PlayTvSoundOptions,
+  type TVSoundKind,
+  type ScreensaverStyle,
+  type SystemLocaleSetting,
+  type DynamicWallpaperStyle,
+  type WallpaperTopShelfMode,
+  type CustomWallpaperKind
+};
 
 export const SYSTEM_PREFS_STORAGE_KEY = "coraos_system_prefs_v1";
 const LEGACY_PREFS_STORAGE_KEY = "mactv_system_prefs_v1";
@@ -46,9 +63,38 @@ export const DEFAULT_SYSTEM_PREFS: TVSystemPrefs = {
   proTrialStartedAt: 0,
   devProPreview: false,
   uninstalledExternalAppIds: [],
+  homeAppOrder: [],
   dockAppOrder: [],
-  externalAppOrder: []
+  externalAppOrder: [],
+  wallpaperStyle: "off",
+  customWallpaperUrl: "",
+  customWallpaperKind: "video",
+  customWallpaperName: "",
+  wallpaperTopShelfMode: "smart",
+  wallpaperSound: false
 };
+
+export function inferWallpaperKindFromUrl(url: string): CustomWallpaperKind {
+  const raw = String(url || "").trim();
+  if (!raw) return "image";
+  let pathname = raw.toLowerCase();
+  try {
+    pathname = new URL(raw, "http://127.0.0.1").pathname.toLowerCase();
+  } catch {
+    pathname = raw.split("?")[0].split("#")[0].toLowerCase();
+  }
+  if (
+    pathname.endsWith(".mp4") ||
+    pathname.endsWith(".webm") ||
+    pathname.endsWith(".mov") ||
+    pathname.endsWith(".m4v") ||
+    pathname.endsWith(".ogg") ||
+    pathname.endsWith(".ogv")
+  ) {
+    return "video";
+  }
+  return "image";
+}
 
 function clamp(n: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, n));
@@ -133,6 +179,48 @@ export function normalizeSystemPrefs(raw?: unknown): TVSystemPrefs {
         )
       : [];
 
+  const dockAppOrder = normalizeIdList(r.dockAppOrder);
+  const externalAppOrder = normalizeIdList(r.externalAppOrder);
+  const rawHomeOrder = normalizeIdList(r.homeAppOrder);
+  const homeAppOrder =
+    rawHomeOrder.length > 0
+      ? rawHomeOrder
+      : dockAppOrder.length > 0 || externalAppOrder.length > 0
+        ? Array.from(new Set([...dockAppOrder, ...externalAppOrder]))
+        : [];
+
+  const rawWallpaperStyle = r.wallpaperStyle;
+  const wallpaperStyle: DynamicWallpaperStyle =
+    rawWallpaperStyle === "off" ||
+    rawWallpaperStyle === "aurora-flow" ||
+    rawWallpaperStyle === "cyber-prism" ||
+    rawWallpaperStyle === "deep-ocean" ||
+    rawWallpaperStyle === "molten-gold" ||
+    rawWallpaperStyle === "custom"
+      ? rawWallpaperStyle
+      : DEFAULT_SYSTEM_PREFS.wallpaperStyle!;
+
+  const customWallpaperUrl =
+    typeof r.customWallpaperUrl === "string" ? r.customWallpaperUrl.trim() : "";
+
+  const customWallpaperKind: CustomWallpaperKind =
+    r.customWallpaperKind === "video" || r.customWallpaperKind === "image"
+      ? r.customWallpaperKind
+      : customWallpaperUrl
+        ? inferWallpaperKindFromUrl(customWallpaperUrl)
+        : "video";
+
+  const customWallpaperName =
+    typeof r.customWallpaperName === "string" ? r.customWallpaperName.trim().slice(0, 80) : "";
+
+  const rawTopShelfMode = r.wallpaperTopShelfMode;
+  const wallpaperTopShelfMode: WallpaperTopShelfMode =
+    rawTopShelfMode === "smart" ||
+    rawTopShelfMode === "shelf_priority" ||
+    rawTopShelfMode === "wallpaper_only"
+      ? rawTopShelfMode
+      : DEFAULT_SYSTEM_PREFS.wallpaperTopShelfMode!;
+
   return {
     language,
     overscanScale: Number(clamp(rawOverscan, 0.9, 1).toFixed(2)),
@@ -165,8 +253,15 @@ export function normalizeSystemPrefs(raw?: unknown): TVSystemPrefs {
         : 0,
     devProPreview: typeof r.devProPreview === "boolean" ? r.devProPreview : false,
     uninstalledExternalAppIds: normalizeIdList(r.uninstalledExternalAppIds),
-    dockAppOrder: normalizeIdList(r.dockAppOrder),
-    externalAppOrder: normalizeIdList(r.externalAppOrder)
+    homeAppOrder,
+    dockAppOrder,
+    externalAppOrder,
+    wallpaperStyle,
+    customWallpaperUrl,
+    customWallpaperKind,
+    customWallpaperName,
+    wallpaperTopShelfMode,
+    wallpaperSound: typeof r.wallpaperSound === "boolean" ? r.wallpaperSound : DEFAULT_SYSTEM_PREFS.wallpaperSound
   };
 }
 

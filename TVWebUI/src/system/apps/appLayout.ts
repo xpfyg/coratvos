@@ -33,11 +33,17 @@ export function moveAppInOrder(
   const idx = orderedIds.indexOf(appId);
   if (idx < 0) return null;
 
+  const currentRow = Math.floor(idx / cols);
+  const totalRows = Math.ceil(orderedIds.length / cols);
+
   let targetIdx = -1;
   if (dir === "left") targetIdx = idx - 1;
   else if (dir === "right") targetIdx = idx + 1;
   else if (dir === "up") targetIdx = idx - cols;
-  else if (dir === "down") targetIdx = idx + cols;
+  else if (dir === "down") {
+    if (currentRow + 1 >= totalRows) return null;
+    targetIdx = Math.min(idx + cols, orderedIds.length - 1);
+  }
 
   if (targetIdx < 0 || targetIdx >= orderedIds.length || targetIdx === idx) {
     return null;

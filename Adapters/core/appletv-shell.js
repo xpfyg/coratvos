@@ -337,6 +337,10 @@
           this.switchTab(this.activeTab, "");
         }
       }
+
+      if (typeof this.spec.onBrowseMounted === "function") {
+        this.spec.onBrowseMounted(this);
+      }
     }
 
     unmountBrowseShell() {
@@ -481,6 +485,7 @@
             this.clearBrowseCache();
             this.closeLoginModal();
             await this.refreshUserProfile();
+            this.spec.onAuthChanged?.(this.currentProfile);
             Core.showOSD("check", "登录成功", "已同步关注动态与观看记录");
             await this.reloadCurrentTabContent();
           } else if (poll?.code === 86090) {
@@ -564,6 +569,7 @@
         this.clearBrowseCache();
         this.closeLoginModal();
         await this.refreshUserProfile();
+        this.spec.onAuthChanged?.(this.currentProfile);
         Core.showOSD("logout", "已退出当前账号");
         await this.reloadCurrentTabContent();
       });
@@ -588,13 +594,16 @@
 
       const route = this.spec.detectRoute ? this.spec.detectRoute(location) : "browse";
       if (route === "browse") {
-        Core.setFocusScope("#mactv-atv-shell");
+        const customScope = typeof this.spec.getActiveFocusScope === "function" ? this.spec.getActiveFocusScope() : null;
+        Core.setFocusScope(customScope || "#mactv-atv-shell");
         if (restoreFocus) {
           const fallback = document.getElementById("atv-account-btn");
           const target =
             this.lastFocusBeforeModal && document.body.contains(this.lastFocusBeforeModal)
               ? this.lastFocusBeforeModal
-              : fallback;
+              : customScope
+                ? document.querySelector(`${customScope} [data-tv-focusable]`)
+                : fallback;
           if (target) setTimeout(() => Core.setFocus(target, false), 30);
         }
       }
@@ -755,6 +764,7 @@
         let nextRow = 1;
         let heroHTML = "";
         if (hasHero) {
+          const hasDetailHook = typeof this.spec.onOpenItem === "function";
           heroHTML = `
             <section class="atv-hero-section" id="atv-hero-section">
               <div class="atv-hero-content" id="atv-hero-content"></div>
@@ -771,13 +781,27 @@
                     <span class="atv-btn-ico">${Core.icon("play")}</span>
                     <span>立即播放</span>
                   </button>
+                  ${
+                    hasDetailHook
+                      ? `<button class="atv-cta-btn atv-focus-custom"
+                          type="button"
+                          id="atv-hero-detail-btn"
+                          aria-label="详情与三连"
+                          data-tv-focusable="true"
+                          data-tv-row="1"
+                          data-tv-col="1">
+                    <span class="atv-btn-ico">${Core.icon("sparkles")}</span>
+                    <span>详情与三连</span>
+                  </button>`
+                      : ""
+                  }
                   <button class="atv-cta-btn atv-focus-custom"
                           type="button"
                           id="atv-hero-next-btn"
                           aria-label="切换焦点海报"
                           data-tv-focusable="true"
                           data-tv-row="1"
-                          data-tv-col="1">
+                          data-tv-col="${hasDetailHook ? 2 : 1}">
                     <span class="atv-btn-ico">${Core.icon("sparkles")}</span>
                     <span>下一张焦点</span>
                   </button>
@@ -787,7 +811,7 @@
                           aria-label="换一批推荐"
                           data-tv-focusable="true"
                           data-tv-row="1"
-                          data-tv-col="2">
+                          data-tv-col="${hasDetailHook ? 3 : 2}">
                     <span class="atv-btn-ico">${Core.icon("refresh")}</span>
                     <span>换一批推荐</span>
                   </button>
@@ -828,6 +852,10 @@
         if (hasHero) {
           this.updateHeroSpotlight(0);
           document.getElementById("atv-hero-play-btn")?.addEventListener("click", () => {
+            const item = this.heroItems[this.heroIndex];
+            if (item?.url) this.playVideoDirect(item);
+          });
+          document.getElementById("atv-hero-detail-btn")?.addEventListener("click", () => {
             const item = this.heroItems[this.heroIndex];
             if (item?.url) this.openVideoItem(item);
           });
@@ -983,9 +1011,12 @@
                  ${isDefault ? 'data-tv-default="true"' : ""}
                  data-tv-row="${row}"
                  data-tv-col="${col}"
+                 data-id="${escapeHTML(item.id || "")}"
                  data-url="${escapeHTML(item.url || "")}"
                  data-title="${escapeHTML(item.title || "")}"
                  data-subtitle="${escapeHTML(item.subtitle || item.author || "")}"
+                 data-author="${escapeHTML(item.author || item.subtitle || "")}"
+                 data-cover="${escapeHTML(item.cover || "")}"
                  data-backdrop="${escapeHTML(item.backdrop || item.cover || "")}"
                  tabindex="0">
           <div class="atv-card-artwork">
@@ -1007,16 +1038,19 @@
           const url = card.dataset.url;
           if (!url) return;
           this.openVideoItem({
+            id: card.dataset.id || "",
             url,
             title: card.dataset.title || "",
             subtitle: card.dataset.subtitle || "",
+            author: card.dataset.author || "",
+            cover: card.dataset.cover || "",
             backdrop: card.dataset.backdrop || ""
           });
         });
       });
     }
 
-    openVideoItem(item) {
+    playVideoDirect(item) {
       if (!item?.url) return;
       this.saveNavigationSnapshot();
       const payload = {
@@ -1031,6 +1065,16 @@
       requestAnimationFrame(() => {
         location.replace(item.url);
       });
+    }
+
+    openVideoItem(item, opts = {}) {
+      if (!item?.url) return;
+      if (!opts?.directPlay && typeof this.spec.onOpenItem === "function") {
+        try {
+          if (this.spec.onOpenItem(item, this) === true) return;
+        } catch (_) {}
+      }
+      this.playVideoDirect(item);
     }
 
     restoreOrDefaultFocus(container, restorePos) {

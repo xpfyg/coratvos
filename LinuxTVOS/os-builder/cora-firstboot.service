@@ -1,0 +1,14 @@
+[Unit]
+Description=CoraOS First-Boot Partition Grow & Hardware Provisioning
+DefaultDependencies=no
+After=local-fs.target systemd-remount-fs.service
+Before=cora-os.service NetworkManager.service avahi-daemon.service
+ConditionPathExists=!/var/lib/coraos/firstboot.done
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/cora-firstboot.sh
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

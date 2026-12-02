@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { hostFetch } from "../system/runtimeEnv";
 import type { StoredCompanionConfig, TTSProvider } from "./companionConfig";
 
 export interface TTSResult {
@@ -30,6 +31,45 @@ function cleanForSpeech(text: string): string {
     .slice(0, 300);
 }
 
+/** Cora Cloud 高可用语音合成网关（支持云端多厂商自动切换与熔断） */
+async function synthCloud(cfg: StoredCompanionConfig["cloud"], text: string, mood?: string): Promise<TTSResult> {
+  if (!cfg.baseURL || !cfg.apiKey) {
+    return { ok: false, provider: "cloud", error: "未连接 Cora Cloud 云端语音网关" };
+  }
+  const base = cfg.baseURL.replace(/\/+$/, "");
+  const url = base.endsWith("/tts") ? base : `${base}/tts`;
+  const res = await hostFetch(url, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${cfg.apiKey}`
+    },
+    body: JSON.stringify({
+      text,
+      mood,
+      ...(cfg.voice ? { voice: cfg.voice } : {})
+    }),
+    signal: AbortSignal.timeout(20_000)
+  });
+  const json = (await res.json().catch(() => ({}))) as {
+    ok?: boolean;
+    mimeType?: string;
+    base64?: string;
+    error?: { message?: string } | string;
+  };
+  if (!res.ok || !json.ok || !json.base64) {
+    const errMsg =
+      typeof json.error === "string" ? json.error : json.error?.message || `HTTP ${res.status}`;
+    return { ok: false, provider: "cloud", error: `Cora Cloud TTS 失败: ${errMsg}` };
+  }
+  return {
+    ok: true,
+    provider: "cloud",
+    mimeType: json.mimeType || "audio/mpeg",
+    base64: json.base64
+  };
+}
+
 /**
  * 小米 MiMo-TTS（OpenAI Chat Completions 兼容格式）
  * 目标文本放在 assistant 消息里，user 消息用于风格指令
@@ -43,7 +83,7 @@ async function synthMimo(cfg: StoredCompanionConfig["mimo"], text: string, mood?
   if (style) messages.push({ role: "user", content: style });
   messages.push({ role: "assistant", content: text });
 
-  const res = await fetch(url, {
+  const res = await hostFetch(url, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -72,7 +112,7 @@ async function synthMimo(cfg: StoredCompanionConfig["mimo"], text: string, mood?
 /** 豆包语音合成大模型（火山引擎 openspeech HTTP 非流式接口） */
 async function synthDoubao(cfg: StoredCompanionConfig["doubao"], text: string): Promise<TTSResult> {
   if (!cfg.appId || !cfg.accessToken) return { ok: false, provider: "doubao", error: "未配置豆包 AppID / Access Token" };
-  const res = await fetch("https://openspeech.bytedance.com/api/v1/tts", {
+  const res = await hostFetch("https://openspeech.bytedance.com/api/v1/tts", {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -116,13 +156,38 @@ export async function synthesizeSpeech(
   text: string,
   opts?: { mood?: string; providerOverride?: TTSProvider }
 ): Promise<TTSResult> {
-  const provider = opts?.providerOverride ?? cfg.ttsProvider;
+  const preferred = opts?.providerOverride ?? cfg.ttsProvider;
   const clean = cleanForSpeech(text);
   if (!clean) return { ok: false, skipped: true, error: "文本为空" };
-  if (provider === "off") return { ok: false, skipped: true, error: "语音播报未开启" };
-  try {
-    return provider === "mimo" ? await synthMimo(cfg.mimo, clean, opts?.mood) : await synthDoubao(cfg.doubao, clean);
-  } catch (err) {
-    return { ok: false, provider, error: err instanceof Error ? err.message : String(err) };
+  if (preferred === "off") return { ok: false, skipped: true, error: "语音播报未开启" };
+
+  // Build ordered failover chain: preferred first, then any other configured channels
+  const allProviders: Array<"cloud" | "mimo" | "doubao"> = ["cloud", "mimo", "doubao"];
+  const configured = new Set<"cloud" | "mimo" | "doubao">();
+  if (cfg.cloud?.baseURL && cfg.cloud?.apiKey) configured.add("cloud");
+  if (cfg.mimo?.apiKey) configured.add("mimo");
+  if (cfg.doubao?.appId && cfg.doubao?.accessToken) configured.add("doubao");
+
+  const chain: Array<"cloud" | "mimo" | "doubao"> = [];
+  chain.push(preferred);
+  for (const p of allProviders) {
+    if (p !== preferred && configured.has(p)) chain.push(p);
   }
+
+  let lastResult: TTSResult = { ok: false, provider: preferred, error: "语音合成失败" };
+  for (const candidate of chain) {
+    try {
+      const res =
+        candidate === "cloud"
+          ? await synthCloud(cfg.cloud, clean, opts?.mood)
+          : candidate === "mimo"
+            ? await synthMimo(cfg.mimo, clean, opts?.mood)
+            : await synthDoubao(cfg.doubao, clean);
+      if (res.ok) return res;
+      lastResult = res;
+    } catch (err) {
+      lastResult = { ok: false, provider: candidate, error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+  return lastResult;
 }

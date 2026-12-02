@@ -461,3 +461,64 @@
   padding-bottom: calc(18 * var(--u));
   max-height: calc(600 * var(--u));
 }
+
+/* ==================== Dynamic Wallpaper Preview ==================== */
+.settings-wallpaper-preview {
+  display: flex;
+  align-items: center;
+  gap: calc(22 * var(--u));
+  padding: calc(18 * var(--u)) calc(22 * var(--u));
+  background: rgba(255, 255, 255, 0.035);
+  border-bottom: calc(1 * var(--u)) solid rgba(255, 255, 255, 0.08);
+}
+
+.settings-wallpaper-thumb {
+  width: calc(220 * var(--u));
+  aspect-ratio: 16 / 9;
+  border-radius: calc(14 * var(--u));
+  overflow: hidden;
+  flex-shrink: 0;
+  border: calc(1 * var(--u)) solid rgba(255, 255, 255, 0.16);
+  background: #080b14;
+}
+
+.settings-wallpaper-thumb video,
+.settings-wallpaper-thumb img,
+.settings-wallpaper-swatch {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.settings-wallpaper-swatch.is-aurora-flow {
+  background: radial-gradient(circle at 25% 30%, #0a84ff, transparent 58%),
+    radial-gradient(circle at 75% 65%, #30d158, transparent 58%),
+    #071020;
+}
+
+.settings-wallpaper-swatch.is-cyber-prism {
+  background: radial-gradient(circle at 25% 30%, #00f5d4, transparent 58%),
+    radial-gradient(circle at 75% 65%, #ff2a85, transparent 58%),
+    #120822;
+}
+
+.settings-wallpaper-swatch.is-deep-ocean {
+  background: radial-gradient(circle at 30% 25%, #00b4d8, transparent 58%),
+    radial-gradient(circle at 75% 70%, #0077b6, transparent 58%),
+    #030f24;
+}
+
+.settings-wallpaper-swatch.is-molten-gold {
+  background: radial-gradient(circle at 25% 30%, #ff9f0a, transparent 58%),
+    radial-gradient(circle at 75% 65%, #ff375f, transparent 58%),
+    #17090d;
+}
+
+.settings-wallpaper-meta {
+  display: flex;
+  flex-direction: column;
+  gap: calc(6 * var(--u));
+  min-width: 0;
+  flex: 1;
+}

@@ -4,11 +4,12 @@ CoraOS follows an **Open-Core + Dual-Licensing** model designed to keep the pers
 
 ---
 
-## 1. Community Edition (Open-Core — GPLv3+)
+## 1. Community Edition (Open-Core — AGPL-3.0-or-later)
 
-- **Covered Modules**: `CrossHost/`, `TVWebUI/`, `RemoteWeb/`, `@cora/sdk`, and built-in system UI.
+- **Covered Modules**: `CrossHost/`, `TVWebUI/`, `RemoteWeb/`, `LinuxTVOS/`, `Adapters/`, and `@cora/sdk`.
 - **Price**: Free forever for personal, home-theater (HTPC), and non-commercial community use.
-- **Requirements**: Any public redistribution or modified fork under the Community License must remain open-source under GNU GPLv3+ (`LICENSE`).
+- **Requirements**: Any public redistribution, hardware pre-installation, or networked/modified fork under the Community License must remain open-source under **GNU AGPL-3.0** (`LICENSE`).
+- **Companion Native iOS App**: The standalone native iOS Remote App is maintained in a separate closed-source repository; the built-in WebSocket PWA remote (`RemoteWeb/`) is fully open-source under AGPL-3.0.
 
 ---
 

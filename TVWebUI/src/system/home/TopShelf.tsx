@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { Play } from "lucide-react";
 import type { AppManifest, ShelfHeroItem, TopShelfContent } from "../apps/types";
+import type { WallpaperTopShelfMode } from "../bridge/types";
 import { Focusable, FocusGroup } from "../focus/react";
 import { useSystem } from "../apps/AppManager";
 import { duration, ease, stagger } from "../motion/tokens";
@@ -42,14 +43,24 @@ interface Props {
   allApps: AppManifest[];
   dimmed: boolean;
   paused: boolean;
+  wallpaperActive?: boolean;
+  coexistMode?: WallpaperTopShelfMode;
 }
 
 /**
  * Top Shelf：首行（Dock）焦点应用提供的全幅内容。
  * carousel：剧照轮播 + Ken Burns + 交叉淡入；sectioned：海报行。
  * 无内容时展示由应用 tint 组成的流动极光与应用介绍。
+ * 当启用了动态壁纸时，根据 coexistMode 智能融合/让位，避免与动态壁纸互相遮挡冲突。
  */
-export const TopShelf: React.FC<Props> = ({ app, allApps, dimmed, paused }) => {
+export const TopShelf: React.FC<Props> = ({
+  app,
+  allApps,
+  dimmed,
+  paused,
+  wallpaperActive = false,
+  coexistMode = "smart"
+}) => {
   const content = useShelfContent(app);
   const { launch } = useSystem();
   const { t } = useI18n();
@@ -78,31 +89,52 @@ export const TopShelf: React.FC<Props> = ({ app, allApps, dimmed, paused }) => {
     setAmbient(hexToRgb(app?.tint || "#1c2030", backdrop ? 0.18 : 0.55));
   }, [backdrop, app?.tint]);
 
+  const wallpaperOnly = wallpaperActive && coexistMode === "wallpaper_only";
+  const smartCoexist = wallpaperActive && coexistMode === "smart";
+  const shelfPriorityWithWallpaper = wallpaperActive && coexistMode === "shelf_priority";
+
+  const showFullBackdrop =
+    !wallpaperOnly &&
+    !smartCoexist &&
+    Boolean(backdrop) &&
+    !(shelfPriorityWithWallpaper && dimmed);
+  const showAurora = !wallpaperActive && !backdrop;
+
   const auroraTints = useMemo(() => {
     const idx = app ? allApps.findIndex((a) => a.id === app.id) : 0;
     const pick = (o: number) => allApps[(idx + o + allApps.length) % allApps.length]?.tint || "#334";
     return [app?.tint || "#0A84FF", pick(1), pick(-1)];
   }, [app, allApps]);
 
+  if (wallpaperOnly) {
+    return (
+      <section className={`top-shelf is-wallpaper-only ${paused ? "is-paused" : ""}`} aria-hidden>
+        <div className="shelf-dock-vignette" />
+      </section>
+    );
+  }
+
   return (
     <motion.section
-      className={`top-shelf ${paused ? "is-paused" : ""}`}
+      className={`top-shelf ${paused ? "is-paused" : ""} ${smartCoexist ? "is-smart-coexist" : ""}`}
       animate={{
-        opacity: dimmed ? 0.28 : 1,
+        opacity: dimmed ? (wallpaperActive ? 0.14 : 0.28) : 1,
         filter: dimmed ? "blur(24px)" : "blur(0px)"
       }}
       transition={{ duration: 0.5, ease: ease.out }}
     >
-      {/* 环境光 */}
-      <motion.div
-        className="shelf-ambient"
-        animate={{ backgroundColor: ambient }}
-        transition={{ duration: duration.ambient, ease: ease.inOut }}
-      />
+      {/* 环境光（未开启全局动态壁纸或全幅剧照模式下生效） */}
+      {(!wallpaperActive || showFullBackdrop) && (
+        <motion.div
+          className="shelf-ambient"
+          animate={{ backgroundColor: ambient }}
+          transition={{ duration: duration.ambient, ease: ease.inOut }}
+        />
+      )}
 
       {/* 背景：剧照 或 极光 */}
       <AnimatePresence initial={false}>
-        {backdrop ? (
+        {showFullBackdrop && backdrop ? (
           <motion.div
             key={backdrop}
             className="shelf-backdrop"
@@ -113,7 +145,7 @@ export const TopShelf: React.FC<Props> = ({ app, allApps, dimmed, paused }) => {
           >
             <img src={backdrop} alt="" className="kenburns" />
           </motion.div>
-        ) : (
+        ) : showAurora ? (
           <motion.div
             key={`aurora-${app?.id}`}
             className="shelf-aurora"
@@ -126,13 +158,13 @@ export const TopShelf: React.FC<Props> = ({ app, allApps, dimmed, paused }) => {
               <span key={i} className={`aurora-blob b${i}`} style={{ background: c }} />
             ))}
           </motion.div>
-        )}
+        ) : null}
       </AnimatePresence>
-      <div className="shelf-scrim" />
+      <div className={`shelf-scrim ${smartCoexist ? "is-smart-scrim" : ""}`} />
 
       {/* 内容环境光：剧照模糊后从底部漫上来，给 Dock 区域染上画面的颜色 */}
       <AnimatePresence initial={false}>
-        {backdrop && (
+        {showFullBackdrop && backdrop && (
           <motion.div
             key={`glow-${backdrop}`}
             className="shelf-glow"
@@ -142,6 +174,25 @@ export const TopShelf: React.FC<Props> = ({ app, allApps, dimmed, paused }) => {
             transition={{ duration: duration.ambient, ease: ease.inOut }}
           >
             <img src={backdrop} alt="" />
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* 智能融合模式：右侧悬浮 16:9 毛玻璃推荐卡，不遮挡动态壁纸 */}
+      <AnimatePresence initial={false}>
+        {smartCoexist && hero?.image && (
+          <motion.div
+            key={`smart-card-${hero.id}`}
+            className="shelf-smart-preview"
+            initial={{ opacity: 0, y: 12, scale: 0.96 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -8, scale: 0.96 }}
+            transition={{ duration: 0.38, ease: ease.out }}
+          >
+            <img src={hero.image} alt={hero.title} />
+            <div className="shelf-smart-preview-badge t-footnote">
+              {app?.name} · {hero.title}
+            </div>
           </motion.div>
         )}
       </AnimatePresence>

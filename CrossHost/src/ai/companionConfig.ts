@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { maskApiKey } from "./aiConfig";
 
-export type TTSProvider = "off" | "mimo" | "doubao";
+export type TTSProvider = "off" | "cloud" | "mimo" | "doubao";
 
 export interface StoredCompanionConfig {
   /** 伴侣总开关（光灵形象 + 主动互动） */
@@ -18,6 +18,7 @@ export interface StoredCompanionConfig {
   ttsProvider: TTSProvider;
   /** Cora 回答也用语音读出 */
   speakReplies: boolean;
+  cloud: { baseURL: string; apiKey: string; voice: string };
   mimo: { baseURL: string; apiKey: string; model: string; voice: string; style: string };
   doubao: { appId: string; accessToken: string; cluster: string; voiceType: string; speedRatio: number };
 }
@@ -30,6 +31,7 @@ export interface PublicCompanionConfig {
   watchAlongIntervalMin: number;
   ttsProvider: TTSProvider;
   speakReplies: boolean;
+  cloud: { baseURL: string; voice: string; hasApiKey: boolean; maskedApiKey: string };
   mimo: { baseURL: string; model: string; voice: string; style: string; hasApiKey: boolean; maskedApiKey: string };
   doubao: {
     appId: string;
@@ -49,6 +51,11 @@ const DEFAULTS: StoredCompanionConfig = {
   watchAlongIntervalMin: 6,
   ttsProvider: "off",
   speakReplies: true,
+  cloud: {
+    baseURL: "",
+    apiKey: "",
+    voice: ""
+  },
   mimo: {
     baseURL: "https://api.xiaomimimo.com/v1",
     apiKey: "",
@@ -88,7 +95,7 @@ export class CompanionConfigStore {
     const envDoubaoToken = (process.env.DOUBAO_TTS_TOKEN || "").trim();
     const envTtsProvider = (process.env.CORA_TTS_PROVIDER || "").trim();
     const defaultTtsProvider: TTSProvider =
-      envTtsProvider === "mimo" || envTtsProvider === "doubao" || envTtsProvider === "off"
+      envTtsProvider === "cloud" || envTtsProvider === "mimo" || envTtsProvider === "doubao" || envTtsProvider === "off"
         ? envTtsProvider
         : envMimoKey
           ? "mimo"
@@ -117,10 +124,14 @@ export class CompanionConfigStore {
   }
 
   private merge(base: StoredCompanionConfig, patch: Record<string, unknown>): StoredCompanionConfig {
+    const cloudPatch = (patch.cloud && typeof patch.cloud === "object" ? patch.cloud : {}) as Record<string, unknown>;
     const mimoPatch = (patch.mimo && typeof patch.mimo === "object" ? patch.mimo : {}) as Record<string, unknown>;
     const doubaoPatch = (patch.doubao && typeof patch.doubao === "object" ? patch.doubao : {}) as Record<string, unknown>;
     const provider: TTSProvider =
-      patch.ttsProvider === "mimo" || patch.ttsProvider === "doubao" || patch.ttsProvider === "off"
+      patch.ttsProvider === "cloud" ||
+      patch.ttsProvider === "mimo" ||
+      patch.ttsProvider === "doubao" ||
+      patch.ttsProvider === "off"
         ? patch.ttsProvider
         : base.ttsProvider;
     const interval = Number(patch.watchAlongIntervalMin);
@@ -133,6 +144,16 @@ export class CompanionConfigStore {
       watchAlongIntervalMin: Number.isFinite(interval) && interval > 0 ? Math.max(2, Math.min(30, Math.round(interval))) : base.watchAlongIntervalMin,
       ttsProvider: provider,
       speakReplies: bool(patch.speakReplies, base.speakReplies),
+      cloud: {
+        baseURL: str(cloudPatch.baseURL, base.cloud.baseURL),
+        apiKey:
+          typeof cloudPatch.apiKey === "string" && cloudPatch.apiKey.trim()
+            ? cloudPatch.apiKey.trim()
+            : cloudPatch.apiKey === null
+              ? ""
+              : base.cloud.apiKey,
+        voice: typeof cloudPatch.voice === "string" ? cloudPatch.voice.trim() : base.cloud.voice
+      },
       mimo: {
         baseURL: str(mimoPatch.baseURL, base.mimo.baseURL) || base.mimo.baseURL,
         // 空字符串表示保留现有密钥（与 AI Key 行为一致），传 null 才清空
@@ -170,6 +191,12 @@ export class CompanionConfigStore {
       watchAlongIntervalMin: c.watchAlongIntervalMin,
       ttsProvider: c.ttsProvider,
       speakReplies: c.speakReplies,
+      cloud: {
+        baseURL: c.cloud.baseURL,
+        voice: c.cloud.voice,
+        hasApiKey: !!c.cloud.apiKey,
+        maskedApiKey: maskApiKey(c.cloud.apiKey)
+      },
       mimo: {
         baseURL: c.mimo.baseURL,
         model: c.mimo.model,

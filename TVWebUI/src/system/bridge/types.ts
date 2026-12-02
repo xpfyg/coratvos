@@ -182,7 +182,7 @@ export interface AIChatMessage {
 
 export type CompanionMood = "idle" | "happy" | "curious" | "thinking" | "sleepy" | "surprised" | "peek";
 export type CompanionTrigger = "greeting" | "hesitation" | "pause" | "watch_along" | "say";
-export type TTSProvider = "off" | "mimo" | "doubao";
+export type TTSProvider = "off" | "cloud" | "mimo" | "doubao";
 
 export interface CompanionConfigSnapshot {
   enabled: boolean;
@@ -192,6 +192,7 @@ export interface CompanionConfigSnapshot {
   watchAlongIntervalMin: number;
   ttsProvider: TTSProvider;
   speakReplies: boolean;
+  cloud?: { baseURL: string; voice: string; hasApiKey: boolean; maskedApiKey: string };
   mimo: { baseURL: string; model: string; voice: string; style: string; hasApiKey: boolean; maskedApiKey: string };
   doubao: {
     appId: string;
@@ -211,6 +212,7 @@ export interface CompanionConfigUpdate {
   watchAlongIntervalMin?: number;
   ttsProvider?: TTSProvider;
   speakReplies?: boolean;
+  cloud?: Partial<{ baseURL: string; apiKey: string; voice: string }>;
   mimo?: Partial<{ baseURL: string; apiKey: string; model: string; voice: string; style: string }>;
   doubao?: Partial<{ appId: string; accessToken: string; cluster: string; voiceType: string; speedRatio: number }>;
 }
@@ -290,6 +292,15 @@ export interface UpdateCheckResult {
   behindCount: number;
   hasUpdate: boolean;
   message: string;
+  currentVersion?: string;
+  latestVersion?: string;
+  publishedAt?: string | null;
+  releaseNotes?: string;
+  assetName?: string | null;
+  assetSize?: number | null;
+  downloadUrl?: string | null;
+  forceUpdate?: boolean;
+  source?: "cloud" | "git";
 }
 
 export interface RuntimeDepInfo {
@@ -310,6 +321,9 @@ export type ResolvedLocale = "zh-CN" | "zh-TW" | "en" | "ja";
 export type CommercialEdition = "community" | "pro";
 
 export type ScreensaverStyle = "aerial" | "gallery" | "aurora" | "minimal" | "cosmos";
+export type DynamicWallpaperStyle = "off" | "aurora-flow" | "cyber-prism" | "deep-ocean" | "molten-gold" | "custom";
+export type WallpaperTopShelfMode = "smart" | "shelf_priority" | "wallpaper_only";
+export type CustomWallpaperKind = "video" | "image";
 
 export interface TVSystemPrefs {
   language?: SystemLocaleSetting;
@@ -342,10 +356,24 @@ export interface TVSystemPrefs {
   devProPreview?: boolean;
   /** 用户通过应用商店移出桌面的外部应用 ID 列表（系统应用不可卸载） */
   uninstalledExternalAppIds?: string[];
-  /** 主屏幕首行 Dock 系统应用顺序 */
+  /** 主屏幕全部应用（系统 + 外部混合）统一顺序 */
+  homeAppOrder?: string[];
+  /** @deprecated 兼容旧版分离顺序，迁移至 homeAppOrder */
   dockAppOrder?: string[];
-  /** 主屏幕外部应用网格顺序 */
+  /** @deprecated 兼容旧版分离顺序，迁移至 homeAppOrder */
   externalAppOrder?: string[];
+  /** 主屏幕动态壁纸样式 */
+  wallpaperStyle?: DynamicWallpaperStyle;
+  /** 自定义壁纸 URL（本地代理流或远程直链） */
+  customWallpaperUrl?: string;
+  /** 自定义壁纸媒体类型 */
+  customWallpaperKind?: CustomWallpaperKind;
+  /** 自定义壁纸文件/显示名称 */
+  customWallpaperName?: string;
+  /** 自定义动态壁纸与 TopShelf 共存策略 */
+  wallpaperTopShelfMode?: WallpaperTopShelfMode;
+  /** 视频动态壁纸是否播放环境原声 */
+  wallpaperSound?: boolean;
 }
 
 export interface SystemStorageInfo {
@@ -430,6 +458,31 @@ export interface HostLifecycleSnapshot {
   memoryWarn?: boolean;
   memoryTier?: "compact" | "balanced" | "full";
   maxSuspendedChannels?: number;
+}
+
+export interface CoraCloudStatus {
+  loggedIn: boolean;
+  cloudUrl: string;
+  email: string;
+  displayName: string;
+  proPlan: "none" | "annual" | "lifetime" | "oem";
+  proExpiresAt: string | null;
+  licenseKey: string | null;
+  aiCreditsBalance: number;
+  aiCreditsUsed: number;
+  aiGatewayBaseURL: string;
+  aiModel: string;
+  lastSyncedAt: number;
+}
+
+export interface CoraCloudPairSession {
+  ok: boolean;
+  userCode?: string;
+  deviceSecret?: string;
+  verificationUrl?: string;
+  expiresIn?: number;
+  intervalSeconds?: number;
+  error?: string;
 }
 
 export interface FallbackVideoDirective {

@@ -1,0 +1,8 @@
+[Plymouth Theme]
+Name=CoraOS TVOS
+Description=CoraOS Cinema Noir OLED Boot Splash
+ModuleName=script
+
+[script]
+ImageDir=/usr/share/plymouth/themes/coraos
+ScriptFile=/usr/share/plymouth/themes/coraos/coraos.script

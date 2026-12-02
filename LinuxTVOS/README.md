@@ -1,28 +1,50 @@
-# Linux 原生 TVOS 底座部署指南
+# CoraOS Linux 原生 TVOS 系统与独立刷机镜像指南
 
-将任意 `x86_64` 迷你主机（推荐 Intel N100 / N305 或 AMD Ryzen 迷你主机）刷成开机即用、支持 **4K HDR + 杜比视界动态映射 + HDMI 杜比全景声源码透传 + AI 游戏主机** 的纯净客厅电视系统。
+将任意 `x86_64` 迷你主机（推荐 Intel N95/N100/N150/N305 或 AMD Ryzen 6600H/7840HS/8845HS 核显主机）直接刷成开机即用的纯净客厅电视操作系统：**Linux 6.12 LTS 内核 + 全套闭源网卡/蓝牙/SOF 声卡固件 + UEFI Secure Boot 免进 BIOS + 4K HDR (`gamescope`) / `labwc` 双层防黑屏自愈 + 杜比视界/全景声源码直通**。
 
-## 1. 推荐硬件与基础系统
+---
 
-- **硬件**：Intel N100 / N305 或 AMD 核显小主机，内存 ≥ 8GB，HDMI 2.0/2.1 直连电视或功放。
-- **底座系统**：全新安装 **Debian 12/13 Minimal**（不勾选任何桌面环境）或 **Arch Linux**。
+## 形态一：独立 TVOS 操作系统镜像（推荐 · 空盘小主机一键刷机）
 
-## 2. 一键变成 TVOS
+无需提前安装 Ubuntu 或 Debian，无需键鼠和命令行：
 
-将本仓库放到主机后执行：
+1. **直接写盘固件 (`CoraOS-tvos-x86_64.img.xz`)**：
+   - 使用 **BalenaEtcher** 或 **Rufus** 直接写入小主机 SSD/NVMe，或写入高速 U 盘即插即用。
+   - 首次开机由 `cora-firstboot.service` 自动在线扩容分区占满整块硬盘（`growpart + resize2fs`），并生成独立设备 `machine-id`。
+   - 从 U 盘启动后，也可随时执行 `sudo cora-install-to-disk` 将系统克隆安装到机器内置 NVMe/SATA 硬盘。
+2. **U 盘引导安装盘 (`CoraOS-tvos-installer-x86_64.iso`)**：
+   - 兼容 **Ventoy / Rufus**，启动菜单提供「一键刷入内置硬盘」与「免刷盘 U 盘体验」两种模式。
 
-```bash
-sudo bash LinuxTVOS/install-tvos.sh
-sudo reboot
-```
+### 如何构建独立系统镜像
 
-安装脚本会自动完成：
-1. 安装 `gamescope`（4K HDR 微合成器）、`labwc`、`mpv`、`ffmpeg`、`PipeWire`、`NetworkManager`、`BlueZ`、`libcec`。
-2. 创建专用 `tvos` 系统账号，写入 `udev`（手柄与 `/dev/cec0` 权限）和 `polkit`（大屏内免密休眠/重启/切 Wi-Fi）。
-3. 配置开机直起 `cora-os.service`，绕过桌面登录框，开机直接进入 `CoraOS`（`TVWebUI`）十尺大屏桌面，并自动安装全局 `cora` CLI。
+- **方式 A（推荐 · 云端原生 x86_64 自动构建）**：在 GitHub Actions 运行 `.github/workflows/build-tvos-os.yml`（或推送 `v*` 标签），自动产出 `CoraOS-vX.Y.Z-tvos-x86_64.img.xz` 与 `.iso` 并发布至私有 Release，由 `coratvos-web` 官网代理分发。
+- **方式 B（本地 Linux x86_64 主机直接构建）**：
+  ```bash
+  sudo bash LinuxTVOS/os-builder/build-tvos-image.sh \
+    --deb ./CoraOS-linux-amd64.deb \
+    --version v3.0.0 \
+    --out-dir ./dist-os \
+    --with-iso
+  ```
+- **方式 C（Docker 构建，支持国内镜像源加速）**：
+  ```bash
+  CORA_APT_MIRROR=https://mirrors.tuna.tsinghua.edu.cn/debian \
+  bash LinuxTVOS/os-builder/build-in-docker.sh \
+    --deb /workspace/CoraOS-linux-amd64.deb \
+    --version v3.0.0 \
+    --out-dir /workspace/dist-os \
+    --with-iso
+  ```
 
-## 3. 音频源码直通（Dolby Atmos / DTS:X）
+---
 
-在系统内的 **「系统设置 → 影音与杜比」** 中确保 **HDMI 杜比全景声 / DTS 源码直通** 处于开启状态（参考配置位于 `LinuxTVOS/config/mpv.conf`）：
-- 接入支持 eARC / 杜比全景声的电视或回音壁时，`mpv` 会透传原始 AC3 / E-AC3 Atmos / TrueHD / DTS-HD 码流。
-- 播放杜比视界 Profile 5/7/8 片源时，`--vo=gpu-next` 自动解析 `ICtCp` 与 RPU 元数据，零偏色输出 HDR10。
+## 形态二：在已有 Debian / Ubuntu / 飞牛 fnOS / CasaOS 上叠加
+
+- **独立空机脚本**：`sudo bash LinuxTVOS/install-tvos.sh && sudo reboot`
+- **飞牛 fnOS / CasaOS 闲置 HDMI 点亮（不动原有数据/Docker）**：`sudo bash LinuxTVOS/install-nas-hdmi.sh`
+
+## 音频源码直通（Dolby Atmos / DTS:X）
+
+在系统内 **「系统设置 → 影音与杜比」** 确保 **HDMI 杜比全景声 / DTS 源码直通** 开启（配置参考 `LinuxTVOS/config/mpv.conf`）：
+- 支持 AC3 / E-AC3 Atmos / TrueHD / DTS-HD 原始码流直出 eARC / 功放。
+- 播放杜比视界 Profile 5/7/8 片源时，`mpv --vo=gpu-next` 自动执行 ICtCp / RPU 色调映射，零偏色输出 HDR10。

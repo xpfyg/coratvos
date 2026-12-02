@@ -1,0 +1,150 @@
+name: Build CoraOS Standalone TVOS OS Image
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Release tag for artifact naming and GitHub Release upload (e.g. v3.0.0)'
+        type: string
+        default: 'v3.0.0'
+      build_iso:
+        description: 'Also build hybrid UEFI/BIOS Live & Disk Installer ISO'
+        type: boolean
+        default: true
+      publish_release:
+        description: 'Publish generated OS images directly to GitHub Release'
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+jobs:
+  build-tvos-x86_64:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Free runner disk space for OS image assembly
+        run: |
+          sudo rm -rf /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/share/dotnet || true
+          df -h
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            TVWebUI/package-lock.json
+            CrossHost/package-lock.json
+
+      - name: Install dependencies and build CoraOS (.deb)
+        run: |
+          npm --prefix TVWebUI ci
+          npm --prefix CrossHost ci
+          npm test
+          npm run build
+          cd CrossHost
+          npx electron-builder --linux deb --x64 --publish never
+
+      - name: Install OS image builder host tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            mmdebstrap debootstrap \
+            squashfs-tools xorriso \
+            grub-pc-bin grub-efi-amd64-bin \
+            mtools dosfstools e2fsprogs fdisk gdisk parted \
+            xz-utils uuid-runtime openssl
+
+      - name: Build CoraOS Standalone TVOS OS Image (.img.xz + .iso)
+        run: |
+          set -euo pipefail
+          TAG="${{ inputs.release_tag }}"
+          if [[ -z "$TAG" ]]; then
+            if [[ "${GITHUB_REF_NAME}" =~ ^v ]]; then
+              TAG="${GITHUB_REF_NAME}"
+            else
+              TAG="v$(node -p "require('./CrossHost/package.json').version")"
+            fi
+          fi
+          echo "RELEASE_TAG=$TAG" >> "$GITHUB_ENV"
+
+          DEB_FILE="$(ls release/*.deb | head -n 1)"
+          test -f "$DEB_FILE"
+          echo "Using DEB package: $DEB_FILE"
+
+          ISO_FLAG=""
+          if [[ "${{ inputs.build_iso }}" != "false" ]]; then
+            ISO_FLAG="--with-iso"
+          fi
+
+          sudo bash LinuxTVOS/os-builder/build-tvos-image.sh \
+            --deb "$DEB_FILE" \
+            --version "$TAG" \
+            --out-dir dist-os \
+            $ISO_FLAG
+
+      - name: Verify OS image sizes (< 2 GiB GitHub Release limit) & create stable aliases
+        run: |
+          set -euo pipefail
+          MAX_BYTES=2147483648
+          TAG="${RELEASE_TAG}"
+
+          IMG_VER="dist-os/CoraOS-${TAG}-tvos-x86_64.img.xz"
+          test -s "$IMG_VER"
+          IMG_SIZE="$(stat -c%s "$IMG_VER")"
+          echo "IMG_XZ size: $IMG_SIZE bytes"
+          if [[ "$IMG_SIZE" -ge "$MAX_BYTES" ]]; then
+            echo "::error::CoraOS TVOS .img.xz exceeds GitHub Release 2 GiB single-asset limit ($IMG_SIZE bytes)"
+            exit 1
+          fi
+          cp "$IMG_VER" "dist-os/CoraOS-tvos-x86_64.img.xz"
+          (cd dist-os && sha256sum CoraOS-tvos-x86_64.img.xz > CoraOS-tvos-x86_64.img.xz.sha256)
+
+          ISO_VER="dist-os/CoraOS-${TAG}-tvos-installer-x86_64.iso"
+          if [[ -f "$ISO_VER" ]]; then
+            ISO_SIZE="$(stat -c%s "$ISO_VER")"
+            echo "ISO size: $ISO_SIZE bytes"
+            if [[ "$ISO_SIZE" -ge "$MAX_BYTES" ]]; then
+              echo "::error::CoraOS TVOS .iso exceeds GitHub Release 2 GiB single-asset limit ($ISO_SIZE bytes)"
+              exit 1
+            fi
+            cp "$ISO_VER" "dist-os/CoraOS-tvos-installer-x86_64.iso"
+            (cd dist-os && sha256sum CoraOS-tvos-installer-x86_64.iso > CoraOS-tvos-installer-x86_64.iso.sha256)
+          fi
+
+          ls -lh dist-os/
+
+      - name: Upload OS image artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: coraos-tvos-os-x86_64
+          if-no-files-found: error
+          path: |
+            dist-os/CoraOS-*-tvos-x86_64.img.xz*
+            dist-os/CoraOS-tvos-x86_64.img.xz*
+            dist-os/CoraOS-*-tvos-installer-x86_64.iso*
+            dist-os/CoraOS-tvos-installer-x86_64.iso*
+
+      - name: Publish Standalone TVOS OS Images to Private GitHub Release
+        if: ${{ inputs.publish_release != false && (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch') }}
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          draft: false
+          files: |
+            dist-os/CoraOS-*-tvos-x86_64.img.xz
+            dist-os/CoraOS-*-tvos-x86_64.img.xz.sha256
+            dist-os/CoraOS-tvos-x86_64.img.xz
+            dist-os/CoraOS-tvos-x86_64.img.xz.sha256
+            dist-os/CoraOS-*-tvos-installer-x86_64.iso
+            dist-os/CoraOS-*-tvos-installer-x86_64.iso.sha256
+            dist-os/CoraOS-tvos-installer-x86_64.iso
+            dist-os/CoraOS-tvos-installer-x86_64.iso.sha256
