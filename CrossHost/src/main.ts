@@ -17,7 +17,8 @@ import { CecBridge } from "./system/cecBridge";
 import { CoraCloudClient } from "./cloud/coraCloudClient";
 import { DepsManager } from "./system/depsManager";
 import { DisplayBridge } from "./system/displayBridge";
-import { OSBridge } from "./system/osBridge";
+import { createHostSafeStorage } from "./system/hostSafeStorage";
+import { detectCoraHostRole, OSBridge } from "./system/osBridge";
 import { applyOtaUpdate, checkOtaUpdate, readClientPackageVersion } from "./system/otaUpdater";
 import { detectMemoryProfile, detectVirtualMachine, isLowFxGraphicsMode, setHostFetchImpl } from "./system/runtimeEnv";
 import { sysLog } from "./system/systemLogger";
@@ -170,6 +171,7 @@ class CrossHostApp {
       userDataDir
     });
     setHostFetchImpl((url, init) => session.defaultSession.fetch(url, init));
+    const hostSafeStorage = createHostSafeStorage(safeStorage, userDataDir);
     this.controlServer.pluginHost.setElectronBridge({
       sessionFetch: (url, init) => session.defaultSession.fetch(url, init),
       cookies: {
@@ -178,18 +180,10 @@ class CrossHostApp {
         remove: (url, name) => session.defaultSession.cookies.remove(url, name),
         flushStore: () => session.defaultSession.cookies.flushStore()
       },
-      safeStorage: {
-        isEncryptionAvailable: () => safeStorage.isEncryptionAvailable(),
-        encryptString: (plainText) => safeStorage.encryptString(plainText),
-        decryptString: (encrypted) => safeStorage.decryptString(encrypted)
-      }
+      safeStorage: hostSafeStorage
     });
     this.cloudClient = new CoraCloudClient(userDataDir, {
-      safeStorage: {
-        isEncryptionAvailable: () => safeStorage.isEncryptionAvailable(),
-        encryptString: (plainText) => safeStorage.encryptString(plainText),
-        decryptString: (encrypted) => safeStorage.decryptString(encrypted)
-      },
+      safeStorage: hostSafeStorage,
       onProvisioned: async (payload) => {
         if (payload.account.licenseKey) {
           this.systemPrefs = { ...this.systemPrefs, licenseKey: payload.account.licenseKey };
@@ -366,6 +360,8 @@ class CrossHostApp {
         cecSupported: this.cecBridge.supported || this.osBridge.isCecAvailable(),
         openAtLogin: this.osBridge.getOpenAtLogin(),
         networkInfo: this.osBridge.getNetworkDiagnostics(),
+        apHotspot: this.osBridge.getApHotspotState(),
+        osAdmin: this.osBridge.getTvosAdminStatus(),
         storage: this.controlServer.getStorageStats(),
         prefs: this.systemPrefs
       }),
@@ -391,6 +387,13 @@ class CrossHostApp {
         if (action === "fullscreen") {
           this.toggleHostFullscreen();
           return { ok: true };
+        }
+        if (action === "quit") {
+          if (!detectCoraHostRole().isKioskSession) {
+            setTimeout(() => app.quit(), 80);
+            return { ok: true };
+          }
+          return { ok: false };
         }
         if (action === "sleep" && this.systemPrefs.cecStandbyTv === true) {
           this.cecBridge.standbyTv();
@@ -442,19 +445,23 @@ class CrossHostApp {
           mountRootDir: path.join(userDataDir, "mounts")
         }),
       getNetworkInfo: () => this.osBridge.getNetworkDiagnostics() as unknown as Record<string, unknown>,
-      checkUpdate: () =>
+      configureNetwork: (spec) => this.osBridge.configureNetworkIp(spec),
+      ejectDrive: (mountPath) => this.osBridge.ejectExternalDrive(mountPath),
+      osAdminAction: (spec) => this.osBridge.runTvosAdminAction(spec),
+      checkUpdate: (mode) =>
         checkOtaUpdate({
-          cloudUrl: this.cloudClient.getPublicStatus().cloudUrl,
-          currentVersion: readClientPackageVersion(app.getVersion()),
-          platform: process.platform,
-          arch: process.arch
-        }) as unknown as Promise<Record<string, unknown>>,
-      applyUpdate: () =>
-        applyOtaUpdate({
-          cloudUrl: this.cloudClient.getPublicStatus().cloudUrl,
           currentVersion: readClientPackageVersion(app.getVersion()),
           platform: process.platform,
           arch: process.arch,
+          updateMode: mode,
+          forceRefresh: true
+        }) as unknown as Promise<Record<string, unknown>>,
+      applyUpdate: (mode) =>
+        applyOtaUpdate({
+          currentVersion: readClientPackageVersion(app.getVersion()),
+          platform: process.platform,
+          arch: process.arch,
+          updateMode: mode,
           userDataDir,
           openInstaller: async (filePath) => {
             const openErr = await shell.openPath(filePath);
@@ -610,6 +617,8 @@ class CrossHostApp {
       if (!this.drmPlayer.isAuthOpen) {
         this.mainWindow.focus();
       }
+    } else if (isTVOS && process.platform === "linux") {
+      this.mainWindow.setAlwaysOnTop(true);
     } else {
       this.mainWindow.setAlwaysOnTop(false);
     }
@@ -759,11 +768,14 @@ class CrossHostApp {
       sysLog.info("Graphics", `检测到虚拟机环境 (${vmInfo.vendor || "VM"})，自动启用 OpenGL 流畅渲染与低开销毛玻璃模式`);
     }
 
+    const isLinuxTvos = isTVOS && process.platform === "linux";
     const win = new BrowserWindow({
+      ...(isLinuxTvos ? { x: 0, y: 0, resizable: false, movable: false, alwaysOnTop: true } : {}),
       width: isTVOS ? width : Math.min(1600, width),
       height: isTVOS ? height : Math.min(960, height),
       ...(process.platform !== "darwin" && fs.existsSync(winIcon) ? { icon: winIcon } : {}),
-      fullscreen: isTVOS && process.platform !== "darwin",
+      // Linux TVOS 采用无边框置顶最大化窗口（配合 labwc 规则），避免 Wayland 独占 fullscreen 触发直接扫描覆盖导致透明 OSD 遮黑底层 mpv/DRM
+      fullscreen: isTVOS && process.platform !== "darwin" && process.platform !== "linux",
       simpleFullscreen: isTVOS && process.platform === "darwin",
       // 禁用 macOS 绿灯原生独立 Space 全屏（独立 Space 会把 accessory 模式的外部 mpv 隔离在原桌面导致黑屏），统一走 simpleFullScreen
       fullscreenable: process.platform !== "darwin",
@@ -1490,7 +1502,9 @@ class CrossHostApp {
       case "power": {
         if (cmd.action === "sleep_system") {
           if (this.systemPrefs.cecStandbyTv === true) this.cecBridge.standbyTv();
-          void this.osBridge.powerAction("sleep");
+          if (detectCoraHostRole().hostRole !== "nas-overlay") {
+            void this.osBridge.powerAction("sleep");
+          }
         }
         return;
       }
@@ -1719,14 +1733,52 @@ app.commandLine.appendSwitch("disk-cache-size", String(bootMemProfile.diskCacheS
 if (!bootVmInfo.isVM && bootMemProfile.tier !== "compact") {
   app.commandLine.appendSwitch("enable-unsafe-webgpu");
 }
+function registerLinuxWidevineIfPresent(): void {
+  const archDir = process.arch === "arm64" ? "linux_arm64" : "linux_x64";
+  const baseDirs = [
+    "/opt/CoraOS/WidevineCdm",
+    "/var/lib/coraos/WidevineCdm",
+    "/opt/google/chrome/WidevineCdm",
+    "/usr/lib/chromium/WidevineCdm"
+  ];
+  for (const dir of baseDirs) {
+    const manifestPath = path.join(dir, "manifest.json");
+    const soCandidates = [
+      path.join(dir, "_platform_specific", archDir, "libwidevinecdm.so"),
+      path.join(dir, "libwidevinecdm.so")
+    ];
+    const soPath = soCandidates.find((p) => fs.existsSync(p));
+    if (!soPath) continue;
+    let version = "4.10.2830.0";
+    try {
+      if (fs.existsSync(manifestPath)) {
+        const parsed = JSON.parse(fs.readFileSync(manifestPath, "utf8")) as { version?: string };
+        if (parsed?.version) version = String(parsed.version);
+      }
+    } catch {
+      /* use default version */
+    }
+    app.commandLine.appendSwitch("widevine-cdm-path", soPath);
+    app.commandLine.appendSwitch("widevine-cdm-version", version);
+    sysLog.info("DRM", `已自动加载 Linux Widevine CDM (${version}): ${soPath}`);
+    return;
+  }
+}
+
 if (process.platform === "linux") {
   app.commandLine.appendSwitch("ozone-platform-hint", "auto");
+  registerLinuxWidevineIfPresent();
   if (bootVmInfo.isVM) {
     // 虚拟机中禁用强制 Vulkan（避免 Mesa 回退到 lavapipe CPU 软算），让虚拟 3D 驱动走硬件 OpenGL
     app.commandLine.appendSwitch("enable-features", "UseOzonePlatform,WaylandWindowDecorations");
     app.commandLine.appendSwitch("disable-features", "Vulkan");
   } else {
-    app.commandLine.appendSwitch("enable-features", "UseOzonePlatform,WaylandWindowDecorations,Vulkan");
+    // 开启 VA-API 硬件视频解码与 HEVC/H.265 平台解码支持，让腾讯视频 SuperPlayer / MSE 4K 走 Intel/AMD 核显硬解
+    app.commandLine.appendSwitch("enable-accelerated-video-decode");
+    app.commandLine.appendSwitch(
+      "enable-features",
+      "UseOzonePlatform,WaylandWindowDecorations,Vulkan,VaapiVideoDecodeLinuxGL,VaapiVideoDecoder,PlatformHEVCDecoderSupport"
+    );
   }
 }
 

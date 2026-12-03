@@ -106,6 +106,170 @@ export interface WifiStateSnapshot {
   networks: WifiNetworkInfo[];
 }
 
+export interface ApHotspotStatus {
+  active: boolean;
+  ssid: string;
+  password: string;
+  portalUrl: string;
+}
+
+export type CoraHostRole = "standalone-os" | "nas-overlay" | "desktop-host";
+
+export interface TvosOsAdminStatus {
+  isStandaloneOs: boolean;
+  hostRole: CoraHostRole;
+  isKioskSession: boolean;
+  activeSlot: "a" | "b" | null;
+  hostname: string;
+  timezone: string;
+  sshEnabled: boolean;
+  tunReady: boolean;
+  ipv4Method: "auto" | "manual";
+  activeConnection: string | null;
+  ipAddress: string;
+  prefixLength: number;
+  gateway: string;
+  customDns: string[];
+}
+
+export function detectCoraHostRole(opts?: {
+  platform?: string;
+  env?: NodeJS.ProcessEnv;
+  hasCoraosRelease?: boolean;
+  hasNasMarker?: boolean;
+  cmdline?: string;
+}): {
+  isStandaloneOs: boolean;
+  hostRole: CoraHostRole;
+  isKioskSession: boolean;
+  activeSlot: "a" | "b" | null;
+} {
+  const platform = opts?.platform ?? process.platform;
+  const env = opts?.env ?? process.env;
+  const hasCoraosRelease =
+    typeof opts?.hasCoraosRelease === "boolean"
+      ? opts.hasCoraosRelease
+      : platform === "linux" && fs.existsSync("/etc/coraos-release");
+
+  const isStandaloneOs = platform === "linux" && hasCoraosRelease;
+
+  const hasNasMarker =
+    typeof opts?.hasNasMarker === "boolean"
+      ? opts.hasNasMarker
+      : platform === "linux" &&
+        (env.CORA_HOST_ROLE === "nas-overlay" ||
+          env.CORA_HOST_ROLE === "nas-hdmi" ||
+          fs.existsSync("/etc/coraos-nas-host") ||
+          fs.existsSync("/usr/trim") ||
+          fs.existsSync("/usr/bin/casaos") ||
+          fs.existsSync("/etc/openmediavault"));
+
+  const hostRole: CoraHostRole = isStandaloneOs
+    ? "standalone-os"
+    : platform === "linux" && hasNasMarker
+      ? "nas-overlay"
+      : "desktop-host";
+
+  const isKioskSession = isStandaloneOs || (platform === "linux" && env.CORA_TVOS === "1");
+
+  let activeSlot: "a" | "b" | null = null;
+  if (isStandaloneOs) {
+    let cmdline = opts?.cmdline;
+    if (typeof cmdline !== "string") {
+      try {
+        cmdline = fs.existsSync("/proc/cmdline") ? fs.readFileSync("/proc/cmdline", "utf8") : "";
+      } catch {
+        cmdline = "";
+      }
+    }
+    const m = cmdline.match(/\bcoraos\.slot=([ab])\b/i);
+    if (m?.[1]) {
+      activeSlot = m[1].toLowerCase() as "a" | "b";
+    }
+  }
+
+  return { isStandaloneOs, hostRole, isKioskSession, activeSlot };
+}
+
+export function isProtectedSystemMountPath(
+  rawPath: string,
+  platform: string = process.platform,
+  systemDrive: string = process.env.SystemDrive || "C:"
+): boolean {
+  const clean = String(rawPath || "").trim();
+  if (!clean) return true;
+
+  if (platform === "win32") {
+    const sysLetter = systemDrive.replace(/\\+$/, "").toUpperCase();
+    const norm = clean.replace(/\\+$/, "").toUpperCase();
+    return norm === sysLetter;
+  }
+
+  const normalized = clean.length > 1 ? clean.replace(/\/+$/, "") : clean;
+  const protectedRoots = new Set([
+    "/",
+    "/data",
+    "/boot",
+    "/boot/efi",
+    "/home",
+    "/usr",
+    "/var",
+    "/etc",
+    "/opt"
+  ]);
+  return protectedRoots.has(normalized);
+}
+
+export function isDistinctMountPoint(targetPath: string, parentPath: string, procMountsText?: string): boolean {
+  const normalizedTarget = targetPath.length > 1 ? targetPath.replace(/\/+$/, "") : targetPath;
+  let mountsRaw = procMountsText;
+  if (typeof mountsRaw !== "string" && process.platform === "linux") {
+    try {
+      if (fs.existsSync("/proc/mounts")) {
+        mountsRaw = fs.readFileSync("/proc/mounts", "utf8");
+      }
+    } catch {
+      mountsRaw = undefined;
+    }
+  }
+  if (typeof mountsRaw === "string") {
+    for (const line of mountsRaw.split(/\r?\n/)) {
+      if (!line.trim()) continue;
+      const cols = line.split(/\s+/);
+      if (cols.length < 2) continue;
+      const mnt = cols[1].replace(/\\040/g, " ").replace(/\\011/g, "\t");
+      const normMnt = mnt.length > 1 ? mnt.replace(/\/+$/, "") : mnt;
+      if (normMnt === normalizedTarget) return true;
+    }
+    return false;
+  }
+  try {
+    return fs.statSync(targetPath).dev !== fs.statSync(parentPath).dev;
+  } catch {
+    return false;
+  }
+}
+
+export function isValidIpv4(ip: string): boolean {
+  const parts = String(ip || "").trim().split(".");
+  if (parts.length !== 4) return false;
+  return parts.every((p) => /^\d{1,3}$/.test(p) && Number(p) >= 0 && Number(p) <= 255);
+}
+
+export function parseDnsList(raw: string): string[] {
+  const tokens = String(raw || "")
+    .split(/[\s,;]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const out: string[] = [];
+  for (const tok of tokens) {
+    if (isValidIpv4(tok) && !out.includes(tok)) {
+      out.push(tok);
+    }
+  }
+  return out;
+}
+
 export class OSBridge {
   private sleepBlockerId: number | null = null;
   public audioPassthrough = true;
@@ -247,6 +411,31 @@ public class WinAudioHelper {
           active: cols[1] === defSink
         }));
     }
+    if (process.platform === "linux" && hasCmd("wpctl")) {
+      const raw = runSync("wpctl", ["status"]);
+      const out: Array<{ id: string; name: string; active: boolean }> = [];
+      let inSinks = false;
+      for (const line of raw.split(/\r?\n/)) {
+        if (/Sinks:/i.test(line)) {
+          inSinks = true;
+          continue;
+        }
+        if (inSinks && /^\s*[├└│]?\s*(Sources|Filters|Streams|Video|Settings)/i.test(line)) {
+          inSinks = false;
+          continue;
+        }
+        if (!inSinks) continue;
+        const m = line.match(/^\s*[│|]?\s*(\*)?\s*(\d+)\.\s+(.+?)(?:\s+\[vol:.*)?$/);
+        if (m) {
+          out.push({
+            id: `pipewire/${m[2]}`,
+            name: m[3].trim(),
+            active: Boolean(m[1])
+          });
+        }
+      }
+      if (out.length > 0) return out;
+    }
     if (process.platform === "darwin") {
       const sas = resolveBin("SwitchAudioSource");
       if (sas) {
@@ -299,10 +488,14 @@ public class WinAudioHelper {
 
   public async selectAudioDevice(id: string): Promise<boolean> {
     if (!id || id === "auto") return true;
-    if (process.platform === "linux" && hasCmd("pactl")) {
+    if (process.platform === "linux") {
       const sinkName = id.replace(/^(pulse|pipewire)\//, "");
-      if (!sinkName.startsWith("alsa/")) {
+      if (hasCmd("pactl") && !sinkName.startsWith("alsa/") && !/^\d+$/.test(sinkName)) {
         const res = await runAsync("pactl", ["set-default-sink", sinkName]);
+        return res.ok;
+      }
+      if (hasCmd("wpctl") && /^\d+$/.test(sinkName)) {
+        const res = await runAsync("wpctl", ["set-default", sinkName]);
         return res.ok;
       }
       return true;
@@ -531,12 +724,55 @@ public class WinAudioHelper {
     }
 
     if (process.platform === "linux" && hasCmd("nmcli")) {
+      const activeCons = runSync("nmcli", ["-t", "-f", "NAME", "con", "show", "--active"], 2000);
+      const hotspotWasActive =
+        Boolean(this.getApHotspotState()?.active) ||
+        activeCons.split(/\r?\n/).some((n) => n.trim() === "CoraOS-Setup");
+
+      if (hotspotWasActive) {
+        await runAsync("nmcli", ["con", "down", "CoraOS-Setup"], 6000);
+        await new Promise((r) => setTimeout(r, 800));
+        await runAsync("nmcli", ["dev", "wifi", "rescan"], 5000);
+      }
+
       const args = ["dev", "wifi", "connect", cleanSsid];
       if (password) args.push("password", password);
-      const res = await runAsync("nmcli", args, 15000);
-      return res.ok ? { ok: true } : { ok: false, error: res.stderr || "Wi-Fi 连接失败" };
+      const res = await runAsync("nmcli", args, 18_000);
+      if (res.ok) {
+        if (hotspotWasActive) {
+          await runAsync("nmcli", ["con", "delete", "CoraOS-Setup"], 4000);
+          if (fs.existsSync("/usr/local/libexec/cora-net-onboarding.sh")) {
+            await runAsync("sudo", ["-n", "/usr/local/libexec/cora-net-onboarding.sh", "--clear-hotspot"], 5000);
+          }
+        }
+        return { ok: true };
+      }
+
+      if (hotspotWasActive) {
+        // Restore onboarding AP hotspot so phone remote control is not lost on wrong password
+        await runAsync("nmcli", ["con", "up", "CoraOS-Setup"], 6000);
+      }
+      return { ok: false, error: res.stderr || "Wi-Fi 连接失败，请检查密码" };
     }
     return { ok: false, error: "当前系统不支持直接接管 Wi-Fi" };
+  }
+
+  public getApHotspotState(): ApHotspotStatus | null {
+    if (process.platform !== "linux") return null;
+    const stateFile = "/run/coraos/ap-hotspot.json";
+    if (!fs.existsSync(stateFile)) return null;
+    try {
+      const parsed = JSON.parse(fs.readFileSync(stateFile, "utf8")) as Partial<ApHotspotStatus>;
+      if (!parsed?.active || !parsed.ssid) return null;
+      return {
+        active: true,
+        ssid: String(parsed.ssid),
+        password: String(parsed.password || "coraos888"),
+        portalUrl: String(parsed.portalUrl || "http://10.42.0.1:8765")
+      };
+    } catch {
+      return null;
+    }
   }
 
   private readMacBluetoothProfiler(force = false) {
@@ -923,6 +1159,10 @@ if ($bt) { $null = $asTask.MakeGenericMethod([Windows.Devices.Radios.RadioAccess
       }
     }
     if (process.platform === "linux") {
+      if (action === "sleep" && detectCoraHostRole().hostRole === "nas-overlay") {
+        sysLog.info("Power", "NAS 宿主叠加模式已拦截整机挂起指令，保持后台存储与容器服务运行");
+        return false;
+      }
       const cmd = action === "sleep" ? "suspend" : action;
       if (hasCmd("systemctl")) {
         const res = await runAsync("systemctl", [cmd]);
@@ -1004,26 +1244,85 @@ if ($bt) { $null = $asTask.MakeGenericMethod([Windows.Devices.Radios.RadioAccess
 
     if (process.platform === "linux") {
       const user = os.userInfo().username;
-      const roots = [`/run/media/${user}`, `/media/${user}`, "/media", "/mnt"];
+      const uid = typeof process.getuid === "function" ? process.getuid() : 1000;
+      const { hostRole } = detectCoraHostRole();
+      let procMountsText: string | undefined;
+      try {
+        if (fs.existsSync("/proc/mounts")) {
+          procMountsText = fs.readFileSync("/proc/mounts", "utf8");
+        }
+      } catch {
+        procMountsText = undefined;
+      }
+
       const seen = new Set<string>();
-      for (const r of roots) {
+      const pushMountDir = (full: string, name: string, kind: ExternalDriveInfo["kind"]) => {
+        if (seen.has(full)) return;
+        seen.add(full);
+        let freeBytes: number | null = null;
+        let totalBytes: number | null = null;
+        try {
+          const sfs = fs.statfsSync(full);
+          freeBytes = Number(sfs.bavail) * Number(sfs.bsize);
+          totalBytes = Number(sfs.blocks) * Number(sfs.bsize);
+        } catch {
+          /* ignore */
+        }
+        drives.push({ id: full, name, path: full, kind, freeBytes, totalBytes });
+      };
+
+      const usbRoots = [`/run/media/${user}`, `/media/${user}`, "/media"];
+      for (const r of usbRoots) {
         if (!fs.existsSync(r)) continue;
         try {
           for (const name of fs.readdirSync(r)) {
             const full = path.join(r, name);
-            if (seen.has(full)) continue;
-            seen.add(full);
             if (!fs.statSync(full).isDirectory()) continue;
-            let freeBytes: number | null = null;
-            let totalBytes: number | null = null;
-            try {
-              const sfs = fs.statfsSync(full);
-              freeBytes = Number(sfs.bavail) * Number(sfs.bsize);
-              totalBytes = Number(sfs.blocks) * Number(sfs.bsize);
-            } catch {
-              /* ignore */
-            }
-            drives.push({ id: full, name, path: full, kind: "usb", freeBytes, totalBytes });
+            if (!isDistinctMountPoint(full, r, procMountsText)) continue;
+            pushMountDir(full, name, "usb");
+          }
+        } catch {
+          /* ignore */
+        }
+      }
+
+      const smbRoot = "/mnt/coraos-smb";
+      if (fs.existsSync(smbRoot)) {
+        try {
+          for (const name of fs.readdirSync(smbRoot)) {
+            const full = path.join(smbRoot, name);
+            if (!fs.statSync(full).isDirectory()) continue;
+            if (!isDistinctMountPoint(full, smbRoot, procMountsText)) continue;
+            pushMountDir(full, `SMB · ${name}`, "network");
+          }
+        } catch {
+          /* ignore */
+        }
+      }
+
+      const gvfsRoot = `/run/user/${uid}/gvfs`;
+      if (fs.existsSync(gvfsRoot)) {
+        try {
+          for (const name of fs.readdirSync(gvfsRoot)) {
+            if (!name.startsWith("smb-share:")) continue;
+            const full = path.join(gvfsRoot, name);
+            if (!fs.statSync(full).isDirectory()) continue;
+            pushMountDir(full, `SMB · ${name.replace(/^smb-share:/, "")}`, "network");
+          }
+        } catch {
+          /* ignore */
+        }
+      }
+
+      if (fs.existsSync("/mnt")) {
+        try {
+          for (const name of fs.readdirSync("/mnt")) {
+            if (name === "coraos-smb") continue;
+            if (hostRole === "nas-overlay" && /^(vol\d+|disk\d+|user\d*|md\d+|zfs|pool)/i.test(name)) continue;
+            const full = path.join("/mnt", name);
+            if (!fs.statSync(full).isDirectory()) continue;
+            if (!isDistinctMountPoint(full, "/mnt", procMountsText)) continue;
+            pushMountDir(full, name, "disk");
           }
         } catch {
           /* ignore */
@@ -1092,6 +1391,32 @@ if ($bt) { $null = $asTask.MakeGenericMethod([Windows.Devices.Radios.RadioAccess
       return { ok: true, localPath: finalPath, name: displayName };
     }
 
+    if (process.platform === "linux" && fs.existsSync("/usr/local/libexec/cora-mount-smb.sh")) {
+      const cifsRes = await new Promise<{ ok: boolean; stdout: string; stderr: string }>((resolve) => {
+        const child = execFile(
+          "sudo",
+          ["-n", "/usr/local/libexec/cora-mount-smb.sh", host, share],
+          { encoding: "utf8", timeout: 12_000 },
+          (err, stdout, stderr) => {
+            resolve({ ok: !err, stdout: (stdout || "").trim(), stderr: (stderr || "").trim() });
+          }
+        );
+        if (child.stdin) {
+          child.stdin.write(`${spec.username || ""}\n${spec.password || ""}\n`);
+          child.stdin.end();
+        }
+      });
+      if (cifsRes.ok && cifsRes.stdout) {
+        const mountBase = cifsRes.stdout.split(/\r?\n/).pop()?.trim() || "";
+        if (mountBase && fs.existsSync(mountBase)) {
+          const finalPath = subParts.length > 0 ? path.join(mountBase, ...subParts) : mountBase;
+          sysLog.info("SMB", `已通过内核 CIFS 挂载 ${finalPath}`);
+          return { ok: true, localPath: finalPath, name: displayName };
+        }
+      }
+      sysLog.warn("SMB", `内核 CIFS 挂载回落至 gio: ${cifsRes.stderr || "unknown"}`);
+    }
+
     if (process.platform === "linux" && hasCmd("gio")) {
       const targetSmb = `smb://${host}/${share}`;
       const res = await new Promise<{ ok: boolean; stdout: string; stderr: string }>((resolve) => {
@@ -1133,6 +1458,280 @@ if ($bt) { $null = $asTask.MakeGenericMethod([Windows.Devices.Radios.RadioAccess
       dnsServers: dns.getServers(),
       interfaces
     };
+  }
+
+  private findActiveNmConnection(): string | null {
+    if (process.platform !== "linux" || !hasCmd("nmcli")) return null;
+    const raw = runSync("nmcli", ["-t", "-f", "NAME,TYPE,DEVICE", "connection", "show", "--active"], 2000);
+    for (const line of raw.split(/\r?\n/)) {
+      const [name, type, dev] = line.split(":");
+      if (!name || !dev || dev === "lo" || name === "CoraOS-Setup") continue;
+      if (/ethernet|wireless|wifi/i.test(type || "")) {
+        return name;
+      }
+    }
+    return null;
+  }
+
+  public getTvosAdminStatus(): TvosOsAdminStatus {
+    const { isStandaloneOs, hostRole, isKioskSession, activeSlot } = detectCoraHostRole();
+
+    let timezone = "Asia/Shanghai";
+    try {
+      if (process.platform === "linux" && fs.existsSync("/etc/timezone")) {
+        const tz = fs.readFileSync("/etc/timezone", "utf8").trim();
+        if (tz) timezone = tz;
+      } else {
+        timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Shanghai";
+      }
+    } catch {
+      /* fallback */
+    }
+
+    const diag = this.getNetworkDiagnostics();
+    let ipAddress = diag.interfaces[0]?.address || "";
+    let prefixLength = 24;
+    let gateway = "";
+    let ipv4Method: "auto" | "manual" = "auto";
+    let customDns: string[] = [];
+    let sshEnabled = false;
+    const tunReady = process.platform === "linux" ? fs.existsSync("/dev/net/tun") : true;
+    const activeConnection = this.findActiveNmConnection();
+
+    if (process.platform === "linux") {
+      const sshState = runSync("systemctl", ["is-active", "ssh.service"], 1200);
+      sshEnabled = sshState === "active" || runSync("systemctl", ["is-active", "sshd.service"], 1200) === "active";
+
+      if (activeConnection && hasCmd("nmcli")) {
+        const methodRaw = runSync("nmcli", ["-g", "ipv4.method", "connection", "show", activeConnection], 1500);
+        if (methodRaw === "manual") ipv4Method = "manual";
+
+        const dnsRaw = runSync("nmcli", ["-g", "ipv4.dns", "connection", "show", activeConnection], 1500);
+        customDns = parseDnsList(dnsRaw);
+
+        const addrRaw = runSync("nmcli", ["-g", "IP4.ADDRESS", "connection", "show", activeConnection], 1500);
+        const firstAddr = addrRaw.split(/[|\r\n]+/)[0]?.trim() || "";
+        const m = firstAddr.match(/^(\d+\.\d+\.\d+\.\d+)\/(\d+)$/);
+        if (m) {
+          ipAddress = m[1];
+          prefixLength = Number(m[2]) || 24;
+        }
+        const gwRaw = runSync("nmcli", ["-g", "IP4.GATEWAY", "connection", "show", activeConnection], 1500);
+        const firstGw = gwRaw.split(/\r?\n/)[0]?.trim() || "";
+        if (isValidIpv4(firstGw)) gateway = firstGw;
+      }
+    }
+
+    return {
+      isStandaloneOs,
+      hostRole,
+      isKioskSession,
+      activeSlot,
+      hostname: os.hostname().replace(/\.local$/, ""),
+      timezone,
+      sshEnabled,
+      tunReady,
+      ipv4Method,
+      activeConnection,
+      ipAddress,
+      prefixLength,
+      gateway,
+      customDns
+    };
+  }
+
+  public async configureNetworkIp(spec: {
+    mode: "auto" | "manual";
+    ipAddress?: string;
+    prefixLength?: number;
+    gateway?: string;
+    dns?: string;
+  }): Promise<{ ok: boolean; message: string }> {
+    if (!detectCoraHostRole().isStandaloneOs || !hasCmd("nmcli")) {
+      return { ok: false, message: "仅独立 Linux TVOS 系统支持直接修改底层网络与 DNS 配置" };
+    }
+    const conn = this.findActiveNmConnection();
+    if (!conn) {
+      return { ok: false, message: "当前未检测到已连接的以太网或 Wi-Fi 接口" };
+    }
+
+    const rawDns = String(spec.dns || "").trim();
+    const dnsList = parseDnsList(rawDns);
+    if (rawDns && dnsList.length === 0) {
+      return { ok: false, message: "请输入有效的 IPv4 DNS 地址（例如 223.5.5.5, 119.29.29.29）" };
+    }
+    const dnsArg = dnsList.join(" ");
+    const ignoreAutoDns = dnsList.length > 0 ? "yes" : "no";
+
+    let modArgs: string[];
+    if (spec.mode === "manual") {
+      const ip = String(spec.ipAddress || "").trim();
+      const gw = String(spec.gateway || "").trim();
+      const prefix = Math.max(8, Math.min(30, Math.round(Number(spec.prefixLength || 24) || 24)));
+      if (!isValidIpv4(ip)) {
+        return { ok: false, message: "请输入有效的静态 IPv4 地址（例如 192.168.1.50）" };
+      }
+      if (!isValidIpv4(gw)) {
+        return { ok: false, message: "请输入有效的默认网关 IPv4 地址（例如 192.168.1.1）" };
+      }
+      modArgs = [
+        "connection",
+        "modify",
+        conn,
+        "ipv4.method",
+        "manual",
+        "ipv4.addresses",
+        `${ip}/${prefix}`,
+        "ipv4.gateway",
+        gw,
+        "ipv4.dns",
+        dnsArg,
+        "ipv4.ignore-auto-dns",
+        ignoreAutoDns
+      ];
+    } else {
+      modArgs = [
+        "connection",
+        "modify",
+        conn,
+        "ipv4.method",
+        "auto",
+        "ipv4.addresses",
+        "",
+        "ipv4.gateway",
+        "",
+        "ipv4.dns",
+        dnsArg,
+        "ipv4.ignore-auto-dns",
+        ignoreAutoDns
+      ];
+    }
+
+    const modRes = await runAsync("nmcli", modArgs, 8000);
+    if (!modRes.ok) {
+      return { ok: false, message: modRes.stderr || "修改 NetworkManager 配置失败" };
+    }
+    const upRes = await runAsync("nmcli", ["connection", "up", conn], 12_000);
+    if (!upRes.ok) {
+      return { ok: false, message: upRes.stderr || "应用新网络配置失败，请检查网关与 IP 是否冲突" };
+    }
+    sysLog.info("Network", `已更新 ${conn}: mode=${spec.mode}, dns=${dnsArg || "auto"}`);
+    return {
+      ok: true,
+      message:
+        spec.mode === "manual"
+          ? `已切换静态 IP (${spec.ipAddress}) 并应用网关与 DNS`
+          : dnsList.length > 0
+            ? `已启用自定义 DNS (${dnsList.join(", ")})`
+            : "已恢复 DHCP 自动获取 IP 与 DNS"
+    };
+  }
+
+  public async ejectExternalDrive(mountPath: string): Promise<{ ok: boolean; message: string }> {
+    const clean = String(mountPath || "").trim();
+    if (isProtectedSystemMountPath(clean)) {
+      return { ok: false, message: "拒绝卸载系统根目录" };
+    }
+    if (process.platform === "darwin") {
+      const res = await runAsync("/usr/sbin/diskutil", ["unmount", clean], 8000);
+      return res.ok ? { ok: true, message: "外接存储已安全弹出，可放心拔出" } : { ok: false, message: res.stderr || "弹出失败（请先停止播放该盘内影片）" };
+    }
+    if (process.platform === "linux") {
+      if (clean.startsWith("/mnt/coraos-smb/") && fs.existsSync("/usr/local/libexec/cora-mount-smb.sh")) {
+        const res = await runAsync("sudo", ["-n", "/usr/local/libexec/cora-mount-smb.sh", "--unmount", clean], 8000);
+        if (res.ok) return { ok: true, message: "SMB 网络共享已安全断开" };
+        return { ok: false, message: res.stderr || "断开 SMB 共享失败（请确认没有正在播放该共享中的文件）" };
+      }
+      const src = runSync("findmnt", ["-n", "-o", "SOURCE", clean], 2000);
+      if (src.startsWith("/dev/") && hasCmd("udisksctl")) {
+        const res = await runAsync("udisksctl", ["unmount", "-b", src], 8000);
+        if (res.ok) return { ok: true, message: "外接存储已安全弹出，可放心拔出" };
+      }
+      if (hasCmd("gio") && clean.includes("/gvfs/")) {
+        const res = await runAsync("gio", ["mount", "-u", clean], 6000);
+        if (res.ok) return { ok: true, message: "共享目录已安全断开" };
+      }
+      const um = await runAsync("umount", [clean], 6000);
+      if (um.ok) return { ok: true, message: "外接存储已安全弹出，可放心拔出" };
+      return { ok: false, message: um.stderr || "卸载失败（请确认没有正在播放该盘中的文件）" };
+    }
+    if (process.platform === "win32") {
+      if (clean.startsWith("\\\\")) {
+        const m = clean.match(/^(\\\\[^\\]+\\[^\\]+)/);
+        if (!m?.[1]) {
+          return { ok: false, message: "无效的 Windows 网络共享路径" };
+        }
+        const res = await runAsync("net", ["use", m[1], "/delete", "/y"], 8000);
+        return res.ok
+          ? { ok: true, message: "SMB 网络共享已安全断开" }
+          : { ok: false, message: res.stderr || "断开网络共享失败" };
+      }
+      if (/^[A-Za-z]:\\?$/.test(clean)) {
+        const driveId = clean.slice(0, 2).toUpperCase();
+        const typeRes = await runAsync(
+          "powershell",
+          ["-NoProfile", "-Command", `(Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='${driveId}'").DriveType`],
+          5000
+        );
+        if (typeRes.ok && typeRes.stdout.trim() === "4") {
+          const netRes = await runAsync("net", ["use", driveId, "/delete", "/y"], 8000);
+          return netRes.ok
+            ? { ok: true, message: "SMB 网络共享已安全断开" }
+            : { ok: false, message: netRes.stderr || "断开映射网络盘失败" };
+        }
+        const ejectRes = await runAsync(
+          "powershell",
+          [
+            "-NoProfile",
+            "-Command",
+            `$sh = New-Object -ComObject Shell.Application; $item = $sh.Namespace(17).ParseName('${driveId}'); if ($null -eq $item) { exit 1 }; $item.InvokeVerb('Eject')`
+          ],
+          8000
+        );
+        return ejectRes.ok
+          ? { ok: true, message: "外接存储已安全弹出，可放心拔出" }
+          : { ok: false, message: ejectRes.stderr || "弹出失败（请先停止播放该盘内影片）" };
+      }
+    }
+    return { ok: false, message: "请在当前桌面系统的资源管理器中安全弹出外接磁盘" };
+  }
+
+  public async runTvosAdminAction(spec: {
+    action: "set_hostname" | "set_timezone" | "set_ssh" | "factory_reset";
+    value?: string;
+  }): Promise<{ ok: boolean; message: string }> {
+    const helper = "/usr/local/libexec/cora-sysadmin.sh";
+    if (process.platform !== "linux" || !fs.existsSync(helper)) {
+      return { ok: false, message: "仅独立 Linux TVOS 系统镜像支持此底层管理操作" };
+    }
+    const val = String(spec.value || "").trim();
+    let args: string[];
+    if (spec.action === "set_hostname") {
+      if (!/^[a-zA-Z0-9][a-zA-Z0-9-]{0,30}$/.test(val)) {
+        return { ok: false, message: "主机名仅支持字母、数字与短横线（1–31 位）" };
+      }
+      args = ["-n", helper, "set-hostname", val];
+    } else if (spec.action === "set_timezone") {
+      if (!/^[A-Za-z0-9_+/-]+$/.test(val)) {
+        return { ok: false, message: "无效的时区标识" };
+      }
+      args = ["-n", helper, "set-timezone", val];
+    } else if (spec.action === "set_ssh") {
+      args = ["-n", helper, "set-ssh", val === "on" ? "on" : "off"];
+    } else if (spec.action === "factory_reset") {
+      args = ["-n", helper, "factory-reset"];
+    } else {
+      return { ok: false, message: "不支持的系统管理动作" };
+    }
+
+    const res = await runAsync("sudo", args, 15_000);
+    if (!res.ok) {
+      return { ok: false, message: res.stderr || res.stdout || "执行系统管理操作失败" };
+    }
+    if (spec.action === "set_hostname") return { ok: true, message: `设备主机名已更新为 ${val} (${val}.local)` };
+    if (spec.action === "set_timezone") return { ok: true, message: `系统时区已切换为 ${val}` };
+    if (spec.action === "set_ssh") return { ok: true, message: val === "on" ? "SSH 远程维护服务已开启" : "SSH 远程维护服务已关闭" };
+    return { ok: true, message: "已清空 /data 用户数据，主机正在重启进入首次开箱引导…" };
   }
 
   public setOpenAtLogin(enabled: boolean, mainJsPath?: string): boolean {

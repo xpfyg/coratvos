@@ -4,23 +4,31 @@ set -euo pipefail
 STAMP="/var/lib/coraos/firstboot.done"
 mkdir -p /var/lib/coraos
 
-# 1. Ensure each flashed device gets a unique /etc/machine-id (prevents LAN mDNS & deviceId collisions)
+# 1. Ensure each flashed device gets a unique /etc/machine-id (persisted on /data when A/B layout is active)
 if [[ ! -s /etc/machine-id ]]; then
   systemd-machine-id-setup || true
 fi
+if mountpoint -q /data 2>/dev/null && [[ -s /etc/machine-id && ! -s /data/var/lib/coraos/machine-id ]]; then
+  mkdir -p /data/var/lib/coraos
+  cp /etc/machine-id /data/var/lib/coraos/machine-id || true
+fi
 
-# 2. Expand root partition (Partition 2) and ext4 filesystem online to fill the entire SSD/NVMe/USB disk
-ROOT_DEV="$(findmnt -n -o SOURCE / 2>/dev/null || true)"
-if [[ -n "$ROOT_DEV" && -b "$ROOT_DEV" ]]; then
-  PKNAME="$(lsblk -no PKNAME "$ROOT_DEV" 2>/dev/null | head -n 1 || true)"
-  PARTNUM="$(lsblk -no PARTN "$ROOT_DEV" 2>/dev/null | head -n 1 || true)"
+# 2. Expand persistent /data partition (Partition 4 on A/B layout) or root partition (legacy) to fill the entire SSD
+TARGET_MNT="/"
+if mountpoint -q /data 2>/dev/null; then
+  TARGET_MNT="/data"
+fi
+EXPAND_DEV="$(findmnt -n -o SOURCE "$TARGET_MNT" 2>/dev/null || true)"
+if [[ -n "$EXPAND_DEV" && -b "$EXPAND_DEV" ]]; then
+  PKNAME="$(lsblk -no PKNAME "$EXPAND_DEV" 2>/dev/null | head -n 1 || true)"
+  PARTNUM="$(lsblk -no PARTN "$EXPAND_DEV" 2>/dev/null | head -n 1 || true)"
   if [[ -n "$PKNAME" && -n "$PARTNUM" && -b "/dev/$PKNAME" ]]; then
-    echo "[CoraOS FirstBoot] Expanding /dev/${PKNAME} partition ${PARTNUM} (${ROOT_DEV})..."
+    echo "[CoraOS FirstBoot] Expanding ${TARGET_MNT} on /dev/${PKNAME} partition ${PARTNUM} (${EXPAND_DEV})..."
     if command -v growpart >/dev/null 2>&1; then
       growpart "/dev/$PKNAME" "$PARTNUM" || true
     fi
     if command -v resize2fs >/dev/null 2>&1; then
-      resize2fs "$ROOT_DEV" || true
+      resize2fs "$EXPAND_DEV" || true
     fi
   fi
 fi

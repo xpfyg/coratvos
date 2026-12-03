@@ -1,0 +1,14 @@
+[Unit]
+Description=CoraOS A/B Persistent /data Bind-Mounts
+DefaultDependencies=no
+After=local-fs.target
+Before=systemd-machine-id-commit.service NetworkManager.service bluetooth.service cora-firstboot.service cora-net-onboarding.service cora-os.service
+ConditionPathIsMountPoint=/data
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/libexec/cora-data-mount.sh
+
+[Install]
+WantedBy=local-fs.target

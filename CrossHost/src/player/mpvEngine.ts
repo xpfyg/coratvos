@@ -78,6 +78,7 @@ export class MpvEngine {
   private errorText: string | null = null;
   private audioOutputMode: "passthrough" | "exclusive-pcm" | "pcm" | null = null;
   private audioOutputSummary: string | null = null;
+  private pipewireSuspendedByUs = false;
 
   constructor(projectRoot?: string) {
     this.projectRoot = projectRoot;
@@ -542,6 +543,25 @@ export class MpvEngine {
     }
   }
 
+  private setPipeWireSinkSuspended(suspend: boolean) {
+    if (process.platform !== "linux") return;
+    if (suspend && this.pipewireSuspendedByUs) return;
+    if (!suspend && !this.pipewireSuspendedByUs) return;
+    try {
+      const res = spawnSync("pactl", ["suspend-sink", "@DEFAULT_SINK@", suspend ? "1" : "0"], {
+        encoding: "utf8",
+        timeout: 800
+      });
+      if (res.status === 0) {
+        this.pipewireSuspendedByUs = suspend;
+      } else if (!suspend) {
+        this.pipewireSuspendedByUs = false;
+      }
+    } catch {
+      if (!suspend) this.pipewireSuspendedByUs = false;
+    }
+  }
+
   private killProcessOnly() {
     if (this.resizeTimer) {
       clearTimeout(this.resizeTimer);
@@ -569,6 +589,7 @@ export class MpvEngine {
         /* ignore */
       }
     }
+    this.setPipeWireSinkSuspended(false);
   }
 
   public stop() {
@@ -610,10 +631,20 @@ export class MpvEngine {
     const aoChain = this.resolveAoChain();
     const effAudio = this.resolveEffectiveAudioOutput();
     const { alang, slang } = this.resolveLangLists();
+    const isLinuxTvos =
+      process.platform === "linux" && (process.env.CORA_TVOS === "1" || process.argv.includes("--tvos"));
+    if (!isVM && process.platform === "linux" && effAudio.exclusive === "yes" && (aoChain || "").startsWith("alsa")) {
+      // Suspend PipeWire default sink immediately so ALSA exclusive HDMI bitstream passthrough never hits EBUSY
+      this.setPipeWireSinkSuspended(true);
+    }
+
     const args = [
       "--keep-open=yes",
       "--no-border",
-      "--ontop",
+      // Linux Wayland/labwc 下不能传 --ontop，否则 mpv 会盖住透明的 CoraOS 播控浮层
+      ...(isLinuxTvos ? [] : ["--ontop"]),
+      ...(process.platform === "linux" ? ["--wayland-app-id=coraos-mpv", "--title=CoraOS-MPV-Underlay"] : []),
+      ...(isLinuxTvos && (!bounds || bounds.width >= 1200) ? ["--fs=no", "--window-maximized=yes"] : []),
       "--no-osc",
       "--no-osd-bar",
       "--no-input-default-bindings",

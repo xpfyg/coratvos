@@ -23,6 +23,7 @@ import {
   Languages,
   Layers,
   Lock,
+  LogOut,
   Monitor,
   Power,
   RefreshCw,
@@ -287,6 +288,14 @@ export const TVSettingsApp: React.FC<AppProps> = ({ launch }) => {
   const [smbUrl, setSmbUrl] = useState("smb://192.168.1.10/Media");
   const [smbUser, setSmbUser] = useState("");
   const [smbPass, setSmbPass] = useState("");
+  const [driveActionTarget, setDriveActionTarget] = useState<ExternalDriveInfo | null>(null);
+  const [ipv4ModeDraft, setIpv4ModeDraft] = useState<"auto" | "manual">("auto");
+  const [staticIpDraft, setStaticIpDraft] = useState("");
+  const [prefixDraft, setPrefixDraft] = useState("24");
+  const [gatewayDraft, setGatewayDraft] = useState("");
+  const [dnsDraft, setDnsDraft] = useState("");
+  const [hostnameDraft, setHostnameDraft] = useState("");
+  const [factoryResetOpen, setFactoryResetOpen] = useState(false);
   const [logsOpen, setLogsOpen] = useState(false);
   const [languageOpen, setLanguageOpen] = useState(false);
   const [proModalOpen, setProModalOpen] = useState(false);
@@ -333,6 +342,14 @@ export const TVSettingsApp: React.FC<AppProps> = ({ launch }) => {
         NativeBridge.system.listDeps().catch(() => [])
       ]);
       setStatus(nextStatus);
+      if (nextStatus.osAdmin) {
+        setIpv4ModeDraft(nextStatus.osAdmin.ipv4Method);
+        setStaticIpDraft((prev) => prev || nextStatus.osAdmin?.ipAddress || "");
+        setPrefixDraft(String(nextStatus.osAdmin.prefixLength || 24));
+        setGatewayDraft((prev) => prev || nextStatus.osAdmin?.gateway || "");
+        setDnsDraft(nextStatus.osAdmin.customDns.join(", "));
+        setHostnameDraft((prev) => prev || nextStatus.osAdmin?.hostname || nextStatus.hostname || "coraos");
+      }
       setDisplayModes(modes);
       setDrives(driveList);
       setDeps(depList);
@@ -698,10 +715,11 @@ export const TVSettingsApp: React.FC<AppProps> = ({ launch }) => {
     }
   };
 
-  const handlePower = async (action: "sleep" | "reboot" | "poweroff" | "fullscreen") => {
+  const handlePower = async (action: "sleep" | "reboot" | "poweroff" | "fullscreen" | "quit") => {
     try {
       const res = await NativeBridge.system.powerAction(action);
       if (action === "fullscreen") toast("已切换全屏状态");
+      else if (action === "quit" && res.ok) toast("正在退出 CoraOS 返回桌面…");
       else if (!res.ok) toast("当前宿主权限不允许执行此电源指令");
     } catch {
       toast("系统指令未能执行");
@@ -769,12 +787,68 @@ export const TVSettingsApp: React.FC<AppProps> = ({ launch }) => {
     }
   };
 
-  const handleApplyUpdate = async () => {
+  const handleApplyUpdate = async (mode?: "auto" | "app" | "os-slot") => {
     setBusy(true);
     try {
-      const res = await NativeBridge.system.applyUpdate();
+      const res = await NativeBridge.system.applyUpdate(mode);
       toast(res.message);
       if (res.ok) await handleCheckUpdate();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleApplyOsNetwork = async (override?: { mode?: "auto" | "manual"; dns?: string }) => {
+    setBusy(true);
+    try {
+      const mode = override?.mode ?? ipv4ModeDraft;
+      const dns = override?.dns !== undefined ? override.dns : dnsDraft;
+      const res = await NativeBridge.system.configureNetwork({
+        mode,
+        ipAddress: staticIpDraft.trim(),
+        prefixLength: Number(prefixDraft) || 24,
+        gateway: gatewayDraft.trim(),
+        dns: dns.trim()
+      });
+      toast(res.message);
+      if (res.ok) {
+        if (override?.dns !== undefined) setDnsDraft(override.dns);
+        if (override?.mode) setIpv4ModeDraft(override.mode);
+        await refreshStatus();
+      }
+    } catch {
+      toast("更新底层网络配置失败");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleEjectDrive = async (drive: ExternalDriveInfo) => {
+    setBusy(true);
+    try {
+      const res = await NativeBridge.system.ejectDrive(drive.path);
+      toast(res.message);
+      if (res.ok) await refreshStatus();
+    } catch {
+      toast("安全弹出外接存储失败");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleOsAdminAction = async (
+    action: "set_hostname" | "set_timezone" | "set_ssh" | "factory_reset",
+    value?: string
+  ) => {
+    setBusy(true);
+    try {
+      const res = await NativeBridge.system.osAdminAction({ action, value });
+      toast(res.message);
+      if (res.ok && action !== "factory_reset") {
+        await refreshStatus();
+      }
+    } catch {
+      toast("执行系统底层设置失败");
     } finally {
       setBusy(false);
     }
@@ -976,6 +1050,9 @@ export const TVSettingsApp: React.FC<AppProps> = ({ launch }) => {
   ];
 
   const activeTabMeta = tabs.find((tMeta) => tMeta.id === tab) || tabs[0];
+  const isStandaloneOs = Boolean(status.osAdmin?.isStandaloneOs);
+  const hostRole = status.osAdmin?.hostRole ?? (isStandaloneOs ? "standalone-os" : "desktop-host");
+  const isKioskSession = Boolean(isStandaloneOs || status.osAdmin?.isKioskSession);
   const activeProfileDisplayName = localizeProfile(activeProfile);
   const currentLanguageDisplay =
     languageSetting === "auto"
@@ -1047,13 +1124,17 @@ export const TVSettingsApp: React.FC<AppProps> = ({ launch }) => {
             <div className="tvos-status-chip">
               <Cpu />
               <span>
-                {status.platform === "darwin"
-                  ? "macOS 电视宿主"
-                  : status.platform === "win32"
-                    ? "Windows 电视宿主"
-                    : status.platform === "linux"
-                      ? "Linux TVOS 宿主"
-                      : status.platform}
+                {isStandaloneOs
+                  ? `CoraOS TVOS 独立系统${status.osAdmin?.activeSlot ? ` · Slot ${status.osAdmin.activeSlot.toUpperCase()}` : ""}`
+                  : hostRole === "nas-overlay"
+                    ? "Linux NAS 大屏宿主"
+                    : status.platform === "darwin"
+                      ? "macOS 电视宿主"
+                      : status.platform === "win32"
+                        ? "Windows 电视宿主"
+                        : status.platform === "linux"
+                          ? "Linux 桌面宿主"
+                          : status.platform}
               </span>
             </div>
           </div>
@@ -1897,6 +1978,109 @@ export const TVSettingsApp: React.FC<AppProps> = ({ launch }) => {
                   />
                 )}
               </TVSection>
+
+              {status.osAdmin?.isStandaloneOs && (
+                <TVSection
+                  title="DNS 与局域网 IP / 网关配置（独立系统底层）"
+                  footer="直接通过 NetworkManager 下发网卡配置；系统仅内置标准内核 TUN/TAP 虚拟网卡基座，不预装任何第三方代理内核，可按需安装合法三方应用扩展。"
+                >
+                  <TVCycleRow
+                    icon={<Globe />}
+                    title="公共 DNS 快捷预设"
+                    value={
+                      dnsDraft.includes("223.5.5.5")
+                        ? "alidns"
+                        : dnsDraft.includes("119.29.29.29")
+                          ? "dnspod"
+                          : dnsDraft.includes("180.76.76.76")
+                            ? "baidu"
+                            : dnsDraft.trim()
+                              ? "custom"
+                              : "auto"
+                    }
+                    options={[
+                      { value: "auto", label: "自动 (跟随路由器 DHCP)" },
+                      { value: "alidns", label: "阿里公共 DNS (223.5.5.5)" },
+                      { value: "dnspod", label: "腾讯 DNSPod (119.29.29.29)" },
+                      { value: "baidu", label: "百度 DNS (180.76.76.76)" },
+                      { value: "custom", label: "自定义 DNS" }
+                    ]}
+                    onChange={(v) => {
+                      if (v === "auto") void handleApplyOsNetwork({ dns: "" });
+                      else if (v === "alidns") void handleApplyOsNetwork({ dns: "223.5.5.5, 223.6.6.6" });
+                      else if (v === "dnspod") void handleApplyOsNetwork({ dns: "119.29.29.29, 223.5.5.5" });
+                      else if (v === "baidu") void handleApplyOsNetwork({ dns: "180.76.76.76, 119.29.29.29" });
+                    }}
+                  />
+                  <TVTextField
+                    layout="inline"
+                    icon={<Globe />}
+                    label="自定义 DNS (逗号分隔)"
+                    value={dnsDraft}
+                    onChange={setDnsDraft}
+                    placeholder="223.5.5.5, 119.29.29.29"
+                  />
+                  <TVCycleRow
+                    icon={<Sliders />}
+                    title="IPv4 地址获取方式"
+                    value={ipv4ModeDraft}
+                    options={[
+                      { value: "auto", label: "DHCP 自动获取 (推荐)" },
+                      { value: "manual", label: "手动静态 IP / 自定义网关" }
+                    ]}
+                    onChange={(v) => setIpv4ModeDraft(v as "auto" | "manual")}
+                  />
+                  {ipv4ModeDraft === "manual" && (
+                    <>
+                      <TVTextField
+                        layout="inline"
+                        icon={<Globe />}
+                        label="静态 IPv4 地址"
+                        value={staticIpDraft}
+                        onChange={setStaticIpDraft}
+                        placeholder="192.168.1.50"
+                      />
+                      <TVTextField
+                        layout="inline"
+                        icon={<Sliders />}
+                        label="子网掩码前缀长度"
+                        value={prefixDraft}
+                        onChange={setPrefixDraft}
+                        placeholder="24"
+                      />
+                      <TVTextField
+                        layout="inline"
+                        icon={<Globe />}
+                        label="默认网关 (主路由/旁路由 IP)"
+                        value={gatewayDraft}
+                        onChange={setGatewayDraft}
+                        placeholder="192.168.1.1"
+                      />
+                    </>
+                  )}
+                  <TVListRow
+                    tone="primary"
+                    icon={<Check />}
+                    title={busy ? "正在应用底层网络配置…" : "保存并应用 IP / 网关 / DNS 配置"}
+                    subtitle={
+                      status.osAdmin.activeConnection
+                        ? `当前活动网卡：${status.osAdmin.activeConnection}`
+                        : "请先连接有线网络或 Wi-Fi"
+                    }
+                    value={ipv4ModeDraft === "manual" ? "静态 IP" : "DHCP"}
+                    disabled={busy}
+                    onSelect={() => void handleApplyOsNetwork()}
+                  />
+                  <TVListRow
+                    icon={<ShieldCheck />}
+                    title="内核虚拟网卡与路由基座 (TUN/TAP)"
+                    subtitle="标准 Linux 6.12 TUN 模块与 iproute2/nftables 已预置，供合法企业组网或三方插件按需调用"
+                    value={status.osAdmin.tunReady ? "/dev/net/tun 就绪" : "未检测到"}
+                    checked={status.osAdmin.tunReady}
+                    onSelect={() => toast(status.osAdmin?.tunReady ? "内核 TUN 虚拟网卡基座已就绪" : "当前环境未加载 TUN 设备")}
+                  />
+                </TVSection>
+              )}
             </>
           )}
 
@@ -1912,7 +2096,21 @@ export const TVSettingsApp: React.FC<AppProps> = ({ launch }) => {
                         ? formatBytes(status.storage.diskFreeBytes)
                         : "宿主托管"}
                     </span>
-                    <span className="tvos-metric-sub">系统可用存储余量</span>
+                    <span className="tvos-metric-sub">
+                      {status.storage?.diskTotalBytes && status.storage?.diskFreeBytes != null
+                        ? `共 ${formatBytes(status.storage.diskTotalBytes)} · 已用 ${Math.min(
+                            100,
+                            Math.max(
+                              0,
+                              Math.round(
+                                ((status.storage.diskTotalBytes - status.storage.diskFreeBytes) /
+                                  status.storage.diskTotalBytes) *
+                                  100
+                              )
+                            )
+                          )}%`
+                        : "系统可用存储余量"}
+                    </span>
                   </div>
                   <div className="tvos-metric">
                     <span className="tvos-metric-label">海报磁盘缓存</span>
@@ -1959,8 +2157,9 @@ export const TVSettingsApp: React.FC<AppProps> = ({ launch }) => {
                           ? `${d.path} · 可用 ${formatBytes(d.freeBytes)} / ${formatBytes(d.totalBytes)}`
                           : d.path
                       }
-                      value="加入 NAS 影院"
-                      onSelect={() => void handleAddDrive(d)}
+                      value="管理 / 弹出"
+                      chevron
+                      onSelect={() => setDriveActionTarget(d)}
                     />
                   ))
                 )}
@@ -2147,16 +2346,18 @@ export const TVSettingsApp: React.FC<AppProps> = ({ launch }) => {
               </TVSection>
 
               <TVSection title="启动与电源管理">
-                <TVToggleRow
-                  icon={<Power />}
-                  title="开机免密码全屏启动 CoraOS"
-                  checked={prefs.openAtLogin}
-                  onToggle={() => {
-                    const next = !prefs.openAtLogin;
-                    setPrefs({ openAtLogin: next });
-                    toast(next ? "已开启开机自启动" : "已关闭开机自启动");
-                  }}
-                />
+                {!isKioskSession && (
+                  <TVToggleRow
+                    icon={<Power />}
+                    title="开机免密码全屏启动 CoraOS"
+                    checked={prefs.openAtLogin}
+                    onToggle={() => {
+                      const next = !prefs.openAtLogin;
+                      setPrefs({ openAtLogin: next });
+                      toast(next ? "已开启开机自启动" : "已关闭开机自启动");
+                    }}
+                  />
+                )}
                 <TVCycleRow
                   icon={<Sparkles />}
                   title="启动直达应用"
@@ -2171,17 +2372,39 @@ export const TVSettingsApp: React.FC<AppProps> = ({ launch }) => {
                   value={prefs.autoSleepMinutes}
                   onChange={(v) => setPrefs({ autoSleepMinutes: v })}
                 />
-                <TVListRow
-                  icon={<Monitor />}
-                  title="切换全屏 / 窗口模式"
-                  onSelect={() => void handlePower("fullscreen")}
-                />
-                <TVListRow
-                  icon={<Power />}
-                  title="立即休眠"
-                  onSelect={() => void handlePower("sleep")}
-                />
-                {status.tvosMode && (
+                {!isKioskSession && (
+                  <>
+                    <TVListRow
+                      icon={<Monitor />}
+                      title="切换全屏 / 窗口模式"
+                      onSelect={() => void handlePower("fullscreen")}
+                    />
+                    <TVListRow
+                      icon={<LogOut />}
+                      title="退出 CoraOS 返回桌面"
+                      subtitle="关闭大屏前端并回到当前宿主桌面系统"
+                      onSelect={() => void handlePower("quit")}
+                    />
+                  </>
+                )}
+                {hostRole === "nas-overlay" ? (
+                  <TVListRow
+                    icon={<Power />}
+                    title="进入息屏待机（保持 NAS 后台运行）"
+                    subtitle="仅关闭电视前端画面，不挂起 NAS 宿主机与存储服务"
+                    onSelect={() => {
+                      triggerScreensaverNow();
+                      toast("已进入大屏息屏待机（NAS 后台服务继续运行）");
+                    }}
+                  />
+                ) : (
+                  <TVListRow
+                    icon={<Power />}
+                    title="立即休眠"
+                    onSelect={() => void handlePower("sleep")}
+                  />
+                )}
+                {(isStandaloneOs || (status.tvosMode && hostRole !== "nas-overlay")) && (
                   <>
                     <TVListRow
                       tone="destructive"
@@ -2200,8 +2423,12 @@ export const TVSettingsApp: React.FC<AppProps> = ({ launch }) => {
               </TVSection>
 
               <TVSection
-                title="底层引擎与跨平台依赖组件"
-                footer="安装软件或首次启动时会自动尝试补齐缺失组件；也可随时在此检测状态或一键安装，装完即刻生效。"
+                title={isStandaloneOs ? "固件内置音画与硬件驱动引擎" : "底层引擎与跨平台依赖组件"}
+                footer={
+                  isStandaloneOs
+                    ? "所有核心解码、源码直通与硬件控制引擎已随 CoraOS 系统固件内置固化，随系统更新自动演进。"
+                    : "安装软件或首次启动时会自动尝试补齐缺失组件；也可随时在此检测状态或一键安装，装完即刻生效。"
+                }
               >
                 {deps.some((d) => !d.installed && d.canAutoInstall) && (
                   <TVListRow
@@ -2257,7 +2484,7 @@ export const TVSettingsApp: React.FC<AppProps> = ({ launch }) => {
                 footer={
                   updateInfo?.releaseNotes
                     ? `${updateInfo.latestVersion ? `最新版本 v${updateInfo.latestVersion}：` : ""}${updateInfo.releaseNotes}`
-                    : "通过官网私有 Release 加密代理通道检查更新，自动校验 SHA-256 并下载安装对应架构安装包。"
+                    : "直接连接 GitHub Releases (xpfyg/coratvos) 检查更新，按当前系统与架构自动匹配安装包并校验 SHA-256。"
                 }
               >
                 <TVListRow
@@ -2265,8 +2492,8 @@ export const TVSettingsApp: React.FC<AppProps> = ({ launch }) => {
                   title="软件更新"
                   subtitle={
                     updateInfo
-                      ? `${updateInfo.message}${updateInfo.assetName ? ` · ${updateInfo.assetName} (${formatBytes(updateInfo.assetSize)})` : updateInfo.currentCommit ? ` (${updateInfo.currentCommit})` : ""}`
-                      : `当前设备：${status.hostname} (${status.arch}) · 官网云端分发通道`
+                      ? `${updateInfo.message}${updateInfo.assetName ? ` · ${updateInfo.assetName} (${formatBytes(updateInfo.assetSize)})` : updateInfo.platformLabel ? ` · ${updateInfo.platformLabel}` : updateInfo.currentCommit ? ` (${updateInfo.currentCommit})` : ""}`
+                      : `当前设备：${status.hostname} (${status.platform}/${status.arch}) · GitHub Releases 直连更新`
                   }
                   value={busy ? "检查中…" : updateInfo?.hasUpdate ? `v${updateInfo.latestVersion}` : "检查更新"}
                   disabled={busy}
@@ -2276,11 +2503,35 @@ export const TVSettingsApp: React.FC<AppProps> = ({ launch }) => {
                   <TVListRow
                     tone="primary"
                     icon={<ArrowUpCircle />}
-                    title={busy ? "正在下载并校验安装包…" : `立即下载并升级至 v${updateInfo.latestVersion || ""}`}
-                    subtitle={updateInfo.assetName ? `${updateInfo.assetName} · ${formatBytes(updateInfo.assetSize)}` : undefined}
-                    value={busy ? "下载中" : "立即升级"}
+                    title={
+                      busy
+                        ? updateInfo.updateTrack === "os-slot"
+                          ? "正在下载并写入 A/B 备用系统槽位…"
+                          : "正在下载并校验安装包…"
+                        : updateInfo.updateTrack === "os-slot"
+                          ? `执行 A/B 底层系统大版本升级至 v${updateInfo.latestVersion || ""}`
+                          : `立即下载并升级至 v${updateInfo.latestVersion || ""}`
+                    }
+                    subtitle={
+                      updateInfo.updateTrack === "os-slot"
+                        ? `A/B 备用槽位无损刷写（失败自动回滚）· ${updateInfo.assetName || ""} · ${formatBytes(updateInfo.assetSize)}`
+                        : updateInfo.assetName
+                          ? `${updateInfo.platformLabel ? `${updateInfo.platformLabel} · ` : ""}${updateInfo.assetName} · ${formatBytes(updateInfo.assetSize)}`
+                          : updateInfo.platformLabel
+                    }
+                    value={busy ? "升级中" : updateInfo.updateTrack === "os-slot" ? "写入备用槽" : "立即升级"}
                     disabled={busy}
-                    onSelect={() => void handleApplyUpdate()}
+                    onSelect={() => void handleApplyUpdate(updateInfo.updateTrack === "os-slot" ? "os-slot" : "auto")}
+                  />
+                )}
+                {updateInfo?.osSlotAssetName && updateInfo.updateTrack !== "os-slot" && (
+                  <TVListRow
+                    icon={<HardDrive />}
+                    title={`A/B 底层系统整槽更新至 v${updateInfo.latestVersion || ""}`}
+                    subtitle={`当前槽位 ${updateInfo.activeSlot ? `Slot ${updateInfo.activeSlot.toUpperCase()}` : "A/B"} (底座 v${updateInfo.baseOsVersion || updateInfo.currentVersion}) · 同步最新内核与驱动 (${formatBytes(updateInfo.osSlotAssetSize)})`}
+                    value={busy ? "写入中" : "整槽升级"}
+                    disabled={busy}
+                    onSelect={() => void handleApplyUpdate("os-slot")}
                   />
                 )}
                 <TVListRow
@@ -2292,6 +2543,67 @@ export const TVSettingsApp: React.FC<AppProps> = ({ launch }) => {
                   onSelect={() => void handleOpenLogs()}
                 />
               </TVSection>
+
+              {status.osAdmin?.isStandaloneOs && (
+                <TVSection
+                  title="独立系统主机标识、时区与维护"
+                  footer="仅独立 Linux TVOS 镜像展示；恢复出厂设置只会清空 /data 用户数据与账号，不会破坏 A/B 系统分区。"
+                >
+                  <TVTextField
+                    layout="inline"
+                    icon={<Tv />}
+                    label="设备主机名 (.local 局域网名)"
+                    value={hostnameDraft}
+                    onChange={setHostnameDraft}
+                    placeholder="coraos"
+                  />
+                  <TVListRow
+                    icon={<Check />}
+                    title="保存设备主机名"
+                    subtitle={`当前局域网域名：http://${status.osAdmin.hostname}.local:8765`}
+                    value={status.osAdmin.hostname}
+                    disabled={busy}
+                    onSelect={() => void handleOsAdminAction("set_hostname", hostnameDraft.trim())}
+                  />
+                  <TVCycleRow
+                    icon={<Clock />}
+                    title="系统时区"
+                    value={status.osAdmin.timezone || "Asia/Shanghai"}
+                    options={[
+                      { value: "Asia/Shanghai", label: "中国标准时间 (Asia/Shanghai)" },
+                      { value: "Asia/Hong_Kong", label: "香港时间 (Asia/Hong_Kong)" },
+                      { value: "Asia/Tokyo", label: "东京时间 (Asia/Tokyo)" },
+                      { value: "America/Los_Angeles", label: "太平洋时间 (Los_Angeles)" },
+                      { value: "Europe/London", label: "伦敦时间 (Europe/London)" },
+                      { value: "UTC", label: "协调世界时 (UTC)" }
+                    ]}
+                    onChange={(v) => void handleOsAdminAction("set_timezone", v)}
+                  />
+                  <TVToggleRow
+                    icon={<Sliders />}
+                    title="SSH 远程终端维护（默认关闭）"
+                    subtitle={
+                      status.osAdmin.sshEnabled
+                        ? `已开启：ssh tvos@${status.osAdmin.ipAddress || status.osAdmin.hostname + ".local"}`
+                        : "关闭状态可避免局域网暴露终端端口，排障时可临时打开"
+                    }
+                    checked={status.osAdmin.sshEnabled}
+                    disabled={busy}
+                    onToggle={() =>
+                      void handleOsAdminAction("set_ssh", status.osAdmin?.sshEnabled ? "off" : "on")
+                    }
+                  />
+                  <TVListRow
+                    tone="destructive"
+                    icon={<Trash2 />}
+                    title="抹掉所有内容和设置（恢复出厂设置）"
+                    subtitle="清空 /data 个人配置、Wi-Fi、蓝牙与缓存，重启后进入首次开箱引导"
+                    chevron
+                    disabled={busy}
+                    onSelect={() => setFactoryResetOpen(true)}
+                  />
+                </TVSection>
+              )}
             </>
           )}
         </FocusGroup>
@@ -2568,6 +2880,74 @@ export const TVSettingsApp: React.FC<AppProps> = ({ launch }) => {
             {confirmPower === "reboot" ? "确认重启" : "确认关机"}
           </TVButton>
           <TVButton onSelect={() => setConfirmPower(null)}>取消</TVButton>
+        </FocusGroup>
+      </Sheet>
+
+      {/* ==================== 外接磁盘管理（加入影院 / 安全弹出） ==================== */}
+      <Sheet
+        id="drive-action-sheet"
+        open={!!driveActionTarget}
+        onClose={() => setDriveActionTarget(null)}
+        title={driveActionTarget?.name || "外接存储设备"}
+        subtitle={
+          driveActionTarget?.totalBytes
+            ? `${driveActionTarget.path} · 可用 ${formatBytes(driveActionTarget.freeBytes)} / 共 ${formatBytes(driveActionTarget.totalBytes)}`
+            : driveActionTarget?.path
+        }
+      >
+        <FocusGroup id="drive-action-btns" className="settings-btn-row" style={{ paddingBottom: "var(--s-4)" }}>
+          <TVButton
+            autoFocus
+            variant="solid"
+            icon={<FolderPlus />}
+            onSelect={() => {
+              const target = driveActionTarget;
+              setDriveActionTarget(null);
+              if (target) void handleAddDrive(target);
+            }}
+          >
+            加入 NAS 影院
+          </TVButton>
+          <TVButton
+            variant="glass"
+            icon={<HardDrive />}
+            onSelect={() => {
+              const target = driveActionTarget;
+              setDriveActionTarget(null);
+              if (target) void handleEjectDrive(target);
+            }}
+          >
+            安全弹出磁盘
+          </TVButton>
+          <TVButton variant="plain" onSelect={() => setDriveActionTarget(null)}>
+            取消
+          </TVButton>
+        </FocusGroup>
+      </Sheet>
+
+      {/* ==================== 恢复出厂设置二次高危确认弹窗 ==================== */}
+      <Sheet
+        id="confirm-factory-reset"
+        open={factoryResetOpen}
+        onClose={() => setFactoryResetOpen(false)}
+        title="确认抹掉所有数据并恢复出厂设置？"
+        subtitle="将清除 /data 中的账号登录态、Wi-Fi 密码、蓝牙配对与本地应用数据并自动重启（保留系统槽位）"
+      >
+        <FocusGroup id="confirm-factory-btns" className="settings-btn-row" style={{ paddingBottom: "var(--s-4)" }}>
+          <TVButton
+            autoFocus
+            variant="solid"
+            icon={<Trash2 />}
+            onSelect={() => {
+              setFactoryResetOpen(false);
+              void handleOsAdminAction("factory_reset");
+            }}
+          >
+            确认抹掉并重启
+          </TVButton>
+          <TVButton variant="plain" onSelect={() => setFactoryResetOpen(false)}>
+            取消
+          </TVButton>
         </FocusGroup>
       </Sheet>
 

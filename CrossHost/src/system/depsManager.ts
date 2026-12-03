@@ -139,6 +139,8 @@ export class DepsManager {
 
     const isWin = process.platform === "win32";
     const isMac = process.platform === "darwin";
+    const isStandaloneOs = process.platform === "linux" && fs.existsSync("/etc/coraos-release");
+    const builtinHint = "随 CoraOS 系统固件内置";
 
     return [
       {
@@ -147,15 +149,17 @@ export class DepsManager {
         description: "NAS 影院 4K 杜比视界 HDR10 色调映射与 HDMI 源码直通播放内核",
         required: true,
         installed: Boolean(mpvFound.path),
-        canAutoInstall: Boolean(pm),
-        packageManager: pm?.id ?? null,
+        canAutoInstall: !isStandaloneOs && Boolean(pm),
+        packageManager: isStandaloneOs ? "coraos-builtin" : pm?.id ?? null,
         binaryPath: mpvFound.path,
         version: readFirstLineVersion(mpvFound.path, ["--version"]),
-        installHint: isMac
-          ? "brew install mpv"
-          : isWin
-            ? "winget install shinchiro.mpv"
-            : "apt install mpv / pacman -S mpv"
+        installHint: isStandaloneOs
+          ? builtinHint
+          : isMac
+            ? "brew install mpv"
+            : isWin
+              ? "winget install shinchiro.mpv"
+              : "apt install mpv / pacman -S mpv"
       },
       {
         id: "ffmpeg",
@@ -163,15 +167,17 @@ export class DepsManager {
         description: "兼容模式流式转封装、无 mpv 时零拷贝播控及媒体轨探测",
         required: true,
         installed: Boolean(ffmpegPath),
-        canAutoInstall: Boolean(pm),
-        packageManager: pm?.id ?? null,
+        canAutoInstall: !isStandaloneOs && Boolean(pm),
+        packageManager: isStandaloneOs ? "coraos-builtin" : pm?.id ?? null,
         binaryPath: ffmpegPath,
         version: readFirstLineVersion(ffmpegPath, ["-version"]),
-        installHint: isMac
-          ? "brew install ffmpeg"
-          : isWin
-            ? "winget install Gyan.FFmpeg"
-            : "apt install ffmpeg / pacman -S ffmpeg"
+        installHint: isStandaloneOs
+          ? builtinHint
+          : isMac
+            ? "brew install ffmpeg"
+            : isWin
+              ? "winget install Gyan.FFmpeg"
+              : "apt install ffmpeg / pacman -S ffmpeg"
       },
       {
         id: "bluetooth-cli",
@@ -179,15 +185,17 @@ export class DepsManager {
         description: "支持系统设置内蓝牙电源开关、周边手柄/耳机扫描与快速配对",
         required: process.platform === "linux",
         installed: Boolean(btBin),
-        canAutoInstall: isMac ? Boolean(pm) : process.platform === "linux" ? Boolean(pm) : false,
-        packageManager: isWin ? "windows-native" : pm?.id ?? null,
+        canAutoInstall: isStandaloneOs ? false : isMac ? Boolean(pm) : process.platform === "linux" ? Boolean(pm) : false,
+        packageManager: isStandaloneOs ? "coraos-builtin" : isWin ? "windows-native" : pm?.id ?? null,
         binaryPath: btBin,
         version: isMac && btBin ? readFirstLineVersion(btBin, ["-v"]) : btBin ? "已就绪" : null,
-        installHint: isMac
-          ? "brew install blueutil"
-          : isWin
-            ? "系统内置驱动就绪"
-            : "apt install bluez / pacman -S bluez-utils"
+        installHint: isStandaloneOs
+          ? builtinHint
+          : isMac
+            ? "brew install blueutil"
+            : isWin
+              ? "系统内置驱动就绪"
+              : "apt install bluez / pacman -S bluez-utils"
       },
       {
         id: "audio-switch",
@@ -195,15 +203,17 @@ export class DepsManager {
         description: "支持在系统设置内直接切换桌面网页/音乐应用输出的默认物理声卡",
         required: false,
         installed: isWin ? this.hasWinAudioModule() : Boolean(audioBin),
-        canAutoInstall: isWin || Boolean(pm),
-        packageManager: isWin ? "powershell-gallery" : pm?.id ?? null,
+        canAutoInstall: isStandaloneOs ? false : isWin || Boolean(pm),
+        packageManager: isStandaloneOs ? "coraos-builtin" : isWin ? "powershell-gallery" : pm?.id ?? null,
         binaryPath: audioBin,
         version: isWin ? (this.hasWinAudioModule() ? "已安装" : "使用系统 WMI 兜底") : audioBin ? "已就绪" : null,
-        installHint: isMac
-          ? "brew install switchaudio-osx"
-          : isWin
-            ? "Install-Module AudioDeviceCmdlets"
-            : "apt install pulseaudio-utils"
+        installHint: isStandaloneOs
+          ? builtinHint
+          : isMac
+            ? "brew install switchaudio-osx"
+            : isWin
+              ? "Install-Module AudioDeviceCmdlets"
+              : "apt install pulseaudio-utils"
       },
       {
         id: "libcec",
@@ -211,15 +221,17 @@ export class DepsManager {
         description: "搭配原生 CEC 口或 USB-CEC 盒实现单遥控器同步开关电视机",
         required: false,
         installed: Boolean(cecPath),
-        canAutoInstall: Boolean(pm) && !isWin,
-        packageManager: pm?.id ?? null,
+        canAutoInstall: !isStandaloneOs && Boolean(pm) && !isWin,
+        packageManager: isStandaloneOs ? "coraos-builtin" : pm?.id ?? null,
         binaryPath: cecPath,
         version: cecPath ? "cec-client 已就绪" : null,
-        installHint: isMac
-          ? "brew install libcec"
-          : isWin
-            ? "安装 Pulse-Eight USB-CEC Driver"
-            : "apt install cec-utils / pacman -S libcec"
+        installHint: isStandaloneOs
+          ? builtinHint
+          : isMac
+            ? "brew install libcec"
+            : isWin
+              ? "安装 Pulse-Eight USB-CEC Driver"
+              : "apt install cec-utils / pacman -S libcec"
       }
     ];
   }

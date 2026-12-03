@@ -5,6 +5,7 @@ import {
   Check,
   Disc3,
   Layers,
+  LogOut,
   Moon,
   Pause,
   Play,
@@ -476,17 +477,45 @@ export const ControlCenter: React.FC = () => {
                 </FocusGroup>
 
                 <FocusGroup id="cc-footer" className="cc-footer">
-                  <TVButton
-                    scroll="none"
-                    icon={<Power size="1em" />}
-                    aiLabel={t("cc.tileSleepTitle")}
-                    onSelect={() => {
-                      setControlCenterOpen(false);
-                      void NativeBridge.system.powerAction("sleep");
-                    }}
-                  >
-                    {t("cc.tileSleepTitle")}
-                  </TVButton>
+                  {netStatus?.osAdmin?.hostRole === "nas-overlay" ? (
+                    <TVButton
+                      scroll="none"
+                      icon={<Moon size="1em" />}
+                      aiLabel="息屏待机（保持 NAS 运行）"
+                      onSelect={() => {
+                        setControlCenterOpen(false);
+                        triggerScreensaverNow();
+                        toast("已进入大屏息屏待机（NAS 后台服务继续运行）");
+                      }}
+                    >
+                      息屏待机
+                    </TVButton>
+                  ) : (
+                    <TVButton
+                      scroll="none"
+                      icon={<Power size="1em" />}
+                      aiLabel={t("cc.tileSleepTitle")}
+                      onSelect={() => {
+                        setControlCenterOpen(false);
+                        void NativeBridge.system.powerAction("sleep");
+                      }}
+                    >
+                      {t("cc.tileSleepTitle")}
+                    </TVButton>
+                  )}
+                  {!(netStatus?.osAdmin?.isStandaloneOs || netStatus?.osAdmin?.isKioskSession) && (
+                    <TVButton
+                      scroll="none"
+                      icon={<LogOut size="1em" />}
+                      aiLabel="退出返回桌面"
+                      onSelect={() => {
+                        setControlCenterOpen(false);
+                        void NativeBridge.system.powerAction("quit");
+                      }}
+                    >
+                      退出返回桌面
+                    </TVButton>
+                  )}
                 </FocusGroup>
               </motion.aside>
             </FocusScope>

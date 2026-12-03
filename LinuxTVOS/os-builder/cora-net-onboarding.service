@@ -1,0 +1,12 @@
+[Unit]
+Description=CoraOS TVOS Zero-Peripheral Network & Bluetooth Onboarding
+After=NetworkManager.service bluetooth.service cora-firstboot.service
+Wants=NetworkManager.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/libexec/cora-net-onboarding.sh
+
+[Install]
+WantedBy=multi-user.target

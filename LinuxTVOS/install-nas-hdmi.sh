@@ -73,6 +73,12 @@ echo "→ 安装 cora 原生 CLI 至 /usr/local/bin/cora ..."
 chmod +x "$TARGET_DIR/cora"
 ln -sf "$TARGET_DIR/cora" /usr/local/bin/cora
 
+echo "→ 写入 NAS 大屏叠加角色标记 (/etc/coraos-nas-host)..."
+cat > /etc/coraos-nas-host <<'EOF'
+CORAOS_HOST_ROLE="nas-overlay"
+EOF
+chmod 644 /etc/coraos-nas-host
+
 echo "→ 注册 HDMI 大屏前台服务 (cora-os.service)..."
 cp "$TARGET_DIR/LinuxTVOS/systemd/cora-os.service" /etc/systemd/system/cora-os.service
 chmod +x "$TARGET_DIR/LinuxTVOS/session/cora-session.sh"

@@ -296,11 +296,21 @@ export interface UpdateCheckResult {
   latestVersion?: string;
   publishedAt?: string | null;
   releaseNotes?: string;
+  releaseUrl?: string | null;
+  repo?: string;
+  installKind?: string;
+  platformLabel?: string;
+  updateTrack?: "app" | "os-slot";
+  baseOsVersion?: string;
+  activeSlot?: string;
+  osSlotAssetName?: string | null;
+  osSlotAssetSize?: number | null;
   assetName?: string | null;
   assetSize?: number | null;
   downloadUrl?: string | null;
+  sha256?: string | null;
   forceUpdate?: boolean;
-  source?: "cloud" | "git";
+  source?: "github" | "cloud" | "git";
 }
 
 export interface RuntimeDepInfo {
@@ -386,6 +396,30 @@ export interface SystemStorageInfo {
   negativeCacheCount: number;
 }
 
+export interface ApHotspotInfo {
+  active: boolean;
+  ssid: string;
+  password: string;
+  portalUrl: string;
+}
+
+export interface TvosOsAdminStatus {
+  isStandaloneOs: boolean;
+  hostRole?: "standalone-os" | "nas-overlay" | "desktop-host";
+  isKioskSession?: boolean;
+  activeSlot?: "a" | "b" | null;
+  hostname: string;
+  timezone: string;
+  sshEnabled: boolean;
+  tunReady: boolean;
+  ipv4Method: "auto" | "manual";
+  activeConnection: string | null;
+  ipAddress: string;
+  prefixLength: number;
+  gateway: string;
+  customDns: string[];
+}
+
 export interface SystemStatusSnapshot {
   platform: "darwin" | "win32" | "linux" | string;
   arch: string;
@@ -395,6 +429,8 @@ export interface SystemStatusSnapshot {
   mdnsURL?: string;
   qrURL?: string;
   lanIPs?: string[];
+  apHotspot?: ApHotspotInfo | null;
+  osAdmin?: TvosOsAdminStatus | null;
   tvosMode: boolean;
   connectedClients: number;
   players: ConnectedPlayerInfo[];

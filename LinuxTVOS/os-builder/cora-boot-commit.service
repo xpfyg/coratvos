@@ -1,0 +1,11 @@
+[Unit]
+Description=CoraOS A/B Boot Health Verification & Slot Commit
+After=cora-os.service
+Wants=cora-os.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/cora-boot-commit.sh
+
+[Install]
+WantedBy=graphical.target

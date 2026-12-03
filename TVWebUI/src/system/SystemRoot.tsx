@@ -15,6 +15,7 @@ import { hydrateSystemPrefsFromHost } from "./prefs/systemPrefs";
 import { ScreensaverOverlay } from "./screensaver/ScreensaverOverlay";
 import { CoraAgentHUD } from "./ai/CoraAgentHUD";
 import { CoraSpirit } from "./ai/CoraSpirit";
+import { OobeSetupOverlay } from "./oobe/OobeSetupOverlay";
 import { spring } from "./motion/tokens";
 
 interface MountedHostEntry {
@@ -131,6 +132,7 @@ export const SystemRoot: React.FC<{ systemApps: AppManifest[]; devExternalApps?:
         </div>
         <CoraSpirit />
         <CoraAgentHUD open={api.aiOpen} onClose={() => api.setAiOpen(false)} />
+        <OobeSetupOverlay />
         <ScreensaverOverlay phase={phase} />
       </div>
     </SystemProvider>

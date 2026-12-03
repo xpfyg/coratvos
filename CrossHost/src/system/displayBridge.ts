@@ -13,6 +13,44 @@ export interface DisplayModeInfo {
   active: boolean;
 }
 
+export function parseWlrRandrOutput(stdout: string): { outputName: string | null; modes: DisplayModeInfo[] } {
+  const modes: DisplayModeInfo[] = [];
+  const seen = new Set<string>();
+  let firstOutput: string | null = null;
+  let currentOutput: string | null = null;
+
+  for (const line of String(stdout || "").split(/\r?\n/)) {
+    const outMatch = line.match(/^([A-Za-z0-9._-]+)\s+"/);
+    if (outMatch) {
+      currentOutput = outMatch[1];
+      if (!firstOutput) firstOutput = currentOutput;
+      continue;
+    }
+    if (!currentOutput || currentOutput !== firstOutput) continue;
+    const m = line.match(/^\s*(\d+)x(\d+)\s+px,\s+([\d.]+)\s+Hz(.*)$/);
+    if (!m) continue;
+    const width = Number(m[1]);
+    const height = Number(m[2]);
+    const refreshHz = Math.round(Number(m[3]) * 100) / 100;
+    if (width < 1280) continue;
+    const id = `${width}x${height}@${refreshHz.toFixed(2)}`;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const hzLabel =
+      Math.abs(refreshHz - Math.round(refreshHz)) < 0.05 ? `${Math.round(refreshHz)}Hz` : `${refreshHz.toFixed(2)}Hz`;
+    modes.push({
+      id,
+      width,
+      height,
+      refreshHz,
+      label: `${width}×${height} @ ${hzLabel}`,
+      active: m[4].includes("current")
+    });
+  }
+
+  return { outputName: firstOutput, modes };
+}
+
 const DARWIN_DISPLAY_SWIFT = `
 import AppKit
 import CoreGraphics
@@ -247,28 +285,8 @@ $list | Sort-Object -Property @{Expression={$_.width * $_.height}; Descending=$t
     } else if (process.platform === "linux") {
       const wlr = await runAsync("wlr-randr", []);
       if (wlr.ok && wlr.stdout) {
-        const out: DisplayModeInfo[] = [];
-        const seen = new Set<string>();
-        for (const line of wlr.stdout.split(/\r?\n/)) {
-          const m = line.match(/^\s*(\d+)x(\d+)\s+px,\s+([\d.]+)\s+Hz(.*)$/);
-          if (!m) continue;
-          const width = Number(m[1]);
-          const height = Number(m[2]);
-          const refreshHz = Math.round(Number(m[3]) * 100) / 100;
-          if (width < 1280) continue;
-          const id = `${width}x${height}@${refreshHz.toFixed(2)}`;
-          if (seen.has(id)) continue;
-          seen.add(id);
-          out.push({
-            id,
-            width,
-            height,
-            refreshHz,
-            label: `${width}×${height} @ ${Math.round(refreshHz)}Hz`,
-            active: m[4].includes("current")
-          });
-        }
-        if (out.length > 0) return out;
+        const parsed = parseWlrRandrOutput(wlr.stdout);
+        if (parsed.modes.length > 0) return parsed.modes;
       }
       const xrandr = await runAsync("xrandr", ["--query"]);
       if (xrandr.ok && xrandr.stdout) {
@@ -377,8 +395,24 @@ exit $(if ($rc -eq 0) { 0 } else { 1 })
     }
 
     if (process.platform === "linux") {
-      const res = await runAsync("wlr-randr", ["--output", "*", "--mode", `${width}x${height}@${refreshHz}Hz`]);
-      if (res.ok) return true;
+      const wlrQuery = await runAsync("wlr-randr", []);
+      const parsedWlr = wlrQuery.ok && wlrQuery.stdout ? parseWlrRandrOutput(wlrQuery.stdout) : null;
+      if (parsedWlr?.outputName) {
+        const res = await runAsync("wlr-randr", [
+          "--output",
+          parsedWlr.outputName,
+          "--mode",
+          `${width}x${height}@${refreshHz}Hz`
+        ]);
+        if (res.ok) return true;
+        const roundedRes = await runAsync("wlr-randr", [
+          "--output",
+          parsedWlr.outputName,
+          "--mode",
+          `${width}x${height}@${Math.round(refreshHz)}Hz`
+        ]);
+        if (roundedRes.ok) return true;
+      }
       const xq = await runAsync("xrandr", ["--query"]);
       const connMatch = xq.stdout.match(/^(\S+)\s+connected/im);
       if (connMatch) {

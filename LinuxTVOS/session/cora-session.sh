@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# Ensure a live D-Bus user session for PipeWire, WirePlumber, gvfs & udiskie
+if [[ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ]] && command -v dbus-run-session >/dev/null 2>&1; then
+  exec dbus-run-session -- "$0" "$@"
+fi
+
 ROOT_DIR="/opt/coraos"
 if [[ ! -d "$ROOT_DIR/CrossHost" ]]; then
   ROOT_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -32,7 +37,7 @@ fi
 if [[ "$IS_VM" -eq 1 ]]; then
   export CORA_VM_MODE=1
   export CORA_LOW_FX="${CORA_LOW_FX:-1}"
-  echo "[CoraOS] 检测到虚拟机环境：启用 1080p OpenGL 流畅模式（跳过 gamescope Vulkan HDR 嵌套）"
+  echo "[CoraOS] 检测到虚拟机环境：启用 1080p OpenGL 流畅模式"
 fi
 
 # Detect physical RAM tier (compact <=4GB, balanced <=8GB, full >8GB)
@@ -55,15 +60,22 @@ elif [[ "${CORA_MEM_TIER}" == "balanced" ]]; then
   echo "[CoraOS] 检测到 8GB 均衡内存档位 (${MEM_TOTAL_MB}MB)：启用 1 后台挂起池与动态缓存收敛"
 fi
 
-# Ensure PipeWire audio daemon is up for HDMI Atmos passthrough
-if command -v pipewire >/dev/null 2>&1 && ! pgrep -x pipewire >/dev/null 2>&1; then
+# Start PipeWire audio stack cleanly (prefer user systemd when available; fallback to single-instance daemons)
+if command -v systemctl >/dev/null 2>&1 && systemctl --user status >/dev/null 2>&1; then
+  systemctl --user start pipewire pipewire-pulse wireplumber 2>/dev/null || true
+elif command -v pipewire >/dev/null 2>&1 && ! pgrep -x pipewire >/dev/null 2>&1; then
   pipewire &
   sleep 0.3
   command -v wireplumber >/dev/null 2>&1 && wireplumber &
   command -v pipewire-pulse >/dev/null 2>&1 && pipewire-pulse &
 fi
 
-# Detect preferred display resolution from DRM sysfs (VM / 4GB compact defaults to 1080p, 8GB+ bare-metal defaults to 4K)
+# Auto-mount hotplugged USB flash drives & external HDDs under /media/tvos or /run/media/tvos
+if command -v udiskie >/dev/null 2>&1 && ! pgrep -x udiskie >/dev/null 2>&1; then
+  udiskie --no-notify --no-tray --automount >/dev/null 2>&1 &
+fi
+
+# Detect preferred display resolution from DRM sysfs (for optional gamescope mode)
 CAP_1080P=0
 if [[ "$IS_VM" -eq 1 || "${CORA_MEM_TIER}" == "compact" ]]; then
   CAP_1080P=1
@@ -97,52 +109,90 @@ if [[ -z "${CORA_OUT_W:-}" || -z "${CORA_OUT_H:-}" ]]; then
   done
 fi
 
-# Prefer packaged closed-source binary from .deb (/opt/CoraOS/coraos); fallback to dev source tree
-if [[ -x "/opt/CoraOS/coraos" ]]; then
+# Prefer /data/coraos-app hot-overlay when its version >= booted OS slot version; otherwise use base /opt/CoraOS
+APP_BIN_DIR="/opt/CoraOS"
+if [[ -x "/data/coraos-app/opt/CoraOS/coraos" ]]; then
+  BASE_VER=""
+  OVERLAY_VER=""
+  [[ -f /etc/coraos-release ]] && BASE_VER="$(awk -F= '/^CORAOS_VERSION=/{gsub(/"/,"",$2); print $2}' /etc/coraos-release 2>/dev/null || true)"
+  [[ -f /data/coraos-app/.coraos-overlay-version ]] && OVERLAY_VER="$(tr -d '[:space:]' < /data/coraos-app/.coraos-overlay-version 2>/dev/null || true)"
+  if [[ -z "$BASE_VER" || -z "$OVERLAY_VER" ]] || dpkg --compare-versions "$OVERLAY_VER" ge "$BASE_VER" 2>/dev/null; then
+    APP_BIN_DIR="/data/coraos-app/opt/CoraOS"
+  fi
+fi
+
+if [[ -x "${APP_BIN_DIR}/coraos" ]]; then
   SANDBOX_FLAG=""
-  if [[ ! -u "/opt/CoraOS/chrome-sandbox" ]]; then
+  if [[ ! -u "${APP_BIN_DIR}/chrome-sandbox" ]]; then
     SANDBOX_FLAG="--no-sandbox"
   fi
-  HOST_CMD="/opt/CoraOS/coraos ${SANDBOX_FLAG} --tvos"
+  RAW_HOST_CMD="${APP_BIN_DIR}/coraos ${SANDBOX_FLAG} --tvos"
 elif [[ -x "$ROOT_DIR/CrossHost/node_modules/.bin/electron" ]]; then
-  HOST_CMD="cd $ROOT_DIR/CrossHost && ./node_modules/.bin/electron dist/main.js --tvos"
+  RAW_HOST_CMD="cd $ROOT_DIR/CrossHost && ./node_modules/.bin/electron dist/main.js --tvos"
 else
-  echo "[CoraOS] 未找到 CoraOS 可执行程序 (/opt/CoraOS/coraos 或 $ROOT_DIR/CrossHost)" >&2
+  echo "[CoraOS] 未找到 CoraOS 可执行程序 (${APP_BIN_DIR}/coraos 或 $ROOT_DIR/CrossHost)" >&2
   exit 1
 fi
 
-# Probe hardware Vulkan availability; skip gamescope on VMs, forced labwc, or software-only Vulkan
-SKIP_GAMESCOPE=0
-if [[ "$IS_VM" -eq 1 || "${CORA_FORCE_LABWC:-0}" == "1" ]]; then
-  SKIP_GAMESCOPE=1
-elif command -v vulkaninfo >/dev/null 2>&1; then
-  VK_SUMMARY="$(vulkaninfo --summary 2>/dev/null || true)"
-  if ! printf '%s\n' "$VK_SUMMARY" | grep -q 'GPU0'; then
-    SKIP_GAMESCOPE=1
-  elif printf '%s\n' "$VK_SUMMARY" | grep -qiE 'llvmpipe|lavapipe' && ! printf '%s\n' "$VK_SUMMARY" | grep -qiE 'Intel|AMD|RADV|ANV'; then
-    echo "[CoraOS] 仅检测到软件 Vulkan 渲染器，跳过 gamescope 改用 labwc 兼容模式"
-    SKIP_GAMESCOPE=1
+# Crash-loop guard: if a newly OTA-upgraded binary crashes 3 times in <8s, auto-rollback to previous version
+HOST_WRAPPER="/tmp/cora-host-launch-$$.sh"
+cat > "$HOST_WRAPPER" <<EOF
+#!/usr/bin/env bash
+set +e
+STREAK_FILE="/tmp/cora-crash-streak"
+START_TS="\$(date +%s)"
+${RAW_HOST_CMD}
+RC=\$?
+ELAPSED="\$(( \$(date +%s) - START_TS ))"
+if [[ "\$RC" -ne 0 && "\$ELAPSED" -lt 8 ]]; then
+  COUNT="\$(cat "\$STREAK_FILE" 2>/dev/null || echo 0)"
+  COUNT="\$(( COUNT + 1 ))"
+  echo "\$COUNT" > "\$STREAK_FILE"
+  if [[ "\$COUNT" -ge 3 && -x /usr/local/libexec/cora-ota-apply.sh && ( -d /data/coraos-app || -x /var/lib/coraos/opt-CoraOS.prev/coraos ) ]]; then
+    echo "[CoraOS CrashGuard] 检测到连续 3 次快速闪退，正在自动回滚至上一稳定版本..." >&2
+    rm -f "\$STREAK_FILE"
+    sudo -n /usr/local/libexec/cora-ota-apply.sh --rollback || true
+  fi
+else
+  rm -f "\$STREAK_FILE"
+fi
+exit "\$RC"
+EOF
+chmod +x "$HOST_WRAPPER"
+trap 'rm -f "$HOST_WRAPPER"' EXIT
+
+# Default compositor: direct DRM/KMS labwc (full multi-window transparent underlay + native wlr-randr 24p/60p/120p switching).
+# Opt-in gamescope HDR session via CORA_COMPOSITOR=gamescope (with 8s crash auto-fallback to labwc).
+USE_GAMESCOPE=0
+if [[ "${CORA_COMPOSITOR:-labwc}" == "gamescope" && "$IS_VM" -eq 0 && "${CORA_FORCE_LABWC:-0}" != "1" ]]; then
+  USE_GAMESCOPE=1
+  if command -v vulkaninfo >/dev/null 2>&1; then
+    VK_SUMMARY="$(vulkaninfo --summary 2>/dev/null || true)"
+    if ! printf '%s\n' "$VK_SUMMARY" | grep -q 'GPU0'; then
+      USE_GAMESCOPE=0
+    elif printf '%s\n' "$VK_SUMMARY" | grep -qiE 'llvmpipe|lavapipe' && ! printf '%s\n' "$VK_SUMMARY" | grep -qiE 'Intel|AMD|RADV|ANV'; then
+      USE_GAMESCOPE=0
+    fi
   fi
 fi
 
-# Launch gamescope HDR compositor with 8-second crash auto-fallback to labwc
-if [[ "$SKIP_GAMESCOPE" -eq 0 ]] && command -v gamescope >/dev/null 2>&1 && command -v labwc >/dev/null 2>&1; then
+if [[ "$USE_GAMESCOPE" -eq 1 ]] && command -v gamescope >/dev/null 2>&1 && command -v labwc >/dev/null 2>&1; then
   START_TS="$(date +%s)"
   set +e
-  gamescope -f -W "$OUT_W" -H "$OUT_H" -r 60 --hdr-enabled -- labwc -s "$HOST_CMD"
+  gamescope -f -W "$OUT_W" -H "$OUT_H" -r 60 --hdr-enabled -- labwc -s "$HOST_WRAPPER"
   RC=$?
   set -e
   ELAPSED="$(( $(date +%s) - START_TS ))"
   if [[ "$RC" -ne 0 && "$ELAPSED" -lt 8 ]]; then
-    echo "[CoraOS] gamescope 启动异常 (exit=$RC, ${ELAPSED}s)，自动降级切换至 labwc Wayland 兼容合成器..." >&2
-    exec labwc -s "$HOST_CMD"
+    echo "[CoraOS] gamescope 启动异常 (exit=$RC, ${ELAPSED}s)，自动降级切换至 labwc Wayland 合成器..." >&2
+    exec labwc -s "$HOST_WRAPPER"
   fi
   exit "$RC"
 elif command -v labwc >/dev/null 2>&1; then
-  exec labwc -s "$HOST_CMD"
+  exec labwc -s "$HOST_WRAPPER"
 elif command -v cage >/dev/null 2>&1; then
-  exec cage -d -- bash -c "$HOST_CMD"
+  exec cage -d -- "$HOST_WRAPPER"
 else
-  echo "[CoraOS] 未检测到 gamescope / labwc / cage，请先安装图形合成器" >&2
+  echo "[CoraOS] 未检测到 labwc / gamescope / cage，请先安装图形合成器" >&2
   exit 1
 fi

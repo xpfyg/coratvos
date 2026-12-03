@@ -118,6 +118,7 @@ export class DrmKernelEngine {
       y: bounds?.y ?? 0,
       width: Math.max(320, bounds?.width ?? 1280),
       height: Math.max(200, bounds?.height ?? 720),
+      title: "CoraOS-DRM-Underlay",
       show: false,
       frame: false,
       hasShadow: false,
@@ -140,6 +141,9 @@ export class DrmKernelEngine {
     if (process.platform === "darwin") {
       win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
       win.setAlwaysOnTop(true, "floating");
+    } else if (process.platform === "linux") {
+      // Keep DRM video canvas strictly underneath CoraOS transparent OSD shell on Wayland/labwc
+      win.setAlwaysOnTop(false);
     }
 
     this.attachVirtualOriginInterceptor(win.webContents, async () => {

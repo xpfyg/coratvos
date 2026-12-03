@@ -97,6 +97,7 @@ export type {
   SystemStorageInfo,
   TVSystemPrefs,
   TVUserProfile,
+  TvosOsAdminStatus,
   UpdateCheckResult
 } from "../system/bridge/nativeBridge";
 export type {

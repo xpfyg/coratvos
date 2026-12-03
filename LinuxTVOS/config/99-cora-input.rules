@@ -2,3 +2,10 @@
 KERNEL=="uinput", MODE="0660", GROUP="input", OPTIONS+="static_node=uinput"
 KERNEL=="cec*", MODE="0660", GROUP="video"
 SUBSYSTEM=="input", ATTRS{name}=="*Controller*|*Gamepad*|*DualSense*|*Xbox*", MODE="0660", GROUP="input"
+
+# 允许 2.4GHz 飞鼠 / USB 键盘 / 蓝牙遥控器接收器在主机休眠 (S3/s2idle) 时一键唤醒主机
+ACTION=="add", SUBSYSTEM=="usb", ATTR{bInterfaceClass}=="03", TEST=="../power/wakeup", ATTR{../power/wakeup}="enabled"
+ACTION=="add", SUBSYSTEM=="usb", ATTR{bDeviceClass}=="e0", TEST=="power/wakeup", ATTR{power/wakeup}="enabled"
+
+# 标准 Linux 内核 TUN 虚拟网卡基座权限（供用户自行安装的合法企业组网 / 三方应用按需调用）
+KERNEL=="tun", MODE="0666", OPTIONS+="static_node=net/tun"

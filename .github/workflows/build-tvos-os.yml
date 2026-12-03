@@ -1,15 +1,14 @@
-name: Build CoraOS Standalone TVOS OS Image
+name: Build CoraOS Standalone TVOS OS Image (Manual)
 
+# Automatic release builds run inside release.yml (on push tags v* & GitHub Release published).
+# Keep this workflow strictly for ad-hoc manual OS image builds without duplicating release runs.
 on:
-  push:
-    tags:
-      - 'v*'
   workflow_dispatch:
     inputs:
       release_tag:
-        description: 'Release tag for artifact naming and GitHub Release upload (e.g. v3.0.0)'
+        description: 'Release tag for artifact naming and GitHub Release upload (e.g. v3.1.0)'
         type: string
-        default: 'v3.0.0'
+        default: 'v3.1.0'
       build_iso:
         description: 'Also build hybrid UEFI/BIOS Live & Disk Installer ISO'
         type: boolean
@@ -57,9 +56,9 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            mmdebstrap debootstrap \
+            mmdebstrap debootstrap debian-archive-keyring \
             squashfs-tools xorriso \
-            grub-pc-bin grub-efi-amd64-bin \
+            grub-pc-bin grub-efi-amd64-bin grub-common \
             mtools dosfstools e2fsprogs fdisk gdisk parted \
             xz-utils uuid-runtime openssl
 
@@ -108,6 +107,18 @@ jobs:
           cp "$IMG_VER" "dist-os/CoraOS-tvos-x86_64.img.xz"
           (cd dist-os && sha256sum CoraOS-tvos-x86_64.img.xz > CoraOS-tvos-x86_64.img.xz.sha256)
 
+          SLOT_VER="dist-os/CoraOS-${TAG}-tvos-slot-x86_64.img.xz"
+          if [[ -f "$SLOT_VER" ]]; then
+            SLOT_SIZE="$(stat -c%s "$SLOT_VER")"
+            echo "SLOT_XZ size: $SLOT_SIZE bytes"
+            if [[ "$SLOT_SIZE" -ge "$MAX_BYTES" ]]; then
+              echo "::error::CoraOS TVOS slot .img.xz exceeds GitHub Release 2 GiB single-asset limit ($SLOT_SIZE bytes)"
+              exit 1
+            fi
+            cp "$SLOT_VER" "dist-os/CoraOS-tvos-slot-x86_64.img.xz"
+            (cd dist-os && sha256sum CoraOS-tvos-slot-x86_64.img.xz > CoraOS-tvos-slot-x86_64.img.xz.sha256)
+          fi
+
           ISO_VER="dist-os/CoraOS-${TAG}-tvos-installer-x86_64.iso"
           if [[ -f "$ISO_VER" ]]; then
             ISO_SIZE="$(stat -c%s "$ISO_VER")"
@@ -130,6 +141,8 @@ jobs:
           path: |
             dist-os/CoraOS-*-tvos-x86_64.img.xz*
             dist-os/CoraOS-tvos-x86_64.img.xz*
+            dist-os/CoraOS-*-tvos-slot-x86_64.img.xz*
+            dist-os/CoraOS-tvos-slot-x86_64.img.xz*
             dist-os/CoraOS-*-tvos-installer-x86_64.iso*
             dist-os/CoraOS-tvos-installer-x86_64.iso*
 
@@ -144,6 +157,10 @@ jobs:
             dist-os/CoraOS-*-tvos-x86_64.img.xz.sha256
             dist-os/CoraOS-tvos-x86_64.img.xz
             dist-os/CoraOS-tvos-x86_64.img.xz.sha256
+            dist-os/CoraOS-*-tvos-slot-x86_64.img.xz
+            dist-os/CoraOS-*-tvos-slot-x86_64.img.xz.sha256
+            dist-os/CoraOS-tvos-slot-x86_64.img.xz
+            dist-os/CoraOS-tvos-slot-x86_64.img.xz.sha256
             dist-os/CoraOS-*-tvos-installer-x86_64.iso
             dist-os/CoraOS-*-tvos-installer-x86_64.iso.sha256
             dist-os/CoraOS-tvos-installer-x86_64.iso

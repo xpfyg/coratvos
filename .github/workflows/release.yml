@@ -4,6 +4,9 @@ on:
   push:
     tags:
       - 'v*'
+  release:
+    types:
+      - published
   workflow_dispatch:
     inputs:
       windows_only:
@@ -18,17 +21,25 @@ on:
         description: 'Only build macOS Universal (.dmg + .zip) packages'
         type: boolean
         default: false
+      tvos_only:
+        description: 'Only build Standalone TVOS OS Images (.img.xz + .iso)'
+        type: boolean
+        default: false
       release_tag:
         description: 'Optional tag label for artifact naming (e.g. v3.0.0)'
         type: string
         default: ''
+
+concurrency:
+  group: release-${{ github.workflow }}-${{ github.event.release.tag_name || inputs.release_tag || github.ref_name }}
+  cancel-in-progress: true
 
 permissions:
   contents: write
 
 jobs:
   build-windows:
-    if: ${{ !(github.event_name == 'workflow_dispatch' && (inputs.linux_only || inputs.macos_only)) }}
+    if: ${{ !(github.event_name == 'workflow_dispatch' && (inputs.linux_only || inputs.macos_only || inputs.tvos_only)) }}
     runs-on: windows-latest
     steps:
       - name: Checkout repository
@@ -63,7 +74,7 @@ jobs:
       - name: Rename Windows installer assets
         shell: pwsh
         run: |
-          $tag = '${{ inputs.release_tag }}'
+          $tag = '${{ github.event.release.tag_name || inputs.release_tag }}'
           if ([string]::IsNullOrWhiteSpace($tag)) {
             if ($env:GITHUB_REF_NAME -match '^v') {
               $tag = $env:GITHUB_REF_NAME
@@ -100,10 +111,10 @@ jobs:
             CoraOS-windows-x64-portable.exe
 
       - name: Publish Windows assets to GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.release_tag != '')
+        if: github.event_name == 'release' || startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.release_tag != '')
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ inputs.release_tag || github.ref_name }}
+          tag_name: ${{ github.event.release.tag_name || inputs.release_tag || github.ref_name }}
           draft: false
           files: |
             CoraOS-*-windows-x64-setup.exe
@@ -112,7 +123,7 @@ jobs:
             CoraOS-windows-x64-portable.exe
 
   build-macos:
-    if: ${{ !(github.event_name == 'workflow_dispatch' && (inputs.linux_only || inputs.windows_only)) }}
+    if: ${{ !(github.event_name == 'workflow_dispatch' && (inputs.linux_only || inputs.windows_only || inputs.tvos_only)) }}
     runs-on: macos-latest
     steps:
       - name: Checkout repository
@@ -199,7 +210,7 @@ jobs:
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
         run: |
           set -euo pipefail
-          TAG="${{ inputs.release_tag }}"
+          TAG="${{ github.event.release.tag_name || inputs.release_tag }}"
           if [[ -z "$TAG" ]]; then
             if [[ "${GITHUB_REF_NAME}" =~ ^v ]]; then
               TAG="${GITHUB_REF_NAME}"
@@ -246,10 +257,10 @@ jobs:
             CoraOS-macos-universal.zip
 
       - name: Publish macOS assets to GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.release_tag != '')
+        if: github.event_name == 'release' || startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.release_tag != '')
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ inputs.release_tag || github.ref_name }}
+          tag_name: ${{ github.event.release.tag_name || inputs.release_tag || github.ref_name }}
           draft: false
           files: |
             CoraOS-*-macos-universal.dmg
@@ -258,7 +269,7 @@ jobs:
             CoraOS-macos-universal.zip
 
   build-linux:
-    if: ${{ !(github.event_name == 'workflow_dispatch' && (inputs.macos_only || inputs.windows_only)) }}
+    if: ${{ !(github.event_name == 'workflow_dispatch' && (inputs.macos_only || inputs.windows_only || inputs.tvos_only)) }}
     strategy:
       fail-fast: false
       matrix:
@@ -330,7 +341,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          TAG="${{ inputs.release_tag }}"
+          TAG="${{ github.event.release.tag_name || inputs.release_tag }}"
           if [[ -z "$TAG" ]]; then
             if [[ "${GITHUB_REF_NAME}" =~ ^v ]]; then
               TAG="${GITHUB_REF_NAME}"
@@ -366,10 +377,10 @@ jobs:
             CoraOS-*linux-${{ matrix.arch }}.AppImage
 
       - name: Publish Linux assets to GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.release_tag != '')
+        if: github.event_name == 'release' || startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.release_tag != '')
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ inputs.release_tag || github.ref_name }}
+          tag_name: ${{ github.event.release.tag_name || inputs.release_tag || github.ref_name }}
           draft: false
           files: |
             CoraOS-*-linux-${{ matrix.arch }}.deb
@@ -377,3 +388,144 @@ jobs:
             CoraOS-linux-${{ matrix.arch }}.deb
             CoraOS-linux-${{ matrix.arch }}.tar.gz
             CoraOS-*linux-${{ matrix.arch }}.AppImage
+
+  build-tvos-os:
+    if: ${{ !(github.event_name == 'workflow_dispatch' && (inputs.macos_only || inputs.windows_only || inputs.linux_only)) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Free runner disk space for OS image assembly
+        run: |
+          sudo rm -rf /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/share/dotnet || true
+          df -h
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            TVWebUI/package-lock.json
+            CrossHost/package-lock.json
+
+      - name: Install dependencies, test, build & package CoraOS (.deb)
+        run: |
+          npm --prefix TVWebUI ci
+          npm --prefix CrossHost ci
+          npm test
+          npm run build
+          node --test CrossHost/tests/*.test.mjs
+          cd CrossHost
+          npx electron-builder --linux deb --x64 --publish never
+
+      - name: Install OS image builder host tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            mmdebstrap debootstrap debian-archive-keyring \
+            squashfs-tools xorriso \
+            grub-pc-bin grub-efi-amd64-bin grub-common \
+            mtools dosfstools e2fsprogs fdisk gdisk parted \
+            xz-utils uuid-runtime openssl
+
+      - name: Build CoraOS Standalone TVOS OS Images (.img.xz + .iso)
+        run: |
+          set -euo pipefail
+          TAG="${{ github.event.release.tag_name || inputs.release_tag }}"
+          if [[ -z "$TAG" ]]; then
+            if [[ "${GITHUB_REF_NAME}" =~ ^v ]]; then
+              TAG="${GITHUB_REF_NAME}"
+            else
+              TAG="v$(node -p "require('./CrossHost/package.json').version")"
+            fi
+          fi
+          echo "RELEASE_TAG=$TAG" >> "$GITHUB_ENV"
+
+          DEB_FILE="$(ls release/*.deb | head -n 1)"
+          test -f "$DEB_FILE"
+          echo "Using DEB package: $DEB_FILE"
+
+          sudo bash LinuxTVOS/os-builder/build-tvos-image.sh \
+            --deb "$DEB_FILE" \
+            --version "$TAG" \
+            --out-dir dist-os \
+            --with-iso
+
+      - name: Verify OS image sizes (< 2 GiB GitHub Release limit) & create stable aliases
+        run: |
+          set -euo pipefail
+          MAX_BYTES=2147483648
+          TAG="${RELEASE_TAG}"
+
+          IMG_VER="dist-os/CoraOS-${TAG}-tvos-x86_64.img.xz"
+          test -s "$IMG_VER"
+          IMG_SIZE="$(stat -c%s "$IMG_VER")"
+          echo "IMG_XZ size: $IMG_SIZE bytes"
+          if [[ "$IMG_SIZE" -ge "$MAX_BYTES" ]]; then
+            echo "::error::CoraOS TVOS .img.xz exceeds GitHub Release 2 GiB single-asset limit ($IMG_SIZE bytes)"
+            exit 1
+          fi
+          cp "$IMG_VER" "dist-os/CoraOS-tvos-x86_64.img.xz"
+          (cd dist-os && sha256sum CoraOS-tvos-x86_64.img.xz > CoraOS-tvos-x86_64.img.xz.sha256)
+
+          SLOT_VER="dist-os/CoraOS-${TAG}-tvos-slot-x86_64.img.xz"
+          if [[ -f "$SLOT_VER" ]]; then
+            SLOT_SIZE="$(stat -c%s "$SLOT_VER")"
+            echo "SLOT_XZ size: $SLOT_SIZE bytes"
+            if [[ "$SLOT_SIZE" -ge "$MAX_BYTES" ]]; then
+              echo "::error::CoraOS TVOS slot .img.xz exceeds GitHub Release 2 GiB single-asset limit ($SLOT_SIZE bytes)"
+              exit 1
+            fi
+            cp "$SLOT_VER" "dist-os/CoraOS-tvos-slot-x86_64.img.xz"
+            (cd dist-os && sha256sum CoraOS-tvos-slot-x86_64.img.xz > CoraOS-tvos-slot-x86_64.img.xz.sha256)
+          fi
+
+          ISO_VER="dist-os/CoraOS-${TAG}-tvos-installer-x86_64.iso"
+          if [[ -f "$ISO_VER" ]]; then
+            ISO_SIZE="$(stat -c%s "$ISO_VER")"
+            echo "ISO size: $ISO_SIZE bytes"
+            if [[ "$ISO_SIZE" -ge "$MAX_BYTES" ]]; then
+              echo "::error::CoraOS TVOS .iso exceeds GitHub Release 2 GiB single-asset limit ($ISO_SIZE bytes)"
+              exit 1
+            fi
+            cp "$ISO_VER" "dist-os/CoraOS-tvos-installer-x86_64.iso"
+            (cd dist-os && sha256sum CoraOS-tvos-installer-x86_64.iso > CoraOS-tvos-installer-x86_64.iso.sha256)
+          fi
+
+          ls -lh dist-os/
+
+      - name: Upload TVOS OS image artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: coraos-tvos-os-x86_64
+          if-no-files-found: error
+          path: |
+            dist-os/CoraOS-*-tvos-x86_64.img.xz*
+            dist-os/CoraOS-tvos-x86_64.img.xz*
+            dist-os/CoraOS-*-tvos-slot-x86_64.img.xz*
+            dist-os/CoraOS-tvos-slot-x86_64.img.xz*
+            dist-os/CoraOS-*-tvos-installer-x86_64.iso*
+            dist-os/CoraOS-tvos-installer-x86_64.iso*
+
+      - name: Publish Standalone TVOS OS Images to GitHub Release
+        if: github.event_name == 'release' || startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.release_tag != '')
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          draft: false
+          files: |
+            dist-os/CoraOS-*-tvos-x86_64.img.xz
+            dist-os/CoraOS-*-tvos-x86_64.img.xz.sha256
+            dist-os/CoraOS-tvos-x86_64.img.xz
+            dist-os/CoraOS-tvos-x86_64.img.xz.sha256
+            dist-os/CoraOS-*-tvos-slot-x86_64.img.xz
+            dist-os/CoraOS-*-tvos-slot-x86_64.img.xz.sha256
+            dist-os/CoraOS-tvos-slot-x86_64.img.xz
+            dist-os/CoraOS-tvos-slot-x86_64.img.xz.sha256
+            dist-os/CoraOS-*-tvos-installer-x86_64.iso
+            dist-os/CoraOS-*-tvos-installer-x86_64.iso.sha256
+            dist-os/CoraOS-tvos-installer-x86_64.iso
+            dist-os/CoraOS-tvos-installer-x86_64.iso.sha256

@@ -75,6 +75,7 @@ export type {
   SystemStorageInfo,
   TVSystemPrefs,
   TVUserProfile,
+  TvosOsAdminStatus,
   UIRpcRequest,
   UpdateCheckResult,
   CompanionConfigSnapshot,
@@ -723,7 +724,7 @@ export const NativeBridge = {
       });
       return res.json();
     },
-    async powerAction(action: "sleep" | "reboot" | "poweroff" | "fullscreen"): Promise<{ ok: boolean }> {
+    async powerAction(action: "sleep" | "reboot" | "poweroff" | "fullscreen" | "quit"): Promise<{ ok: boolean }> {
       const res = await fetch("/api/system/power", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -814,6 +815,39 @@ export const NativeBridge = {
       const res = await fetch("/api/system/network-info");
       return res.json();
     },
+    async configureNetwork(spec: {
+      mode: "auto" | "manual";
+      ipAddress?: string;
+      prefixLength?: number;
+      gateway?: string;
+      dns?: string;
+    }): Promise<{ ok: boolean; message: string }> {
+      const res = await fetch("/api/system/network/config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(spec)
+      });
+      return res.json();
+    },
+    async ejectDrive(path: string): Promise<{ ok: boolean; message: string }> {
+      const res = await fetch("/api/system/drives/eject", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ path })
+      });
+      return res.json();
+    },
+    async osAdminAction(spec: {
+      action: "set_hostname" | "set_timezone" | "set_ssh" | "factory_reset";
+      value?: string;
+    }): Promise<{ ok: boolean; message: string }> {
+      const res = await fetch("/api/system/os-admin", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(spec)
+      });
+      return res.json();
+    },
     async runSpeedTest(): Promise<SpeedTestResult> {
       const res = await fetch("/api/system/speedtest", { method: "POST" });
       return res.json();
@@ -828,12 +862,14 @@ export const NativeBridge = {
       const res = await fetch("/api/system/logs", { method: "DELETE" });
       return res.json();
     },
-    async checkUpdate(): Promise<UpdateCheckResult> {
-      const res = await fetch("/api/system/update/check");
+    async checkUpdate(mode?: "auto" | "app" | "os-slot"): Promise<UpdateCheckResult> {
+      const qs = mode && mode !== "auto" ? `?mode=${encodeURIComponent(mode)}` : "";
+      const res = await fetch(`/api/system/update/check${qs}`);
       return res.json();
     },
-    async applyUpdate(): Promise<{ ok: boolean; message: string }> {
-      const res = await fetch("/api/system/update/apply", { method: "POST" });
+    async applyUpdate(mode?: "auto" | "app" | "os-slot"): Promise<{ ok: boolean; message: string }> {
+      const qs = mode && mode !== "auto" ? `?mode=${encodeURIComponent(mode)}` : "";
+      const res = await fetch(`/api/system/update/apply${qs}`, { method: "POST" });
       return res.json();
     },
     async listDeps(): Promise<RuntimeDepInfo[]> {

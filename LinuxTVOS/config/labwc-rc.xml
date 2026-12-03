@@ -8,9 +8,31 @@
     <cornerRadius>0</cornerRadius>
   </theme>
   <windowRules>
+    <!-- Video underlay surfaces: borderless & maximized at normal layer (NO exclusive fullscreen direct-scanout blackout) -->
+    <windowRule identifier="coraos-mpv">
+      <action name="SetDecorations" decorations="none" />
+      <action name="Maximize" />
+    </windowRule>
+    <windowRule title="CoraOS-MPV-Underlay">
+      <action name="SetDecorations" decorations="none" />
+      <action name="Maximize" />
+    </windowRule>
+    <windowRule identifier="mpv">
+      <action name="SetDecorations" decorations="none" />
+      <action name="Maximize" />
+    </windowRule>
+    <windowRule title="CoraOS-DRM-Underlay">
+      <action name="SetDecorations" decorations="none" />
+      <action name="Maximize" />
+    </windowRule>
+    <!-- Primary transparent CoraOS shell: borderless, maximized, always above video underlays -->
+    <windowRule title="CoraOS">
+      <action name="SetDecorations" decorations="none" />
+      <action name="Maximize" />
+      <action name="ToggleAlwaysOnTop" />
+    </windowRule>
     <windowRule identifier="*">
       <action name="SetDecorations" decorations="none" />
-      <action name="ToggleFullscreen" />
     </windowRule>
   </windowRules>
 </labwc_config>

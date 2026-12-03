@@ -205,7 +205,7 @@ export interface SystemRouteHandlers {
   scanBluetooth: () => Promise<unknown>;
   setBluetoothPower?: (enabled: boolean) => Promise<{ ok: boolean; powered?: boolean; error?: string }>;
   pairBluetooth: (mac: string, action: "connect" | "disconnect" | "unpair") => Promise<{ ok: boolean; error?: string }>;
-  powerAction: (action: "sleep" | "reboot" | "poweroff" | "fullscreen") => Promise<{ ok: boolean }>;
+  powerAction: (action: "sleep" | "reboot" | "poweroff" | "fullscreen" | "quit") => Promise<{ ok: boolean }>;
   setVolume?: (spec: { volume?: number; delta?: number; toggleMute?: boolean }) => {
     ok: boolean;
     volume: number;
@@ -224,8 +224,20 @@ export interface SystemRouteHandlers {
     error?: string;
   }>;
   getNetworkInfo?: () => Record<string, unknown>;
-  checkUpdate?: () => Promise<Record<string, unknown>>;
-  applyUpdate?: () => Promise<{ ok: boolean; message: string }>;
+  configureNetwork?: (spec: {
+    mode: "auto" | "manual";
+    ipAddress?: string;
+    prefixLength?: number;
+    gateway?: string;
+    dns?: string;
+  }) => Promise<{ ok: boolean; message: string }>;
+  ejectDrive?: (mountPath: string) => Promise<{ ok: boolean; message: string }>;
+  osAdminAction?: (spec: {
+    action: "set_hostname" | "set_timezone" | "set_ssh" | "factory_reset";
+    value?: string;
+  }) => Promise<{ ok: boolean; message: string }>;
+  checkUpdate?: (mode?: "auto" | "app" | "os-slot") => Promise<Record<string, unknown>>;
+  applyUpdate?: (mode?: "auto" | "app" | "os-slot") => Promise<{ ok: boolean; message: string }>;
   getLifecycle?: () => Record<string, unknown>;
   lifecycleAction?: (spec: { action: string; id?: string }) => Record<string, unknown>;
   listDeps?: () => unknown[];
@@ -916,7 +928,7 @@ export class LocalControlServer {
       }
       if (pathname === "/api/system/power" && req.method === "POST") {
         const body = JSON.parse((await readBody(req)) || "{}") as {
-          action?: "sleep" | "reboot" | "poweroff" | "fullscreen";
+          action?: "sleep" | "reboot" | "poweroff" | "fullscreen" | "quit";
         };
         return sendJSON(
           res,
@@ -1149,21 +1161,85 @@ export class LocalControlServer {
         return this.serveWallpaperMedia(req, res);
       }
 
-      if (pathname === "/api/system/update/check" && req.method === "GET") {
+      if (pathname === "/api/system/network/config" && req.method === "POST") {
+        if (!this.isHostAdminAuthorized(req)) {
+          return sendJSON(res, 403, { ok: false, message: "Unauthorized" });
+        }
+        const body = JSON.parse((await readBody(req)) || "{}") as {
+          mode?: "auto" | "manual";
+          ipAddress?: string;
+          prefixLength?: number;
+          gateway?: string;
+          dns?: string;
+        };
         return sendJSON(
           res,
           200,
-          (await this.systemHandlers?.checkUpdate?.()) ?? { hasUpdate: false, message: "当前版本已就绪" }
+          (await this.systemHandlers?.configureNetwork?.({
+            mode: body.mode === "manual" ? "manual" : "auto",
+            ipAddress: body.ipAddress,
+            prefixLength: body.prefixLength,
+            gateway: body.gateway,
+            dns: body.dns
+          })) ?? { ok: false, message: "当前平台不支持底层网络配置" }
+        );
+      }
+
+      if (pathname === "/api/system/drives/eject" && req.method === "POST") {
+        if (!this.isHostAdminAuthorized(req)) {
+          return sendJSON(res, 403, { ok: false, message: "Unauthorized" });
+        }
+        const body = JSON.parse((await readBody(req)) || "{}") as { path?: string };
+        return sendJSON(
+          res,
+          200,
+          (await this.systemHandlers?.ejectDrive?.(String(body.path || ""))) ?? {
+            ok: false,
+            message: "当前平台不支持弹出磁盘"
+          }
+        );
+      }
+
+      if (pathname === "/api/system/os-admin" && req.method === "POST") {
+        if (!this.isHostAdminAuthorized(req)) {
+          return sendJSON(res, 403, { ok: false, message: "Unauthorized" });
+        }
+        const body = JSON.parse((await readBody(req)) || "{}") as {
+          action?: "set_hostname" | "set_timezone" | "set_ssh" | "factory_reset";
+          value?: string;
+        };
+        if (!body.action) {
+          return sendJSON(res, 400, { ok: false, message: "缺少系统管理动作" });
+        }
+        return sendJSON(
+          res,
+          200,
+          (await this.systemHandlers?.osAdminAction?.({
+            action: body.action,
+            value: body.value
+          })) ?? { ok: false, message: "当前平台不支持独立系统管理" }
+        );
+      }
+
+      if (pathname === "/api/system/update/check" && req.method === "GET") {
+        const rawMode = urlObj.searchParams.get("mode");
+        const mode = rawMode === "app" || rawMode === "os-slot" ? rawMode : "auto";
+        return sendJSON(
+          res,
+          200,
+          (await this.systemHandlers?.checkUpdate?.(mode)) ?? { hasUpdate: false, message: "当前版本已就绪" }
         );
       }
       if (pathname === "/api/system/update/apply" && req.method === "POST") {
         if (!this.isHostAdminAuthorized(req)) {
           return sendJSON(res, 403, { ok: false, message: "Unauthorized" });
         }
+        const rawMode = urlObj.searchParams.get("mode");
+        const mode = rawMode === "app" || rawMode === "os-slot" ? rawMode : "auto";
         return sendJSON(
           res,
           200,
-          (await this.systemHandlers?.applyUpdate?.()) ?? { ok: false, message: "暂不支持在线更新" }
+          (await this.systemHandlers?.applyUpdate?.(mode)) ?? { ok: false, message: "暂不支持在线更新" }
         );
       }
 
