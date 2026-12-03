@@ -715,4 +715,8 @@ else
   echo "==> [7/7] 跳过 ISO 构建（如需同时生成安装引导盘请加 --with-iso）"
 fi
 
+if [[ -n "${SUDO_UID:-}" && -n "${SUDO_GID:-}" ]]; then
+  chown -R "${SUDO_UID}:${SUDO_GID}" "$OUT_DIR" || true
+fi
+
 echo "✅ CoraOS TVOS 独立系统镜像构建完成！产物位于：$OUT_DIR"

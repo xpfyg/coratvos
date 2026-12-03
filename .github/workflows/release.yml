@@ -453,6 +453,7 @@ jobs:
             --version "$TAG" \
             --out-dir dist-os \
             --with-iso
+          sudo chown -R "$(id -u):$(id -g)" dist-os
 
       - name: Verify OS image sizes (< 2 GiB GitHub Release limit) & create stable aliases
         run: |
