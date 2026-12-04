@@ -46,8 +46,18 @@ is_boot_disk() {
 }
 
 if [[ -z "$TARGET_DISK" ]]; then
+  # Suppress kernel console noise and clear TTY before showing interactive TUI
+  dmesg -n 1 2>/dev/null || true
+  export LANG=C.UTF-8
+  export LC_ALL=C.UTF-8
+  clear 2>/dev/null || true
+
   MENU_ITEMS=()
   while read -r name size tran model; do
+    # Exclude virtual/ram/optical/zram devices from installation targets
+    if [[ "$name" =~ ^(zram|ram|loop|sr|fd|dm-) ]]; then
+      continue
+    fi
     dev="/dev/$name"
     if is_boot_disk "$dev"; then
       continue
@@ -56,42 +66,44 @@ if [[ -z "$TARGET_DISK" ]]; then
   done < <(lsblk -d -n -o NAME,SIZE,TRAN,MODEL -e 7,11 2>/dev/null | awk '$1 != ""')
 
   if [[ "${#MENU_ITEMS[@]}" -eq 0 ]]; then
-    echo "未检测到可写入的内置目标磁盘（已自动排除当前引导 U 盘）。" >&2
+    echo "No installable internal disk detected (boot USB and zram are excluded)." >&2
     exit 1
   fi
 
   if command -v whiptail >/dev/null 2>&1; then
-    TARGET_DISK="$(whiptail --title "CoraOS TVOS 独立系统安装器" \
-      --menu "请选择要刷入 CoraOS TVOS 系统的目标硬盘（目标盘全部数据将被清空）：" \
-      18 76 8 \
+    TARGET_DISK="$(whiptail --title "CoraOS TVOS Disk Installer" \
+      --ok-button "Install" --cancel-button "Cancel" \
+      --menu "Select the target disk to install CoraOS TVOS (ALL DATA ON TARGET DISK WILL BE ERASED):" \
+      18 78 8 \
       "${MENU_ITEMS[@]}" \
       3>&1 1>&2 2>&3)" || exit 1
   else
-    echo "可用目标磁盘："
+    echo "Available target disks:"
     for ((i = 0; i < ${#MENU_ITEMS[@]}; i += 2)); do
-      echo "  ${MENU_ITEMS[$i]}  —  ${MENU_ITEMS[$((i + 1))]}"
+      echo "  ${MENU_ITEMS[$i]}  --  ${MENU_ITEMS[$((i + 1))]}"
     done
-    read -r -p "请输入要刷入的目标磁盘路径（例如 /dev/nvme0n1）: " TARGET_DISK
+    read -r -p "Enter target disk path (e.g. /dev/nvme0n1): " TARGET_DISK
   fi
 fi
 
 if [[ -z "$TARGET_DISK" || ! -b "$TARGET_DISK" ]]; then
-  echo "无效的目标块设备：$TARGET_DISK" >&2
+  echo "Invalid target block device: $TARGET_DISK" >&2
   exit 1
 fi
 
 if is_boot_disk "$TARGET_DISK"; then
-  echo "安全拦截：禁止覆盖当前正在运行的引导磁盘 ($TARGET_DISK)！" >&2
+  echo "Safety abort: refusing to overwrite the running boot disk ($TARGET_DISK)." >&2
   exit 1
 fi
 
 if [[ "$AUTO_YES" -ne 1 ]]; then
   if command -v whiptail >/dev/null 2>&1; then
-    whiptail --title "高危确认 · 清除磁盘" \
-      --yesno "即将清空目标磁盘 $TARGET_DISK 的所有分区与数据，并写入 CoraOS TVOS 操作系统。\n\n确认立即开始刷机？" \
+    whiptail --title "Confirm Disk Erase" \
+      --yes-button "Erase & Install" --no-button "Cancel" \
+      --yesno "All partitions and data on $TARGET_DISK will be permanently erased and replaced with CoraOS TVOS.\n\nProceed with installation?" \
       12 72 || exit 1
   else
-    read -r -p "确认清空 $TARGET_DISK 并刷入 CoraOS TVOS？输入 YES 继续: " ans
+    read -r -p "Erase $TARGET_DISK and install CoraOS TVOS? Type YES to continue: " ans
     [[ "$ans" == "YES" ]] || exit 1
   fi
 fi
@@ -162,8 +174,13 @@ mkdir -p "$MNT_ROOT"/{dev,proc,sys,tmp,run,mnt,media,data}
 echo "==> [3/5] 正在写入 A/B 双槽位 fstab 与 GRUB UEFI 引导配置..."
 cat > "$MNT_ROOT/etc/fstab" <<'EOF'
 LABEL=CORAOS_DATA  /data      ext4  defaults,noatime,nofail,x-systemd.device-timeout=10s  0 2
-LABEL=CORAOS_EFI   /boot/efi  vfat  umask=0077,shortname=winnt,nofail                     0 2
+LABEL=CORAOS_EFI   /boot/efi  vfat  umask=0077,shortname=winnt,nofail,x-systemd.device-timeout=10s  0 2
 EOF
+
+# Remove Live ISO installer unit from the installed target system
+rm -f "$MNT_ROOT/etc/systemd/system/cora-iso-installer.service" \
+      "$MNT_ROOT/etc/systemd/system/graphical.target.wants/cora-iso-installer.service" \
+      "$MNT_ROOT/etc/systemd/system/cora-os.service.d/no-installer.conf"
 
 KVER="$(basename "$(ls "$MNT_ROOT"/boot/vmlinuz-* | sort -V | tail -n 1)" | sed 's/^vmlinuz-//')"
 ln -sf "boot/vmlinuz-${KVER}" "$MNT_ROOT/vmlinuz"
@@ -248,7 +265,8 @@ fi
 sync
 echo "==> [5/5] CoraOS TVOS 已成功刷入 $TARGET_DISK！请拔掉安装 U 盘并重启主机。"
 if [[ "$AUTO_YES" -ne 1 ]] && command -v whiptail >/dev/null 2>&1; then
-  if whiptail --title "安装完成" --yesno "CoraOS TVOS 已成功写入 $TARGET_DISK。\n\n请拔出 U 盘，是否立即重启进入 CoraOS 大屏系统？" 11 66; then
+  if whiptail --title "Installation Complete" --yes-button "Reboot Now" --no-button "Exit" \
+    --yesno "CoraOS TVOS has been installed to $TARGET_DISK.\n\nPlease remove the USB drive and reboot into CoraOS." 11 68; then
     reboot
   fi
 fi

@@ -477,10 +477,10 @@ ln -sf "boot/initrd.img-${KVER}" "$ROOTFS_DIR/initrd.img"
 echo "==> [4/7] 生成 A/B 双槽位 fstab 与自动回滚 GRUB 配置..."
 ESP_SERIAL="$(openssl rand -hex 4 | tr '[:lower:]' '[:upper:]')"
 
-# Label-based fstab works identically across SYSTEM_A, SYSTEM_B, and Live ISO (nofail)
+# Label-based fstab works identically across SYSTEM_A and SYSTEM_B (nofail)
 cat > "$ROOTFS_DIR/etc/fstab" <<'EOF'
 LABEL=CORAOS_DATA  /data      ext4  defaults,noatime,nofail,x-systemd.device-timeout=10s  0 2
-LABEL=CORAOS_EFI   /boot/efi  vfat  umask=0077,shortname=winnt,nofail                     0 2
+LABEL=CORAOS_EFI   /boot/efi  vfat  umask=0077,shortname=winnt,nofail,x-systemd.device-timeout=10s  0 2
 EOF
 
 mkdir -p "$ROOTFS_DIR/boot/grub" "$ROOTFS_DIR/boot/efi" "$ROOTFS_DIR/data"
@@ -648,22 +648,31 @@ apt-get clean
 rm -rf /var/lib/apt/lists/*
 CHROOT_ISO_EOF
 
+  # Live ISO runs in RAM without pre-existing CORAOS_DATA / CORAOS_EFI partitions;
+  # clear target fstab so systemd does not stall 90s waiting for non-existent disk labels.
+  cat > "$ROOTFS_DIR/etc/fstab" <<'EOF'
+# Live ISO ephemeral fstab (cora-install-to-disk writes the target fstab during installation)
+EOF
+
   # Add installer systemd service triggered when kernel cmdline contains coraos.installer=1
   cat > "$ROOTFS_DIR/etc/systemd/system/cora-iso-installer.service" <<'EOF'
 [Unit]
 Description=CoraOS TVOS Interactive Disk Installer
-After=local-fs.target
+After=multi-user.target plymouth-quit-wait.service
 Conflicts=cora-os.service getty@tty1.service
 ConditionKernelCommandLine=coraos.installer=1
 
 [Service]
 Type=oneshot
-StandardInput=tty
+TimeoutStartSec=0
+Environment=LANG=C.UTF-8
+StandardInput=tty-force
 StandardOutput=tty
 StandardError=tty
 TTYPath=/dev/tty1
 TTYReset=yes
 TTYVHangup=yes
+TTYVTDisallocate=yes
 ExecStart=/usr/local/bin/cora-install-to-disk
 
 [Install]
@@ -691,8 +700,8 @@ EOF
 set default="0"
 set timeout=8
 
-menuentry "1. Install CoraOS TVOS ${VERSION_TAG} to Internal Disk (一键刷入内置硬盘)" {
-  linux /live/vmlinuz boot=live components toram quiet coraos.installer=1
+menuentry "1. Install CoraOS TVOS ${VERSION_TAG} to Internal Disk" {
+  linux /live/vmlinuz boot=live components toram quiet loglevel=3 systemd.show_status=false rd.udev.log_level=3 coraos.installer=1
   initrd /live/initrd.img
 }
 
