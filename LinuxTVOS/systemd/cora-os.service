@@ -1,6 +1,7 @@
 [Unit]
-Description=CoraOS Native Linux TVOS Session (gamescope + Electron + mpv)
-After=systemd-user-sessions.service NetworkManager.service bluetooth.service avahi-daemon.service
+Description=CoraOS Native Linux TVOS Session (labwc + Electron + mpv)
+After=systemd-user-sessions.service plymouth-quit-wait.service seatd.service cora-data-mount.service cora-firstboot.service NetworkManager.service bluetooth.service avahi-daemon.service
+Wants=seatd.service
 Conflicts=getty@tty1.service
 
 [Service]
@@ -8,7 +9,7 @@ User=tvos
 Group=tvos
 PAMName=login
 TTYPath=/dev/tty1
-StandardInput=tty
+StandardInput=tty-force
 StandardOutput=journal
 StandardError=journal
 UtmpIdentifier=tty1
@@ -18,8 +19,9 @@ TTYVTDisallocate=yes
 Restart=always
 RestartSec=2
 OOMScoreAdjust=-500
-Environment=XDG_RUNTIME_DIR=/run/user/%U
 Environment=CORA_TVOS=1
+Environment=XDG_SEAT=seat0
+Environment=XDG_VTNR=1
 ExecStart=/opt/coraos/LinuxTVOS/session/cora-session.sh
 
 [Install]

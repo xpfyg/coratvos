@@ -27,7 +27,7 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-# Identify source/boot disk to prevent accidental self-overwrite
+# Identify source/boot disk to prevent accidental self-overwrite (also matches CORAOS_TVOS USB after toram unmount)
 BOOT_DISKS=()
 for mnt in / /run/live/medium /lib/live/mount/medium; do
   src="$(findmnt -n -o SOURCE "$mnt" 2>/dev/null || true)"
@@ -36,6 +36,16 @@ for mnt in / /run/live/medium /lib/live/mount/medium; do
     [[ -n "$pk" ]] && BOOT_DISKS+=("/dev/$pk")
   fi
 done
+while read -r dev label; do
+  if [[ "$label" == "CORAOS_TVOS" && -b "$dev" ]]; then
+    pk="$(lsblk -no PKNAME "$dev" 2>/dev/null | head -n 1 || true)"
+    if [[ -n "$pk" ]]; then
+      BOOT_DISKS+=("/dev/$pk")
+    else
+      BOOT_DISKS+=("$dev")
+    fi
+  fi
+done < <(lsblk -p -n -o NAME,LABEL 2>/dev/null || true)
 
 is_boot_disk() {
   local cand="$1"
@@ -155,7 +165,7 @@ cleanup() {
 trap cleanup EXIT
 
 echo "==> [2/5] 正在复制 CoraOS TVOS 系统镜像至 SYSTEM_A ($P2) ..."
-rsync -aAX --info=progress2 \
+rsync -aAXx --info=progress2 \
   --exclude='/dev/*' \
   --exclude='/proc/*' \
   --exclude='/sys/*' \
@@ -164,6 +174,7 @@ rsync -aAX --info=progress2 \
   --exclude='/mnt/*' \
   --exclude='/media/*' \
   --exclude='/data/*' \
+  --exclude='/lib/live/*' \
   --exclude='/lost+found' \
   --exclude='/var/lib/coraos/firstboot.done' \
   / "$MNT_ROOT/"
@@ -189,7 +200,7 @@ ln -sf "boot/initrd.img-${KVER}" "$MNT_ROOT/initrd.img"
 mkdir -p "$MNT_ROOT/boot/grub" "$MNT_ROOT/boot/efi/EFI/BOOT" "$MNT_ROOT/boot/efi/EFI/debian" "$MNT_ROOT/boot/efi/EFI/coraos"
 cat > "$MNT_ROOT/boot/grub/grub.cfg" <<'EOF'
 set default="0"
-set timeout=0
+set timeout=2
 set timeout_style=hidden
 
 search --no-floppy --label --set=esp CORAOS_EFI

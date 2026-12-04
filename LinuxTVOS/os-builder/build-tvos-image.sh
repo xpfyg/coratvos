@@ -422,8 +422,10 @@ if getent group seat >/dev/null 2>&1; then
   usermod -aG seat tvos
 fi
 
-# Lock root password by default for appliance security; tvos password set to coraos for local recovery TTY2
-echo "tvos:coraos" | chpasswd
+# Simple default recovery credentials for local TTY2 debugging (tvos/123456, root/123456)
+echo "tvos:123456" | chpasswd
+echo "root:123456" | chpasswd
+passwd -u tvos >/dev/null 2>&1 || true
 usermod -aG sudo tvos
 
 mkdir -p /home/tvos/.config/mpv /home/tvos/.config/labwc
@@ -694,7 +696,7 @@ EOF
   cp "$ROOTFS_DIR/boot/initrd.img-${KVER}" "$ISO_STAGE/live/initrd.img"
 
   mksquashfs "$ROOTFS_DIR" "$ISO_STAGE/live/filesystem.squashfs" \
-    -comp xz -b 1M -Xdict-size 100% -noappend -e boot/vmlinuz-* boot/initrd.img-*
+    -comp xz -b 1M -Xdict-size 100% -noappend
 
   cat > "$ISO_STAGE/boot/grub/grub.cfg" <<EOF
 set default="0"

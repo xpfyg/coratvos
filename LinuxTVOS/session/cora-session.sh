@@ -1,6 +1,18 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# Guarantee a valid, writable XDG_RUNTIME_DIR for the current user (never /run/user/0)
+MY_UID="$(id -u)"
+if [[ -z "${XDG_RUNTIME_DIR:-}" || "${XDG_RUNTIME_DIR}" == "/run/user/0" || ! -d "${XDG_RUNTIME_DIR}" || ! -w "${XDG_RUNTIME_DIR}" ]]; then
+  if [[ -d "/run/user/${MY_UID}" && -w "/run/user/${MY_UID}" ]]; then
+    export XDG_RUNTIME_DIR="/run/user/${MY_UID}"
+  else
+    export XDG_RUNTIME_DIR="/tmp/coraos-runtime-${MY_UID}"
+    mkdir -p "$XDG_RUNTIME_DIR"
+    chmod 700 "$XDG_RUNTIME_DIR"
+  fi
+fi
+
 # Ensure a live D-Bus user session for PipeWire, WirePlumber, gvfs & udiskie
 if [[ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ]] && command -v dbus-run-session >/dev/null 2>&1; then
   exec dbus-run-session -- "$0" "$@"
@@ -189,7 +201,24 @@ if [[ "$USE_GAMESCOPE" -eq 1 ]] && command -v gamescope >/dev/null 2>&1 && comma
   fi
   exit "$RC"
 elif command -v labwc >/dev/null 2>&1; then
-  exec labwc -s "$HOST_WRAPPER"
+  # Allow software rendering fallback when booted with nomodeset or on GPUs lacking hardware EGL
+  if grep -qw "nomodeset" /proc/cmdline 2>/dev/null; then
+    export WLR_RENDERER_ALLOW_SOFTWARE=1
+    export WLR_NO_HARDWARE_CURSORS=1
+  fi
+  START_TS="$(date +%s)"
+  set +e
+  labwc -s "$HOST_WRAPPER"
+  RC=$?
+  set -e
+  ELAPSED="$(( $(date +%s) - START_TS ))"
+  if [[ "$RC" -ne 0 && "$ELAPSED" -lt 5 && "${WLR_RENDERER_ALLOW_SOFTWARE:-0}" != "1" ]]; then
+    echo "[CoraOS] labwc 硬件渲染启动失败 (exit=$RC, ${ELAPSED}s)，自动回退至软件渲染模式..." >&2
+    export WLR_RENDERER_ALLOW_SOFTWARE=1
+    export WLR_NO_HARDWARE_CURSORS=1
+    exec labwc -s "$HOST_WRAPPER"
+  fi
+  exit "$RC"
 elif command -v cage >/dev/null 2>&1; then
   exec cage -d -- "$HOST_WRAPPER"
 else
