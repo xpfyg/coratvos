@@ -211,6 +211,8 @@ apt-get install -y --no-install-recommends \
   firmware-linux \
   firmware-linux-nonfree \
   firmware-misc-nonfree \
+  firmware-intel-graphics \
+  firmware-intel-misc \
   firmware-iwlwifi \
   firmware-realtek \
   firmware-atheros \
@@ -224,6 +226,10 @@ apt-get install -y --no-install-recommends \
 apt-get install -y --no-install-recommends \
   mesa-vulkan-drivers \
   mesa-va-drivers \
+  mesa-libgallium \
+  libgl1-mesa-dri \
+  libegl-mesa0 \
+  libgles2 \
   libva-drm2 \
   libgbm1 libdrm2 libxkbcommon0 \
   intel-media-va-driver-non-free \
@@ -232,6 +238,10 @@ apt-get install -y --no-install-recommends \
 apt-get install -y --no-install-recommends \
   mesa-vulkan-drivers \
   mesa-va-drivers \
+  mesa-libgallium \
+  libgl1-mesa-dri \
+  libegl-mesa0 \
+  libgles2 \
   libva-drm2 \
   libgbm1 libdrm2 libxkbcommon0 \
   intel-media-va-driver \
@@ -700,7 +710,7 @@ EOF
 
   cat > "$ISO_STAGE/boot/grub/grub.cfg" <<EOF
 set default="0"
-set timeout=8
+set timeout=-1
 
 menuentry "1. Install CoraOS TVOS ${VERSION_TAG} to Internal Disk" {
   linux /live/vmlinuz boot=live components toram quiet loglevel=3 systemd.show_status=false rd.udev.log_level=3 coraos.installer=1

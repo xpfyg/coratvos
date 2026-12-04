@@ -213,7 +213,8 @@ elif command -v labwc >/dev/null 2>&1; then
   set -e
   ELAPSED="$(( $(date +%s) - START_TS ))"
   if [[ "$RC" -ne 0 && "$ELAPSED" -lt 5 && "${WLR_RENDERER_ALLOW_SOFTWARE:-0}" != "1" ]]; then
-    echo "[CoraOS] labwc 硬件渲染启动失败 (exit=$RC, ${ELAPSED}s)，自动回退至软件渲染模式..." >&2
+    echo "[CoraOS] labwc 硬件渲染启动失败 (exit=$RC, ${ELAPSED}s)，自动回退至 Pixman 软件渲染模式..." >&2
+    export WLR_RENDERER=pixman
     export WLR_RENDERER_ALLOW_SOFTWARE=1
     export WLR_NO_HARDWARE_CURSORS=1
     exec labwc -s "$HOST_WRAPPER"
