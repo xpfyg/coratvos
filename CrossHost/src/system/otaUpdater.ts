@@ -974,7 +974,7 @@ export async function applyOtaUpdate(opts: {
           /* ignore */
         }
         sysLog.error("OTA", `安装包 SHA-256 校验失败: expected=${info.sha256}, actual=${digest}`);
-        const msg = "安装包完整性校验失败，已自动拦截安装";
+        const msg = "安装包 SHA-256 完整性校验失败，已自动拦截安装";
         patchOtaProgress({ active: false, stage: "error", speedBps: 0, error: msg, message: msg });
         return { ok: false, message: msg };
       }
