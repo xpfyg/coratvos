@@ -1866,7 +1866,17 @@ export class LocalControlServer {
     let diskFreeBytes: number | null = null;
     let diskTotalBytes: number | null = null;
     try {
-      const sfs = fs.statfsSync(this.roots.userDataDir);
+      let targetPath = this.roots.userDataDir;
+      if (process.platform === "linux" && fs.existsSync("/data")) {
+        const userSfs = fs.statfsSync(targetPath);
+        const dataSfs = fs.statfsSync("/data");
+        const userTotal = Number(userSfs.blocks) * Number(userSfs.bsize);
+        const dataTotal = Number(dataSfs.blocks) * Number(dataSfs.bsize);
+        if (dataTotal > userTotal) {
+          targetPath = "/data";
+        }
+      }
+      const sfs = fs.statfsSync(targetPath);
       diskFreeBytes = Number(sfs.bavail) * Number(sfs.bsize);
       diskTotalBytes = Number(sfs.blocks) * Number(sfs.bsize);
     } catch {

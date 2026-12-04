@@ -8,6 +8,13 @@ set -euo pipefail
 # ==============================================================================
 
 if ! mountpoint -q /data 2>/dev/null; then
+  if [[ -e /dev/disk/by-label/CORAOS_DATA ]]; then
+    mkdir -p /data
+    mount /data 2>/dev/null || mount -L CORAOS_DATA /data 2>/dev/null || true
+  fi
+fi
+
+if ! mountpoint -q /data 2>/dev/null; then
   exit 0
 fi
 
