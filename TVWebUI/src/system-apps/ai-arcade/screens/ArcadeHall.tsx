@@ -4,6 +4,7 @@ import { FocusGroup, Poster, Shelf, TVButton, TVScrollView, useI18n, type GameMa
 
 interface Props {
   games: GameManifestItem[];
+  canOpenFolder?: boolean;
   onPlay: (game: GameManifestItem) => void;
   onRefresh: () => void;
   onOpenAdd: () => void;
@@ -13,6 +14,7 @@ interface Props {
 
 export const ArcadeHall: React.FC<Props> = ({
   games,
+  canOpenFolder = true,
   onPlay,
   onRefresh,
   onOpenAdd,
@@ -36,9 +38,11 @@ export const ArcadeHall: React.FC<Props> = ({
           <TVButton icon={<Plus size="1em" />} aiLabel={t("arcade.btnAddWeb")} onSelect={onOpenAdd}>
             {t("arcade.btnAddWeb")}
           </TVButton>
-          <TVButton icon={<FolderOpen size="1em" />} aiLabel={t("arcade.btnLocalDir")} onSelect={onOpenFolder}>
-            {t("arcade.btnLocalDir")}
-          </TVButton>
+          {canOpenFolder && (
+            <TVButton icon={<FolderOpen size="1em" />} aiLabel={t("arcade.btnLocalDir")} onSelect={onOpenFolder}>
+              {t("arcade.btnLocalDir")}
+            </TVButton>
+          )}
           <TVButton icon={<RefreshCw size="1em" />} aiLabel={t("common.refresh")} onSelect={onRefresh}>
             {t("common.refresh")}
           </TVButton>

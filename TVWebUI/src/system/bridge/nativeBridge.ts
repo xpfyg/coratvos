@@ -26,6 +26,7 @@ import type {
   GamepadLayoutMode,
   HostChannelLifecycleInfo,
   HostLifecycleSnapshot,
+  HardwareSpecsInfo,
   InstalledAppEntry,
   MarketAppEntry,
   MarketSourcesPayload,
@@ -39,7 +40,8 @@ import type {
   SystemStatusSnapshot,
   TVSystemPrefs,
   UIRpcRequest,
-  UpdateCheckResult
+  UpdateCheckResult,
+  OtaProgressSnapshot
 } from "./types";
 
 export type {
@@ -59,6 +61,7 @@ export type {
   GamepadLayoutMode,
   HostChannelLifecycleInfo,
   HostLifecycleSnapshot,
+  HardwareSpecsInfo,
   InstalledAppEntry,
   MarketAppEntry,
   MarketAppRuntime,
@@ -78,6 +81,8 @@ export type {
   TvosOsAdminStatus,
   UIRpcRequest,
   UpdateCheckResult,
+  OtaProgressSnapshot,
+  OtaUpdateStage,
   CompanionConfigSnapshot,
   CompanionConfigUpdate,
   CompanionMood,
@@ -870,6 +875,18 @@ export const NativeBridge = {
     async applyUpdate(mode?: "auto" | "app" | "os-slot"): Promise<{ ok: boolean; message: string }> {
       const qs = mode && mode !== "auto" ? `?mode=${encodeURIComponent(mode)}` : "";
       const res = await fetch(`/api/system/update/apply${qs}`, { method: "POST" });
+      return res.json();
+    },
+    async startUpdate(
+      mode?: "auto" | "app" | "os-slot"
+    ): Promise<{ ok: boolean; async?: boolean; message?: string; progress?: OtaProgressSnapshot | null }> {
+      const params = new URLSearchParams({ async: "1" });
+      if (mode && mode !== "auto") params.set("mode", mode);
+      const res = await fetch(`/api/system/update/apply?${params.toString()}`, { method: "POST" });
+      return res.json();
+    },
+    async getUpdateProgress(): Promise<OtaProgressSnapshot> {
+      const res = await fetch("/api/system/update/progress");
       return res.json();
     },
     async listDeps(): Promise<RuntimeDepInfo[]> {

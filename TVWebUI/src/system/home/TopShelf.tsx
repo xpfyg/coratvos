@@ -118,8 +118,7 @@ export const TopShelf: React.FC<Props> = ({
     <motion.section
       className={`top-shelf ${paused ? "is-paused" : ""} ${smartCoexist ? "is-smart-coexist" : ""}`}
       animate={{
-        opacity: dimmed ? (wallpaperActive ? 0.14 : 0.28) : 1,
-        filter: dimmed ? "blur(24px)" : "blur(0px)"
+        opacity: dimmed ? (wallpaperActive ? 0.12 : 0.22) : 1
       }}
       transition={{ duration: 0.5, ease: ease.out }}
     >
@@ -166,7 +165,7 @@ export const TopShelf: React.FC<Props> = ({
       </AnimatePresence>
       <div className={`shelf-scrim ${smartCoexist ? "is-smart-scrim" : ""}`} />
 
-      {/* 内容环境光：剧照模糊后从底部漫上来，给 Dock 区域染上画面的颜色 */}
+      {/* 内容环境光：使用零模糊开销的径向渐变给 Dock 区域染上主色调 */}
       <AnimatePresence initial={false}>
         {showFullBackdrop && backdrop && (
           <motion.div
@@ -176,9 +175,7 @@ export const TopShelf: React.FC<Props> = ({
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             transition={{ duration: duration.ambient, ease: ease.inOut }}
-          >
-            <img src={backdrop} alt="" />
-          </motion.div>
+          />
         )}
       </AnimatePresence>
 

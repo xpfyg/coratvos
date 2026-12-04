@@ -90,8 +90,7 @@ export const HomeWallpaper: React.FC<Props> = ({ dimmed, paused }) => {
     <motion.div
       className={`home-wallpaper ${shouldPauseMedia ? "is-paused" : ""} ${hasCustomUrl ? "is-custom" : `is-preset-${activePreset}`}`}
       animate={{
-        opacity: dimmed ? 0.78 : 1,
-        filter: dimmed ? "blur(16px) brightness(0.74)" : "blur(0px) brightness(1)"
+        opacity: dimmed ? 0.36 : 1
       }}
       transition={{ duration: 0.45, ease: ease.out }}
       aria-hidden

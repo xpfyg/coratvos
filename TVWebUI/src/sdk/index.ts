@@ -98,7 +98,10 @@ export type {
   TVSystemPrefs,
   TVUserProfile,
   TvosOsAdminStatus,
-  UpdateCheckResult
+  UpdateCheckResult,
+  OtaProgressSnapshot,
+  OtaUpdateStage,
+  HardwareSpecsInfo
 } from "../system/bridge/nativeBridge";
 export type {
   ScreensaverStyle,

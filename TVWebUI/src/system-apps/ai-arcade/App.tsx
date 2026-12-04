@@ -26,7 +26,18 @@ const AIArcadeApp: React.FC<AppProps> = ({ launch }) => {
   const [games, setGames] = useState<GameManifestItem[]>(readCachedGames);
   const nav = useNavigationStack<ArcadeRoute>({ key: "hall", kind: "hall" });
   const [showAdd, setShowAdd] = useState(false);
+  const [canOpenFolder, setCanOpenFolder] = useState(false);
   const launchDone = useRef(false);
+
+  useEffect(() => {
+    void NativeBridge.system
+      .getStatus()
+      .then((s) => {
+        const isKiosk = Boolean(s.osAdmin?.isStandaloneOs || s.osAdmin?.isKioskSession || s.tvosMode);
+        setCanOpenFolder(!isKiosk);
+      })
+      .catch(() => {});
+  }, []);
   const stageBackRef = useRef<(() => boolean) | null>(null);
 
   const activeGame = nav.current.kind === "stage" ? nav.current.game : null;
@@ -147,6 +158,7 @@ const AIArcadeApp: React.FC<AppProps> = ({ launch }) => {
             <>
               <ArcadeHall
                 games={games}
+                canOpenFolder={canOpenFolder}
                 onPlay={(g) => {
                   NativeBridge.sound("select");
                   openGame(g);

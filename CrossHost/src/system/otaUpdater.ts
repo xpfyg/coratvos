@@ -17,6 +17,30 @@ export type HostInstallKind =
 export type AssetFormat = "dmg" | "zip" | "setup" | "portable" | "appimage" | "deb" | "targz";
 export type OtaUpdateMode = "auto" | "app" | "os-slot";
 export type OtaUpdateTrack = "app" | "os-slot";
+export type OtaUpdateStage =
+  | "idle"
+  | "checking"
+  | "downloading"
+  | "verifying"
+  | "installing"
+  | "restarting"
+  | "done"
+  | "error";
+
+export interface OtaProgressSnapshot {
+  active: boolean;
+  stage: OtaUpdateStage;
+  percent: number;
+  downloadedBytes: number;
+  totalBytes: number | null;
+  speedBps: number;
+  targetVersion: string | null;
+  assetName: string | null;
+  updateTrack: OtaUpdateTrack | null;
+  message: string;
+  error: string | null;
+  updatedAt: number;
+}
 
 export interface GitHubReleaseAssetRaw {
   id?: number;
@@ -85,6 +109,33 @@ const RELEASE_CACHE_TTL_MS = 30_000;
 const TVOS_OTA_HELPER_PATH = "/usr/local/libexec/cora-ota-apply.sh";
 
 let cachedRelease: ReleaseCacheEntry | null = null;
+let otaProgress: OtaProgressSnapshot = {
+  active: false,
+  stage: "idle",
+  percent: 0,
+  downloadedBytes: 0,
+  totalBytes: null,
+  speedBps: 0,
+  targetVersion: null,
+  assetName: null,
+  updateTrack: null,
+  message: "",
+  error: null,
+  updatedAt: Date.now()
+};
+let activeApplyPromise: Promise<{ ok: boolean; filePath?: string; message: string }> | null = null;
+
+function patchOtaProgress(patch: Partial<OtaProgressSnapshot>): void {
+  otaProgress = {
+    ...otaProgress,
+    ...patch,
+    updatedAt: Date.now()
+  };
+}
+
+export function getOtaProgress(): OtaProgressSnapshot {
+  return { ...otaProgress };
+}
 
 export function clearOtaReleaseCache(): void {
   cachedRelease = null;
@@ -288,9 +339,9 @@ export function describeHostTarget(installKind: HostInstallKind, arch: string): 
     case "windows-setup":
       return `Windows ${normArch} 安装版 (.exe)`;
     case "linux-tvos":
-      return `Linux TVOS 独立系统 ${normArch === "ARM64" ? "ARM64" : "x86_64"} (.deb)`;
+      return `CoraOS TVOS (${normArch === "ARM64" ? "ARM64" : "x86_64"})`;
     case "linux-deb":
-      return `Linux ${normArch === "ARM64" ? "ARM64" : "x86_64"} (.deb)`;
+      return `Linux (${normArch === "ARM64" ? "ARM64" : "x86_64"})`;
     case "linux-appimage":
       return `Linux ${normArch === "ARM64" ? "ARM64" : "x86_64"} (.AppImage)`;
     case "linux-targz":
@@ -638,7 +689,7 @@ export async function checkOtaUpdate(opts?: {
         platformLabel: fallbackLabel,
         updateTrack: "app",
         source: "github",
-        message: `检查 GitHub Release 失败：${fetched.error}`
+        message: `检查更新失败：${fetched.error}`
       };
     }
 
@@ -674,7 +725,7 @@ export async function checkOtaUpdate(opts?: {
     const downloadUrl = chosenAsset?.browser_download_url ?? null;
     const sha256 = extractSha256(chosenAsset?.digest);
     const platformLabel = wantsOsSlot
-      ? `Linux TVOS A/B 整槽系统大版本 (${arch === "arm64" ? "ARM64" : "x86_64"} .img.xz)`
+      ? `CoraOS 完整系统固件 (${arch === "arm64" ? "ARM64" : "x86_64"})`
       : appMatched?.meta.label || fallbackLabel;
 
     return {
@@ -704,10 +755,10 @@ export async function checkOtaUpdate(opts?: {
       message: hasUpdate
         ? chosenAsset
           ? wantsOsSlot
-            ? `发现系统底层大版本 v${latestVersion}（A/B 备用槽位无损升级）`
-            : `发现新版本 v${latestVersion}（${platformLabel}）`
-          : `发现新版本 v${latestVersion}，但当前 Release 暂未包含适配 ${fallbackLabel} 的安装包`
-        : `当前已是最新正式版 v${latestVersion}`
+            ? `发现系统底层大版本 v${latestVersion}（支持无损系统升级）`
+            : `发现新版本 v${latestVersion}`
+          : `发现新版本 v${latestVersion}，但当前暂未提供适配本机的安装包`
+        : `当前已是最新版本 v${latestVersion}`
     };
   } catch (err) {
     sysLog.warn("OTA", `直连 GitHub Release 检查失败 (${repo}): ${err instanceof Error ? err.message : String(err)}`);
@@ -724,7 +775,7 @@ export async function checkOtaUpdate(opts?: {
       platformLabel: fallbackLabel,
       updateTrack: "app",
       source: "github",
-      message: "无法连接 GitHub Releases，请检查网络或代理设置后重试"
+      message: "无法连接更新服务器，请检查网络连接或代理设置后重试"
     };
   }
 }
@@ -758,188 +809,264 @@ export async function applyOtaUpdate(opts: {
   userDataDir: string;
   openInstaller: (filePath: string) => Promise<string | void>;
 }): Promise<{ ok: boolean; filePath?: string; message: string }> {
-  const platform = opts.platform || process.platform;
-  const info = await checkOtaUpdate({
-    repo: opts.repo,
-    githubApiBaseUrl: opts.githubApiBaseUrl,
-    cloudUrl: opts.cloudUrl,
-    currentVersion: opts.currentVersion,
-    baseOsVersion: opts.baseOsVersion,
-    platform,
-    arch: opts.arch,
-    installKind: opts.installKind,
-    hasDpkg: opts.hasDpkg,
-    hasAbSlots: opts.hasAbSlots,
-    updateMode: opts.updateMode,
-    forceRefresh: false
-  });
-
-  if (!info.downloadUrl) {
-    return { ok: false, message: info.message || "未在 GitHub Release 中匹配到当前平台的安装包" };
+  if (activeApplyPromise) {
+    return activeApplyPromise;
   }
 
-  const updatesDir = path.join(opts.userDataDir, "updates");
-  fs.mkdirSync(updatesDir, { recursive: true });
-  const rawName = path.basename(info.assetName || `CoraOS-update-${platform}.bin`);
-  const safeName = rawName.replace(/[^a-zA-Z0-9._-]/g, "_") || `CoraOS-update-${platform}.bin`;
-  const destPath = path.join(updatesDir, safeName);
-  const partPath = `${destPath}.part`;
-
-  try {
-    sysLog.info(
-      "OTA",
-      `开始从 GitHub Release (${info.repo || DEFAULT_GITHUB_REPO}) 下载 ${safeName} (${info.latestVersion || "latest"})`
-    );
-    const res = await hostFetch(info.downloadUrl, {
-      redirect: "follow",
-      headers: {
-        "User-Agent": `CoraOS-Updater/${info.currentVersion}`
-      },
-      signal: AbortSignal.timeout(10 * 60_000)
+  const run = async (): Promise<{ ok: boolean; filePath?: string; message: string }> => {
+    const platform = opts.platform || process.platform;
+    patchOtaProgress({
+      active: true,
+      stage: "checking",
+      percent: 2,
+      downloadedBytes: 0,
+      totalBytes: null,
+      speedBps: 0,
+      targetVersion: null,
+      assetName: null,
+      updateTrack: null,
+      message: "正在连接更新服务器并匹配安装包…",
+      error: null
     });
-    if (!res.ok || !res.body) {
-      return { ok: false, message: `下载更新包失败 (HTTP ${res.status})` };
+
+    const info = await checkOtaUpdate({
+      repo: opts.repo,
+      githubApiBaseUrl: opts.githubApiBaseUrl,
+      cloudUrl: opts.cloudUrl,
+      currentVersion: opts.currentVersion,
+      baseOsVersion: opts.baseOsVersion,
+      platform,
+      arch: opts.arch,
+      installKind: opts.installKind,
+      hasDpkg: opts.hasDpkg,
+      hasAbSlots: opts.hasAbSlots,
+      updateMode: opts.updateMode,
+      forceRefresh: false
+    });
+
+    if (!info.downloadUrl) {
+      const msg = info.message || "未匹配到适用于当前设备的更新包";
+      patchOtaProgress({ active: false, stage: "error", percent: 0, speedBps: 0, error: msg, message: msg });
+      return { ok: false, message: msg };
     }
 
-    const hash = crypto.createHash("sha256");
-    const ws = fs.createWriteStream(partPath);
-    const reader = res.body.getReader();
+    const updatesDir = path.join(opts.userDataDir, "updates");
+    fs.mkdirSync(updatesDir, { recursive: true });
+    const rawName = path.basename(info.assetName || `CoraOS-update-${platform}.bin`);
+    const safeName = rawName.replace(/[^a-zA-Z0-9._-]/g, "_") || `CoraOS-update-${platform}.bin`;
+    const destPath = path.join(updatesDir, safeName);
+    const partPath = `${destPath}.part`;
 
-    await new Promise<void>((resolve, reject) => {
-      let settled = false;
-      const fail = (err: unknown) => {
-        if (settled) return;
-        settled = true;
-        ws.destroy();
-        reject(err);
-      };
-      ws.on("error", fail);
-      (async () => {
-        try {
-          while (true) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            if (value && value.byteLength > 0) {
-              const buf = Buffer.from(value);
-              hash.update(buf);
-              if (!ws.write(buf)) {
-                await new Promise<void>((r) => ws.once("drain", r));
+    try {
+      sysLog.info(
+        "OTA",
+        `开始从 GitHub Release (${info.repo || DEFAULT_GITHUB_REPO}) 下载 ${safeName} (${info.latestVersion || "latest"})`
+      );
+      patchOtaProgress({
+        active: true,
+        stage: "downloading",
+        percent: 4,
+        downloadedBytes: 0,
+        totalBytes: info.assetSize ?? null,
+        speedBps: 0,
+        targetVersion: info.latestVersion || null,
+        assetName: safeName,
+        updateTrack: info.updateTrack || "app",
+        message: `正在下载 v${info.latestVersion || ""} 系统更新…`,
+        error: null
+      });
+
+      const res = await hostFetch(info.downloadUrl, {
+        redirect: "follow",
+        headers: {
+          "User-Agent": `CoraOS-Updater/${info.currentVersion}`
+        },
+        signal: AbortSignal.timeout(10 * 60_000)
+      });
+      if (!res.ok || !res.body) {
+        const msg = `下载更新包失败 (HTTP ${res.status})`;
+        patchOtaProgress({ active: false, stage: "error", speedBps: 0, error: msg, message: msg });
+        return { ok: false, message: msg };
+      }
+
+      const contentLen = Number(res.headers.get("content-length") || 0);
+      const totalBytes = contentLen > 0 ? contentLen : info.assetSize && info.assetSize > 0 ? info.assetSize : null;
+      let downloadedBytes = 0;
+      let lastTickAt = Date.now();
+      let lastTickBytes = 0;
+      let smoothedSpeed = 0;
+
+      const hash = crypto.createHash("sha256");
+      const ws = fs.createWriteStream(partPath);
+      const reader = res.body.getReader();
+
+      await new Promise<void>((resolve, reject) => {
+        let settled = false;
+        const fail = (err: unknown) => {
+          if (settled) return;
+          settled = true;
+          ws.destroy();
+          reject(err);
+        };
+        ws.on("error", fail);
+        (async () => {
+          try {
+            while (true) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              if (value && value.byteLength > 0) {
+                const buf = Buffer.from(value);
+                downloadedBytes += buf.byteLength;
+                hash.update(buf);
+                if (!ws.write(buf)) {
+                  await new Promise<void>((r) => ws.once("drain", r));
+                }
+                const now = Date.now();
+                const dt = now - lastTickAt;
+                if (dt >= 150) {
+                  const instSpeed = ((downloadedBytes - lastTickBytes) * 1000) / Math.max(dt, 1);
+                  smoothedSpeed = smoothedSpeed > 0 ? smoothedSpeed * 0.65 + instSpeed * 0.35 : instSpeed;
+                  lastTickAt = now;
+                  lastTickBytes = downloadedBytes;
+                  const pct =
+                    totalBytes && totalBytes > 0
+                      ? Math.min(85, Math.max(4, Math.round(4 + (downloadedBytes / totalBytes) * 81)))
+                      : Math.min(80, 10 + Math.floor(downloadedBytes / (2 * 1024 * 1024)));
+                  patchOtaProgress({
+                    active: true,
+                    stage: "downloading",
+                    percent: pct,
+                    downloadedBytes,
+                    totalBytes,
+                    speedBps: Math.round(smoothedSpeed),
+                    message: `正在下载 v${info.latestVersion || ""} 系统更新…`
+                  });
+                }
               }
             }
+            ws.end(() => {
+              if (!settled) {
+                settled = true;
+                resolve();
+              }
+            });
+          } catch (err) {
+            fail(err);
           }
-          ws.end(() => {
-            if (!settled) {
-              settled = true;
-              resolve();
-            }
-          });
-        } catch (err) {
-          fail(err);
+        })();
+      });
+
+      patchOtaProgress({
+        active: true,
+        stage: "verifying",
+        percent: 88,
+        downloadedBytes,
+        totalBytes: totalBytes ?? downloadedBytes,
+        speedBps: 0,
+        message: "正在校验更新包完整性 (SHA-256)…"
+      });
+
+      const digest = hash.digest("hex").toLowerCase();
+      if (info.sha256 && info.sha256.toLowerCase() !== digest) {
+        try {
+          if (fs.existsSync(partPath)) fs.unlinkSync(partPath);
+        } catch {
+          /* ignore */
         }
-      })();
-    });
-
-    const digest = hash.digest("hex").toLowerCase();
-    if (info.sha256 && info.sha256.toLowerCase() !== digest) {
-      try {
-        if (fs.existsSync(partPath)) fs.unlinkSync(partPath);
-      } catch {
-        /* ignore */
+        sysLog.error("OTA", `安装包 SHA-256 校验失败: expected=${info.sha256}, actual=${digest}`);
+        const msg = "安装包完整性校验失败，已自动拦截安装";
+        patchOtaProgress({ active: false, stage: "error", speedBps: 0, error: msg, message: msg });
+        return { ok: false, message: msg };
       }
-      sysLog.error("OTA", `安装包 SHA-256 校验失败: expected=${info.sha256}, actual=${digest}`);
-      return { ok: false, message: "安装包 SHA-256 完整性校验失败，已拦截安装" };
-    }
 
-    fs.renameSync(partPath, destPath);
-    sysLog.info("OTA", `安装包下载并校验完成: ${destPath} (sha256=${digest.slice(0, 12)})`);
+      fs.renameSync(partPath, destPath);
+      sysLog.info("OTA", `安装包下载并校验完成: ${destPath} (sha256=${digest.slice(0, 12)})`);
 
-    const lowerDest = destPath.toLowerCase();
+      const lowerDest = destPath.toLowerCase();
 
-    // 1. Linux AppImage: atomic in-place replacement
-    const targetAppImage = opts.appImagePath ?? process.env.APPIMAGE;
-    if (platform === "linux" && targetAppImage && lowerDest.endsWith(".appimage")) {
-      fs.chmodSync(destPath, 0o755);
-      try {
-        const tmpReplace = `${targetAppImage}.new`;
-        fs.copyFileSync(destPath, tmpReplace);
-        fs.chmodSync(tmpReplace, 0o755);
-        fs.renameSync(tmpReplace, targetAppImage);
-        return {
-          ok: true,
-          filePath: targetAppImage,
-          message: `AppImage 已原地升级至 v${info.latestVersion || ""}，重启 CoraOS 即可生效`
-        };
-      } catch (err) {
-        sysLog.warn("OTA", `AppImage 原地替换失败，回退打开下载目录: ${(err as Error).message}`);
-      }
-    }
+      patchOtaProgress({
+        active: true,
+        stage: "installing",
+        percent: 94,
+        speedBps: 0,
+        message:
+          info.updateTrack === "os-slot"
+            ? "正在写入新系统固件，请勿断电…"
+            : "正在安装新版本系统组件…"
+      });
 
-    // 2. Standalone Linux TVOS: Track-2 Major A/B Full-OS Slot Image OR Track-1 Minor App Hot-Overlay (.deb)
-    const tvosHelper = opts.tvosHelperPath ?? TVOS_OTA_HELPER_PATH;
-    if (platform === "linux" && info.updateTrack === "os-slot" && lowerDest.endsWith(".img.xz") && fs.existsSync(tvosHelper)) {
-      const slotRes = await runExecFile(
-        "sudo",
-        ["-n", tvosHelper, "--slot-image", destPath, "--version", info.latestVersion || "latest"],
-        10 * 60_000
-      );
-      if (slotRes.ok) {
-        return {
-          ok: true,
-          filePath: destPath,
-          message: `系统底层大版本 v${info.latestVersion || ""} 已写入 A/B 备用槽位，正在重启试启动（若异常将自动回滚至原系统）…`
-        };
-      }
-      return {
-        ok: false,
-        filePath: destPath,
-        message: `写入 A/B 备用系统槽位失败：${slotRes.stderr || slotRes.stdout || "请检查系统权限"}`
-      };
-    }
-
-    if (platform === "linux" && lowerDest.endsWith(".deb") && fs.existsSync(tvosHelper)) {
-      const installRes = await runExecFile("sudo", ["-n", tvosHelper, destPath], 120_000);
-      if (installRes.ok) {
-        return {
-          ok: true,
-          filePath: destPath,
-          message: `已静默热更 v${info.latestVersion || ""} 系统应用层，正在自动重启桌面生效…`
-        };
-      }
-      sysLog.warn("OTA", `TVOS 静默安装助手返回失败，回退桌面打开: ${installRes.stderr || installRes.stdout}`);
-    }
-
-    // 3. Windows Setup Installer (.exe): launch detached NSIS wizard
-    if (platform === "win32" && lowerDest.endsWith(".exe") && !lowerDest.includes("portable")) {
-      try {
-        const child = spawn(destPath, [], { detached: true, stdio: "ignore" });
-        child.unref();
-        return {
-          ok: true,
-          filePath: destPath,
-          message: `已校验并启动 v${info.latestVersion || ""} Windows 安装向导，按提示完成升级即可`
-        };
-      } catch (err) {
-        sysLog.warn("OTA", `spawn 启动 Windows 安装器失败，回退 shell.openPath: ${(err as Error).message}`);
-      }
-    }
-
-    if (platform === "linux" && lowerDest.endsWith(".appimage")) {
-      try {
+      // 1. Linux AppImage: atomic in-place replacement
+      const targetAppImage = opts.appImagePath ?? process.env.APPIMAGE;
+      if (platform === "linux" && targetAppImage && lowerDest.endsWith(".appimage")) {
         fs.chmodSync(destPath, 0o755);
-      } catch {
-        /* ignore */
+        try {
+          const tmpReplace = `${targetAppImage}.new`;
+          fs.copyFileSync(destPath, tmpReplace);
+          fs.chmodSync(tmpReplace, 0o755);
+          fs.renameSync(tmpReplace, targetAppImage);
+          const msg = `已升级至 v${info.latestVersion || ""}，重启 CoraOS 即可生效`;
+          patchOtaProgress({ active: false, stage: "done", percent: 100, speedBps: 0, message: msg });
+          return { ok: true, filePath: targetAppImage, message: msg };
+        } catch (err) {
+          sysLog.warn("OTA", `AppImage 原地替换失败，回退打开下载目录: ${(err as Error).message}`);
+        }
       }
-    }
 
-    const openErr = await opts.openInstaller(destPath);
-    if (typeof openErr === "string" && openErr.trim()) {
-      sysLog.warn("OTA", `拉起安装器返回提示: ${openErr}`);
-    }
+      // 2. Standalone Linux TVOS: Track-2 Major A/B Full-OS Slot Image OR Track-1 Minor App Hot-Overlay (.deb)
+      const tvosHelper = opts.tvosHelperPath ?? TVOS_OTA_HELPER_PATH;
+      if (platform === "linux" && info.updateTrack === "os-slot" && lowerDest.endsWith(".img.xz") && fs.existsSync(tvosHelper)) {
+        const slotRes = await runExecFile(
+          "sudo",
+          ["-n", tvosHelper, "--slot-image", destPath, "--version", info.latestVersion || "latest"],
+          10 * 60_000
+        );
+        if (slotRes.ok) {
+          const msg = `系统底层固件 v${info.latestVersion || ""} 已写入完成，正在重启切换至新系统…`;
+          patchOtaProgress({ active: true, stage: "restarting", percent: 100, speedBps: 0, message: msg });
+          return { ok: true, filePath: destPath, message: msg };
+        }
+        const msg = `写入系统固件失败：${slotRes.stderr || slotRes.stdout || "请检查系统权限"}`;
+        patchOtaProgress({ active: false, stage: "error", speedBps: 0, error: msg, message: msg });
+        return { ok: false, filePath: destPath, message: msg };
+      }
 
-    return {
-      ok: true,
-      filePath: destPath,
-      message:
+      if (platform === "linux" && lowerDest.endsWith(".deb") && fs.existsSync(tvosHelper)) {
+        const installRes = await runExecFile("sudo", ["-n", tvosHelper, destPath], 120_000);
+        if (installRes.ok) {
+          const msg = `已安装 v${info.latestVersion || ""} 更新，正在自动重启桌面生效…`;
+          patchOtaProgress({ active: true, stage: "restarting", percent: 100, speedBps: 0, message: msg });
+          return { ok: true, filePath: destPath, message: msg };
+        }
+        sysLog.warn("OTA", `TVOS 静默安装助手返回失败，回退桌面打开: ${installRes.stderr || installRes.stdout}`);
+      }
+
+      // 3. Windows Setup Installer (.exe): launch detached NSIS wizard
+      if (platform === "win32" && lowerDest.endsWith(".exe") && !lowerDest.includes("portable")) {
+        try {
+          const child = spawn(destPath, [], { detached: true, stdio: "ignore" });
+          child.unref();
+          const msg = `已下载并启动 v${info.latestVersion || ""} 安装向导，按提示完成升级即可`;
+          patchOtaProgress({ active: false, stage: "done", percent: 100, speedBps: 0, message: msg });
+          return { ok: true, filePath: destPath, message: msg };
+        } catch (err) {
+          sysLog.warn("OTA", `spawn 启动 Windows 安装器失败，回退 shell.openPath: ${(err as Error).message}`);
+        }
+      }
+
+      if (platform === "linux" && lowerDest.endsWith(".appimage")) {
+        try {
+          fs.chmodSync(destPath, 0o755);
+        } catch {
+          /* ignore */
+        }
+      }
+
+      const openErr = await opts.openInstaller(destPath);
+      if (typeof openErr === "string" && openErr.trim()) {
+        sysLog.warn("OTA", `拉起安装器返回提示: ${openErr}`);
+      }
+
+      const msg =
         platform === "darwin"
           ? `已下载并校验 ${safeName}，拖入 Applications 即可完成升级`
           : platform === "win32"
@@ -947,17 +1074,26 @@ export async function applyOtaUpdate(opts: {
               ? `新版本便携版 ${safeName} 已下载校验完成`
               : `新版本安装程序 ${safeName} 已下载校验并启动`
             : lowerDest.endsWith(".deb")
-              ? `新版本安装包已下载至 ${destPath}（桌面可双击安装，或执行 sudo apt install ${destPath}）`
-              : `新版本安装包已下载至 ${destPath}`
-    };
-  } catch (err) {
-    try {
-      if (fs.existsSync(partPath)) fs.unlinkSync(partPath);
-    } catch {
-      /* ignore */
+              ? `新版本安装包已下载至 ${destPath}`
+              : `新版本安装包已下载至 ${destPath}`;
+
+      patchOtaProgress({ active: false, stage: "done", percent: 100, speedBps: 0, message: msg });
+      return { ok: true, filePath: destPath, message: msg };
+    } catch (err) {
+      try {
+        if (fs.existsSync(partPath)) fs.unlinkSync(partPath);
+      } catch {
+        /* ignore */
+      }
+      const msg = `下载更新失败：${err instanceof Error ? err.message : String(err)}`;
+      sysLog.error("OTA", msg);
+      patchOtaProgress({ active: false, stage: "error", speedBps: 0, error: msg, message: msg });
+      return { ok: false, message: msg };
     }
-    const msg = err instanceof Error ? err.message : String(err);
-    sysLog.error("OTA", `下载更新异常: ${msg}`);
-    return { ok: false, message: `下载更新包失败：${msg}` };
-  }
+  };
+
+  activeApplyPromise = run().finally(() => {
+    activeApplyPromise = null;
+  });
+  return activeApplyPromise;
 }

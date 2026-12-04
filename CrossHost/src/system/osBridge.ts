@@ -123,6 +123,7 @@ export interface TvosOsAdminStatus {
   hostname: string;
   timezone: string;
   sshEnabled: boolean;
+  webTermEnabled?: boolean;
   tunReady: boolean;
   ipv4Method: "auto" | "manual";
   activeConnection: string | null;
@@ -130,6 +131,19 @@ export interface TvosOsAdminStatus {
   prefixLength: number;
   gateway: string;
   customDns: string[];
+}
+
+export interface HardwareSpecsInfo {
+  deviceModel: string;
+  cpuModel: string;
+  cpuCores: number;
+  gpuModel: string;
+  memoryTotalBytes: number;
+  memoryAvailableBytes: number;
+  osName: string;
+  kernelVersion: string;
+  arch: string;
+  uptimeSeconds: number;
 }
 
 export function detectCoraHostRole(opts?: {
@@ -286,6 +300,7 @@ export class OSBridge {
   private cachedWifi: { at: number; state: WifiStateSnapshot } | null = null;
   private wifiRefreshInFlight = false;
   private cachedWinBt: { at: number; state: BluetoothStateSnapshot } | null = null;
+  private cachedStaticHw: Omit<HardwareSpecsInfo, "memoryTotalBytes" | "memoryAvailableBytes" | "uptimeSeconds"> | null = null;
 
   public keepDisplayAwake(active: boolean) {
     if (active) {
@@ -1495,12 +1510,14 @@ if ($bt) { $null = $asTask.MakeGenericMethod([Windows.Devices.Radios.RadioAccess
     let ipv4Method: "auto" | "manual" = "auto";
     let customDns: string[] = [];
     let sshEnabled = false;
+    let webTermEnabled = false;
     const tunReady = process.platform === "linux" ? fs.existsSync("/dev/net/tun") : true;
     const activeConnection = this.findActiveNmConnection();
 
     if (process.platform === "linux") {
       const sshState = runSync("systemctl", ["is-active", "ssh.service"], 1200);
       sshEnabled = sshState === "active" || runSync("systemctl", ["is-active", "sshd.service"], 1200) === "active";
+      webTermEnabled = runSync("systemctl", ["is-active", "cora-webterm.service"], 1000) === "active";
 
       if (activeConnection && hasCmd("nmcli")) {
         const methodRaw = runSync("nmcli", ["-g", "ipv4.method", "connection", "show", activeConnection], 1500);
@@ -1530,6 +1547,7 @@ if ($bt) { $null = $asTask.MakeGenericMethod([Windows.Devices.Radios.RadioAccess
       hostname: os.hostname().replace(/\.local$/, ""),
       timezone,
       sshEnabled,
+      webTermEnabled,
       tunReady,
       ipv4Method,
       activeConnection,
@@ -1537,6 +1555,131 @@ if ($bt) { $null = $asTask.MakeGenericMethod([Windows.Devices.Radios.RadioAccess
       prefixLength,
       gateway,
       customDns
+    };
+  }
+
+  public getHardwareSpecs(currentVersion?: string): HardwareSpecsInfo {
+    if (!this.cachedStaticHw) {
+      const cleanDmi = (raw: string): string => {
+        const s = raw.replace(/\0/g, "").replace(/\s+/g, " ").trim();
+        if (!s || /^(default string|to be filled.*|system product name|system manufacturer|unknown|none|not specified|o\.e\.m\.?|standard pc.*)$/i.test(s)) {
+          return "";
+        }
+        return s;
+      };
+      const readTrim = (p: string): string => {
+        try {
+          return fs.existsSync(p) ? cleanDmi(fs.readFileSync(p, "utf8")) : "";
+        } catch {
+          return "";
+        }
+      };
+
+      const cpus = os.cpus() || [];
+      const cpuCores = cpus.length || 1;
+      const cpuModel =
+        (cpus[0]?.model || "").replace(/\s+/g, " ").trim() ||
+        (process.arch === "arm64" ? "ARM64 Processor" : "x86_64 Processor");
+      const arch = process.arch === "x64" ? "x86_64" : process.arch === "arm64" ? "ARM64" : process.arch;
+      const kernelVersion = `${os.type()} ${os.release()}`;
+
+      let deviceModel = "";
+      let gpuModel = "";
+      let osName = "";
+
+      if (process.platform === "linux") {
+        const vendor = readTrim("/sys/class/dmi/id/sys_vendor");
+        const product = readTrim("/sys/class/dmi/id/product_name");
+        const board = readTrim("/sys/class/dmi/id/board_name");
+        const dtModel = readTrim("/sys/firmware/devicetree/base/model");
+        if (vendor && product) {
+          deviceModel = product.toLowerCase().startsWith(vendor.toLowerCase()) ? product : `${vendor} ${product}`;
+        } else {
+          deviceModel = product || dtModel || board || vendor || "Mini PC";
+        }
+
+        for (const card of ["card0", "card1"]) {
+          const devPath = `/sys/class/drm/${card}/device`;
+          if (!fs.existsSync(devPath)) continue;
+          const udevOut = runSync("udevadm", ["info", "-q", "property", "-p", devPath], 1200);
+          if (udevOut) {
+            const mModel = udevOut.match(/^ID_MODEL_FROM_DATABASE=(.+)$/m);
+            const mVendor = udevOut.match(/^ID_VENDOR_FROM_DATABASE=(.+)$/m);
+            if (mModel?.[1]) {
+              const rawM = mModel[1].trim();
+              const rawV = (mVendor?.[1] || "").replace(/\s+Corporation$/i, "").trim();
+              gpuModel = rawV && !rawM.toLowerCase().includes(rawV.toLowerCase().split(" ")[0]) ? `${rawV} ${rawM}` : rawM;
+              break;
+            }
+          }
+        }
+        if (!gpuModel && hasCmd("lspci")) {
+          const pci = runSync("lspci", [], 1200);
+          const line = pci.split(/\r?\n/).find((l) => /VGA compatible controller|3D controller|Display controller/i.test(l));
+          if (line) {
+            gpuModel = line.replace(/^.*?(?:VGA compatible controller|3D controller|Display controller):\s*/i, "").replace(/\s*\(rev [^)]+\)\s*$/i, "").trim();
+          }
+        }
+        if (!gpuModel) {
+          const vendorHex = readTrim("/sys/class/drm/card0/device/vendor").toLowerCase();
+          if (vendorHex === "0x8086") gpuModel = "Intel Graphics";
+          else if (vendorHex === "0x1002") gpuModel = "AMD Radeon Graphics";
+          else if (vendorHex === "0x10de") gpuModel = "NVIDIA Graphics";
+          else gpuModel = "Integrated Graphics";
+        }
+
+        if (fs.existsSync("/etc/coraos-release")) {
+          osName = currentVersion ? `CoraOS TVOS v${currentVersion}` : "CoraOS TVOS";
+        } else if (fs.existsSync("/etc/os-release")) {
+          try {
+            const rel = fs.readFileSync("/etc/os-release", "utf8");
+            const pm = rel.match(/^PRETTY_NAME=["']?([^"'\r\n]+)["']?/m);
+            osName = pm?.[1]?.trim() || "Linux";
+          } catch {
+            osName = "Linux";
+          }
+        } else {
+          osName = "Linux";
+        }
+      } else if (process.platform === "darwin") {
+        deviceModel = runSync("sysctl", ["-n", "hw.model"], 1000) || "Mac";
+        gpuModel = process.arch === "arm64" ? `${cpuModel} GPU` : "macOS Graphics";
+        const ver = runSync("sw_vers", ["-productVersion"], 1000);
+        osName = ver ? `macOS ${ver}` : `macOS ${os.release()}`;
+      } else if (process.platform === "win32") {
+        deviceModel =
+          runSync("powershell", ["-NoProfile", "-Command", "(Get-CimInstance Win32_ComputerSystem).Model"], 2000) ||
+          "Windows PC";
+        gpuModel =
+          runSync(
+            "powershell",
+            ["-NoProfile", "-Command", "(Get-CimInstance Win32_VideoController | Select-Object -First 1).Name"],
+            2000
+          ) || "DirectX Graphics";
+        osName = `Windows (${os.release()})`;
+      } else {
+        deviceModel = os.hostname();
+        gpuModel = "Integrated Graphics";
+        osName = os.type();
+      }
+
+      this.cachedStaticHw = {
+        deviceModel,
+        cpuModel,
+        cpuCores,
+        gpuModel,
+        osName,
+        kernelVersion,
+        arch
+      };
+    }
+
+    const mem = this.getMemoryStats();
+    return {
+      ...this.cachedStaticHw,
+      memoryTotalBytes: os.totalmem(),
+      memoryAvailableBytes: Math.max(0, Math.round(mem.availableMB * 1024 * 1024)),
+      uptimeSeconds: Math.floor(os.uptime())
     };
   }
 

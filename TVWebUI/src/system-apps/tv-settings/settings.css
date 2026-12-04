@@ -522,3 +522,142 @@
   min-width: 0;
   flex: 1;
 }
+
+/* ==================== 本机硬件配置 6 宫格 ==================== */
+.tvos-specs-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: calc(16 * var(--u));
+  width: 100%;
+}
+
+.tvos-spec-card {
+  padding: calc(18 * var(--u)) calc(22 * var(--u));
+  border-radius: calc(20 * var(--u));
+  background: rgba(255, 255, 255, 0.055);
+  border: calc(1 * var(--u)) solid rgba(255, 255, 255, 0.09);
+  display: flex;
+  flex-direction: column;
+  gap: calc(6 * var(--u));
+  min-width: 0;
+}
+
+.tvos-spec-label {
+  font-size: calc(19 * var(--u));
+  color: rgba(255, 255, 255, 0.5);
+  font-weight: 500;
+}
+
+.tvos-spec-value {
+  font-size: calc(25 * var(--u));
+  font-weight: 650;
+  color: #ffffff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+
+.tvos-spec-sub {
+  font-size: calc(18 * var(--u));
+  color: rgba(255, 255, 255, 0.45);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ==================== 系统更新实时进度卡片 ==================== */
+.tvos-ota-progress-card {
+  padding: calc(22 * var(--u)) calc(26 * var(--u));
+  display: flex;
+  flex-direction: column;
+  gap: calc(14 * var(--u));
+  background: rgba(10, 132, 255, 0.09);
+  border-bottom: calc(1 * var(--u)) solid rgba(255, 255, 255, 0.08);
+}
+
+.tvos-ota-progress-card.is-error {
+  background: rgba(255, 69, 58, 0.12);
+}
+
+.tvos-ota-progress-card.is-done {
+  background: rgba(48, 209, 88, 0.11);
+}
+
+.tvos-ota-progress-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: calc(16 * var(--u));
+}
+
+.tvos-ota-progress-title {
+  font-size: calc(24 * var(--u));
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.95);
+}
+
+.tvos-ota-progress-pct {
+  font-size: calc(26 * var(--u));
+  font-weight: 700;
+  color: #64d2ff;
+  font-variant-numeric: tabular-nums;
+}
+
+.tvos-ota-progress-card.is-error .tvos-ota-progress-pct {
+  color: #ff6961;
+}
+
+.tvos-ota-progress-card.is-done .tvos-ota-progress-pct {
+  color: #30d158;
+}
+
+.tvos-ota-progress-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: calc(16 * var(--u));
+  font-size: calc(20 * var(--u));
+  color: rgba(255, 255, 255, 0.62);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ==================== 步进器独立聚焦按钮（支持左减右加） ==================== */
+.tvos-stepper-row {
+  cursor: default;
+}
+
+.tvos-stepper-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(10 * var(--u));
+}
+
+.tvos-stepper-btn {
+  min-width: calc(52 * var(--u));
+  height: calc(46 * var(--u));
+  padding: 0 calc(16 * var(--u));
+  border-radius: var(--r-pill);
+  border: calc(1 * var(--u)) solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.09);
+  color: rgba(255, 255, 255, 0.94);
+  font-size: calc(24 * var(--u));
+  font-weight: 650;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-variant-numeric: tabular-nums;
+  transition: transform var(--dur-focus) var(--ease-spring), background 160ms ease, color 160ms ease;
+}
+
+.tvos-stepper-btn.is-value {
+  min-width: calc(122 * var(--u));
+}
+
+.tvos-stepper-btn.is-focused {
+  background: #ffffff;
+  color: #0b0b0f;
+  border-color: #ffffff;
+  transform: scale(1.06);
+  box-shadow: 0 calc(10 * var(--u)) calc(26 * var(--u)) rgba(0, 0, 0, 0.45);
+}

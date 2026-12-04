@@ -77,6 +77,17 @@ export const AppStoreApp: React.FC<AppProps> = ({ launch: launchParams }) => {
   const [licenseOpen, setLicenseOpen] = useState(false);
   const [keyInput, setKeyInput] = useState("");
   const [keyError, setKeyError] = useState<string | null>(null);
+  const [canOpenLocalDir, setCanOpenLocalDir] = useState(false);
+
+  useEffect(() => {
+    void NativeBridge.system
+      .getStatus()
+      .then((s) => {
+        const isKiosk = Boolean(s.osAdmin?.isStandaloneOs || s.osAdmin?.isKioskSession || s.tvosMode);
+        setCanOpenLocalDir(!isKiosk);
+      })
+      .catch(() => {});
+  }, []);
 
   const loadSources = useCallback(async () => {
     const data = await NativeBridge.market.listSources();
@@ -287,16 +298,18 @@ export const AppStoreApp: React.FC<AppProps> = ({ launch: launchParams }) => {
           >
             {syncingSources ? "…" : t("store.btnRefreshSources")}
           </TVButton>
-          <TVButton
-            icon={<FolderOpen />}
-            aiLabel={t("store.btnOpenDir")}
-            onSelect={() => {
-              NativeBridge.apps.openFolder();
-              toast(t("store.toastOpenDir"));
-            }}
-          >
-            {t("store.btnOpenDir")}
-          </TVButton>
+          {canOpenLocalDir && (
+            <TVButton
+              icon={<FolderOpen />}
+              aiLabel={t("store.btnOpenDir")}
+              onSelect={() => {
+                NativeBridge.apps.openFolder();
+                toast(t("store.toastOpenDir"));
+              }}
+            >
+              {t("store.btnOpenDir")}
+            </TVButton>
+          )}
         </FocusGroup>
       </div>
 
@@ -639,7 +652,7 @@ export const AppStoreApp: React.FC<AppProps> = ({ launch: launchParams }) => {
           <div className="store-arch-card">
             <div className="store-arch-title-row">
               <div className="store-arch-title">{t("store.perkOemTitle")}</div>
-              <span className="store-tier-chip is-free">GPLv3 / OEM</span>
+              <span className="store-tier-chip is-free">Cora Cloud</span>
             </div>
             <div className="store-arch-path">LICENSE + COMMERCIAL_LICENSE.md</div>
             <div className="store-arch-desc">{t("store.perkOemDesc")}</div>

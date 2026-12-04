@@ -19,7 +19,7 @@ import { DepsManager } from "./system/depsManager";
 import { DisplayBridge } from "./system/displayBridge";
 import { createHostSafeStorage } from "./system/hostSafeStorage";
 import { detectCoraHostRole, OSBridge } from "./system/osBridge";
-import { applyOtaUpdate, checkOtaUpdate, readClientPackageVersion } from "./system/otaUpdater";
+import { applyOtaUpdate, checkOtaUpdate, getOtaProgress, readClientPackageVersion } from "./system/otaUpdater";
 import { detectMemoryProfile, detectVirtualMachine, isLowFxGraphicsMode, setHostFetchImpl } from "./system/runtimeEnv";
 import { sysLog } from "./system/systemLogger";
 import { testAIConnection } from "./ai/llmClient";
@@ -328,10 +328,14 @@ class CrossHostApp {
       });
     };
     this.controlServer.systemHandlers = {
-      getStatus: () => ({
-        platform: process.platform,
-        arch: process.arch,
-        deviceId: this.controlServer.deviceId,
+      getStatus: () => {
+        const systemVersion = readClientPackageVersion(app.getVersion());
+        return {
+          platform: process.platform,
+          arch: process.arch,
+          systemVersion,
+          hardware: this.osBridge.getHardwareSpecs(systemVersion),
+          deviceId: this.controlServer.deviceId,
         hostname: os.hostname().replace(/\.local$/, ""),
         serverURL: this.controlServer.serverURLString,
         mdnsURL: this.controlServer.mdnsURLString,
@@ -364,7 +368,8 @@ class CrossHostApp {
         osAdmin: this.osBridge.getTvosAdminStatus(),
         storage: this.controlServer.getStorageStats(),
         prefs: this.systemPrefs
-      }),
+      };
+      },
       setAudioPassthrough: (enabled) => {
         this.osBridge.audioPassthrough = enabled;
         this.player.setAudioPassthrough(enabled);
@@ -469,6 +474,7 @@ class CrossHostApp {
             return openErr;
           }
         }),
+      getUpdateProgress: () => getOtaProgress() as unknown as Record<string, unknown>,
       getLifecycle: () => this.getLifecycleSnapshot(),
       lifecycleAction: (spec) => this.handleLifecycleAction(spec.action, spec.id),
       listDeps: () => this.depsManager.listDeps(),
@@ -1730,7 +1736,7 @@ app.commandLine.appendSwitch("force-gpu-mem-available-mb", String(bootMemProfile
 app.commandLine.appendSwitch("renderer-process-limit", String(bootMemProfile.rendererProcessLimit));
 app.commandLine.appendSwitch("js-flags", `--max-old-space-size=${bootMemProfile.v8MaxOldSpaceMb}`);
 app.commandLine.appendSwitch("disk-cache-size", String(bootMemProfile.diskCacheSizeMb * 1024 * 1024));
-if (!bootVmInfo.isVM && bootMemProfile.tier !== "compact") {
+if (!bootVmInfo.isVM && bootMemProfile.tier !== "compact" && (process.platform !== "linux" || process.env.CORA_ENABLE_WEBGPU === "1")) {
   app.commandLine.appendSwitch("enable-unsafe-webgpu");
 }
 function registerLinuxWidevineIfPresent(): void {
@@ -1767,14 +1773,16 @@ function registerLinuxWidevineIfPresent(): void {
 
 if (process.platform === "linux") {
   app.commandLine.appendSwitch("ozone-platform-hint", "auto");
+  app.commandLine.appendSwitch("enable-gpu-rasterization");
+  app.commandLine.appendSwitch("enable-zero-copy");
   registerLinuxWidevineIfPresent();
   if (bootVmInfo.isVM) {
     // 虚拟机中禁用强制 Vulkan（避免 Mesa 回退到 lavapipe CPU 软算），让虚拟 3D 驱动走硬件 OpenGL
     app.commandLine.appendSwitch("enable-features", "UseOzonePlatform,WaylandWindowDecorations");
-    app.commandLine.appendSwitch("disable-features", "Vulkan");
+    app.commandLine.appendSwitch("disable-features", "Vulkan,WaylandLinuxDrmSyncobj");
   } else {
     // 开启 VA-API 硬件视频解码与 HEVC/H.265 平台解码支持，让腾讯视频 SuperPlayer / MSE 4K 走 Intel/AMD 核显硬解；
-    // 默认走成熟稳定的 EGL/OpenGL 合成（避免 Intel N100/Wayland 透明窗口开启 Vulkan 导致闪烁与掉帧，需时可通过 CORA_ENABLE_VULKAN=1 开启）
+    // 默认走成熟稳定的 EGL/OpenGL 合成，并禁用 WaylandLinuxDrmSyncobj 以消除 Intel i915 + wlroots/labwc 显式同步围栏竞争导致的画面撕裂
     app.commandLine.appendSwitch("enable-accelerated-video-decode");
     const enableVulkan = process.env.CORA_ENABLE_VULKAN === "1";
     const features = [
@@ -1787,7 +1795,7 @@ if (process.platform === "linux") {
     ];
     app.commandLine.appendSwitch("enable-features", features.join(","));
     if (!enableVulkan) {
-      app.commandLine.appendSwitch("disable-features", "Vulkan");
+      app.commandLine.appendSwitch("disable-features", "Vulkan,WaylandLinuxDrmSyncobj");
     }
   }
 }

@@ -313,8 +313,6 @@ html.native-video-playing .home-wallpaper {
   position: absolute;
   inset: 0;
   opacity: 0.92;
-  background-size: 200% 200%;
-  animation: wallpaper-mesh-pan 28s ease-in-out infinite alternate;
 }
 .home-wallpaper-preset.is-preset-aurora-flow .home-wallpaper-mesh {
   background: radial-gradient(circle at 20% 25%, rgba(10, 132, 255, 0.42), transparent 55%),
@@ -438,7 +436,7 @@ html[data-reduce-motion="true"] .home-wallpaper-caustics {
   object-position: center 25%;
 }
 .kenburns {
-  animation: kenburns 14s var(--ease-out) infinite alternate;
+  transform: scale(1.02);
   transform-origin: 60% 40%;
 }
 @keyframes kenburns {
@@ -553,14 +551,11 @@ html[data-reduce-motion="true"] .home-wallpaper-caustics {
   -webkit-mask-image: linear-gradient(180deg, transparent 45%, #000 85%);
   mask-image: linear-gradient(180deg, transparent 45%, #000 85%);
 }
-.shelf-glow img {
+.shelf-glow {
   position: absolute;
-  inset: -10%;
-  width: 120%;
-  height: 120%;
-  object-fit: cover;
-  filter: blur(calc(90 * var(--u))) saturate(170%) brightness(0.55);
-  opacity: 0.75;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(ellipse 92% 62% at 50% 100%, rgb(var(--ambient) / 0.48), transparent 72%);
 }
 
 .shelf-copy {
@@ -1024,8 +1019,10 @@ html.native-video-playing .app-host-splash {
 .tv-ss-aurora {
   position: absolute;
   inset: -12%;
-  filter: blur(calc(150 * var(--u))) saturate(130%) brightness(0.65);
-  opacity: 0.72;
+  background:
+    radial-gradient(circle at 30% 35%, rgba(10, 132, 255, 0.38), transparent 60%),
+    radial-gradient(circle at 72% 62%, rgba(94, 92, 230, 0.34), transparent 62%);
+  opacity: 0.82;
 }
 .tv-ss-clock-wrap {
   position: relative;

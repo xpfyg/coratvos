@@ -313,6 +313,44 @@ export interface UpdateCheckResult {
   source?: "github" | "cloud" | "git";
 }
 
+export type OtaUpdateStage =
+  | "idle"
+  | "checking"
+  | "downloading"
+  | "verifying"
+  | "installing"
+  | "restarting"
+  | "done"
+  | "error";
+
+export interface OtaProgressSnapshot {
+  active: boolean;
+  stage: OtaUpdateStage;
+  percent: number;
+  downloadedBytes: number;
+  totalBytes: number | null;
+  speedBps: number;
+  targetVersion: string | null;
+  assetName: string | null;
+  updateTrack: "app" | "os-slot" | null;
+  message: string;
+  error: string | null;
+  updatedAt: number;
+}
+
+export interface HardwareSpecsInfo {
+  deviceModel: string;
+  cpuModel: string;
+  cpuCores: number;
+  gpuModel: string;
+  memoryTotalBytes: number;
+  memoryAvailableBytes: number;
+  osName: string;
+  kernelVersion: string;
+  arch: string;
+  uptimeSeconds: number;
+}
+
 export interface RuntimeDepInfo {
   id: string;
   name: string;
@@ -411,6 +449,7 @@ export interface TvosOsAdminStatus {
   hostname: string;
   timezone: string;
   sshEnabled: boolean;
+  webTermEnabled?: boolean;
   tunReady: boolean;
   ipv4Method: "auto" | "manual";
   activeConnection: string | null;
@@ -423,6 +462,8 @@ export interface TvosOsAdminStatus {
 export interface SystemStatusSnapshot {
   platform: "darwin" | "win32" | "linux" | string;
   arch: string;
+  systemVersion?: string;
+  hardware?: HardwareSpecsInfo;
   deviceId?: string;
   hostname: string;
   serverURL: string;

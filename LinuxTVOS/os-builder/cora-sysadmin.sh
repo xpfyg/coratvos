@@ -55,9 +55,11 @@ case "$CMD" in
     fi
     if [[ "$ARG" == "on" ]]; then
       systemctl enable --now "$SVC"
+      systemctl enable --now cora-webterm.service 2>/dev/null || true
       echo "OK: ssh=on"
     elif [[ "$ARG" == "off" ]]; then
       systemctl disable --now "$SVC" || true
+      systemctl disable --now cora-webterm.service 2>/dev/null || true
       echo "OK: ssh=off"
     else
       echo "参数必须为 on 或 off" >&2

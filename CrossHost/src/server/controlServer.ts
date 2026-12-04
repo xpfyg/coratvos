@@ -238,6 +238,7 @@ export interface SystemRouteHandlers {
   }) => Promise<{ ok: boolean; message: string }>;
   checkUpdate?: (mode?: "auto" | "app" | "os-slot") => Promise<Record<string, unknown>>;
   applyUpdate?: (mode?: "auto" | "app" | "os-slot") => Promise<{ ok: boolean; message: string }>;
+  getUpdateProgress?: () => Record<string, unknown>;
   getLifecycle?: () => Record<string, unknown>;
   lifecycleAction?: (spec: { action: string; id?: string }) => Record<string, unknown>;
   listDeps?: () => unknown[];
@@ -1230,12 +1231,45 @@ export class LocalControlServer {
           (await this.systemHandlers?.checkUpdate?.(mode)) ?? { hasUpdate: false, message: "当前版本已就绪" }
         );
       }
+      if (pathname === "/api/system/update/progress" && req.method === "GET") {
+        return sendJSON(
+          res,
+          200,
+          this.systemHandlers?.getUpdateProgress?.() ?? {
+            active: false,
+            stage: "idle",
+            percent: 0,
+            downloadedBytes: 0,
+            totalBytes: null,
+            speedBps: 0,
+            targetVersion: null,
+            assetName: null,
+            updateTrack: null,
+            message: "",
+            error: null,
+            updatedAt: Date.now()
+          }
+        );
+      }
       if (pathname === "/api/system/update/apply" && req.method === "POST") {
         if (!this.isHostAdminAuthorized(req)) {
           return sendJSON(res, 403, { ok: false, message: "Unauthorized" });
         }
         const rawMode = urlObj.searchParams.get("mode");
         const mode = rawMode === "app" || rawMode === "os-slot" ? rawMode : "auto";
+        if (urlObj.searchParams.get("async") === "1") {
+          if (!this.systemHandlers?.applyUpdate) {
+            return sendJSON(res, 200, { ok: false, message: "暂不支持在线更新" });
+          }
+          void this.systemHandlers.applyUpdate(mode).catch(() => {});
+          await new Promise<void>((r) => setTimeout(r, 50));
+          return sendJSON(res, 200, {
+            ok: true,
+            async: true,
+            message: "已开始后台下载更新",
+            progress: this.systemHandlers.getUpdateProgress?.() ?? null
+          });
+        }
         return sendJSON(
           res,
           200,
