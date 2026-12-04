@@ -103,6 +103,13 @@ html.cora-low-fx .glass-thick {
 html.cora-low-fx .specular {
   display: none !important;
 }
+html.cora-low-fx .wallpaper-orb,
+html.cora-low-fx .aurora-blob,
+html.cora-low-fx .home-wallpaper-mesh,
+html.cora-low-fx .home-wallpaper-caustics,
+html.cora-low-fx .kenburns {
+  animation: none !important;
+}
 
 /* ---- 通用可聚焦元素：焦点抬起 ---- */
 .focusable {

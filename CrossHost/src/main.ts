@@ -1773,12 +1773,22 @@ if (process.platform === "linux") {
     app.commandLine.appendSwitch("enable-features", "UseOzonePlatform,WaylandWindowDecorations");
     app.commandLine.appendSwitch("disable-features", "Vulkan");
   } else {
-    // 开启 VA-API 硬件视频解码与 HEVC/H.265 平台解码支持，让腾讯视频 SuperPlayer / MSE 4K 走 Intel/AMD 核显硬解
+    // 开启 VA-API 硬件视频解码与 HEVC/H.265 平台解码支持，让腾讯视频 SuperPlayer / MSE 4K 走 Intel/AMD 核显硬解；
+    // 默认走成熟稳定的 EGL/OpenGL 合成（避免 Intel N100/Wayland 透明窗口开启 Vulkan 导致闪烁与掉帧，需时可通过 CORA_ENABLE_VULKAN=1 开启）
     app.commandLine.appendSwitch("enable-accelerated-video-decode");
-    app.commandLine.appendSwitch(
-      "enable-features",
-      "UseOzonePlatform,WaylandWindowDecorations,Vulkan,VaapiVideoDecodeLinuxGL,VaapiVideoDecoder,PlatformHEVCDecoderSupport"
-    );
+    const enableVulkan = process.env.CORA_ENABLE_VULKAN === "1";
+    const features = [
+      "UseOzonePlatform",
+      "WaylandWindowDecorations",
+      "VaapiVideoDecodeLinuxGL",
+      "VaapiVideoDecoder",
+      "PlatformHEVCDecoderSupport",
+      ...(enableVulkan ? ["Vulkan"] : [])
+    ];
+    app.commandLine.appendSwitch("enable-features", features.join(","));
+    if (!enableVulkan) {
+      app.commandLine.appendSwitch("disable-features", "Vulkan");
+    }
   }
 }
 

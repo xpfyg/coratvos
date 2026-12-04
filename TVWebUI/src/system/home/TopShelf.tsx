@@ -155,7 +155,11 @@ export const TopShelf: React.FC<Props> = ({
             transition={{ duration: 0.9, ease: ease.out }}
           >
             {auroraTints.map((c, i) => (
-              <span key={i} className={`aurora-blob b${i}`} style={{ background: c }} />
+              <span
+                key={i}
+                className={`aurora-blob b${i}`}
+                style={{ background: `radial-gradient(circle, ${c} 0%, transparent 68%)` }}
+              />
             ))}
           </motion.div>
         ) : null}

@@ -261,6 +261,9 @@ apt-get install -y --no-install-recommends \
   network-manager wpasupplicant dnsmasq-base iproute2 nftables iptables openssh-server iw rfkill bluez cec-utils avahi-daemon libnss-mdns \
   systemd-zram-generator earlyoom
 
+# Optional Web Terminal (ttyd) for browser-based remote debugging (http://coraos.local:7681)
+apt-get install -y --no-install-recommends ttyd || true
+
 # Optional gamescope HDR compositor (lives in trixie-backports/contrib; labwc is the default compositor)
 apt-get install -y --no-install-recommends -t "${DEBIAN_SUITE}-backports" gamescope || \
   apt-get install -y --no-install-recommends gamescope || true
@@ -359,6 +362,31 @@ monitor.alsa.rules = [
 ]
 EOF
 
+# Enable password-based SSH + root login by default for easy LAN debugging (ssh root@coraos.local / tvos@coraos.local, pass: 123456)
+mkdir -p "$ROOTFS_DIR/etc/ssh/sshd_config.d"
+cat > "$ROOTFS_DIR/etc/ssh/sshd_config.d/99-coraos.conf" <<'EOF'
+PasswordAuthentication yes
+PermitRootLogin yes
+EOF
+
+# Built-in Web Terminal service (ttyd on port 7681, http://coraos.local:7681, auth: tvos / 123456)
+cat > "$ROOTFS_DIR/etc/systemd/system/cora-webterm.service" <<'EOF'
+[Unit]
+Description=CoraOS Built-in Web Debug Terminal (ttyd)
+After=network-online.target NetworkManager.service
+Wants=network-online.target
+ConditionFileIsExecutable=/usr/bin/ttyd
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/ttyd -W -p 7681 -c tvos:123456 /bin/bash -l
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
 # Appliance resilience: cap journald disk wear, enable domestic+global NTP sync, short power-key suspends cleanly
 mkdir -p "$ROOTFS_DIR/etc/systemd/journald.conf.d" "$ROOTFS_DIR/etc/systemd/timesyncd.conf.d" "$ROOTFS_DIR/etc/systemd/logind.conf.d"
 cat > "$ROOTFS_DIR/etc/systemd/journald.conf.d/coraos.conf" <<'EOF'
@@ -452,7 +480,8 @@ update-initramfs -u -k all
 
 systemctl set-default graphical.target
 systemctl disable getty@tty1.service || true
-systemctl disable ssh.service || true
+systemctl enable ssh.service || true
+systemctl enable cora-webterm.service || true
 systemctl enable cora-data-mount.service
 systemctl enable cora-firstboot.service
 systemctl enable cora-net-onboarding.service

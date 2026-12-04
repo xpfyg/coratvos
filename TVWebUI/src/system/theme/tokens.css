@@ -47,13 +47,13 @@
   /* 环境色（RGB 三元组），由当前焦点内容动态写入 */
   --ambient: 28 32 48;
 
-  /* ---- 材质 ---- */
-  --glass-thin-bg: rgba(255, 255, 255, 0.07);
-  --glass-thin-blur: blur(30px) saturate(170%);
-  --glass-regular-bg: rgba(44, 44, 52, 0.55);
-  --glass-regular-blur: blur(50px) saturate(180%);
-  --glass-thick-bg: rgba(18, 18, 22, 0.78);
-  --glass-thick-blur: blur(70px) saturate(160%);
+  /* ---- 材质（控制高斯模糊半径，4K 60Hz 下兼顾通透质感与 N100/核显流畅度） ---- */
+  --glass-thin-bg: rgba(255, 255, 255, 0.08);
+  --glass-thin-blur: blur(16px) saturate(150%);
+  --glass-regular-bg: rgba(36, 38, 46, 0.64);
+  --glass-regular-blur: blur(22px) saturate(160%);
+  --glass-thick-bg: rgba(18, 18, 22, 0.82);
+  --glass-thick-blur: blur(28px) saturate(150%);
   --glass-edge: inset 0 1px 0 rgba(255, 255, 255, 0.14), inset 0 0 0 1px rgba(255, 255, 255, 0.06);
 
   /* ---- 圆角 ---- */

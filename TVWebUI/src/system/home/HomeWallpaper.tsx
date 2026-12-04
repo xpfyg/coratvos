@@ -120,9 +120,18 @@ export const HomeWallpaper: React.FC<Props> = ({ dimmed, paused }) => {
       ) : (
         <div className={`home-wallpaper-preset is-preset-${activePreset}`}>
           <div className="home-wallpaper-mesh" />
-          <span className="wallpaper-orb o0" style={{ background: presetColors[0] }} />
-          <span className="wallpaper-orb o1" style={{ background: presetColors[1] }} />
-          <span className="wallpaper-orb o2" style={{ background: presetColors[2] }} />
+          <span
+            className="wallpaper-orb o0"
+            style={{ background: `radial-gradient(circle, ${presetColors[0]} 0%, transparent 68%)` }}
+          />
+          <span
+            className="wallpaper-orb o1"
+            style={{ background: `radial-gradient(circle, ${presetColors[1]} 0%, transparent 68%)` }}
+          />
+          <span
+            className="wallpaper-orb o2"
+            style={{ background: `radial-gradient(circle, ${presetColors[2]} 0%, transparent 68%)` }}
+          />
           <div className="home-wallpaper-caustics" />
         </div>
       )}
