@@ -279,7 +279,7 @@
   <div class="sheet-backdrop hidden" id="search-sheet">
     <div class="bottom-sheet">
       <div class="sheet-header">
-        <span>副屏搜片与文字输入</span>
+        <span id="search-sheet-title">副屏搜片与文字输入</span>
         <button class="sheet-close" data-close="search-sheet">完成</button>
       </div>
       <form id="search-form" class="sheet-form">
@@ -290,7 +290,7 @@
           autocomplete="off"
         />
         <div class="sheet-btn-row">
-          <button type="submit" class="primary-pill-btn">🔍 大屏搜索</button>
+          <button type="submit" id="btn-search-submit" class="primary-pill-btn">🔍 大屏搜索</button>
           <button type="button" id="btn-type-mac" class="secondary-pill-btn">⌨️ 直接输入到光标处</button>
           <button type="button" id="btn-open-url" class="secondary-pill-btn">🌐 打开网址</button>
         </div>

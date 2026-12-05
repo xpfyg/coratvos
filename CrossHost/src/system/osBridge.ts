@@ -286,7 +286,7 @@ export function parseDnsList(raw: string): string[] {
 
 export class OSBridge {
   private sleepBlockerId: number | null = null;
-  public audioPassthrough = true;
+  public audioPassthrough = false;
   private cachedMemStats: OSMemoryStats | null = null;
   private cachedMemAt = 0;
   private memRefreshInFlight = false;

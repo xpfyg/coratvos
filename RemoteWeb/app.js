@@ -1087,9 +1087,34 @@
   // Search & Text Sheet
   const searchSheet = document.getElementById("search-sheet");
   const searchInput = document.getElementById("search-input");
+  const searchSheetTitle = document.getElementById("search-sheet-title");
+  const btnSearchSubmit = document.getElementById("btn-search-submit");
+  const btnTypeMac = document.getElementById("btn-type-mac");
+  const btnOpenUrl = document.getElementById("btn-open-url");
+
+  function setSearchSheetLinkedUI(linked, textInput) {
+    if (linked && textInput) {
+      if (searchSheetTitle) searchSheetTitle.textContent = `📺 正在为电视输入：${textInput.label || "文本框"}`;
+      if (btnSearchSubmit) btnSearchSubmit.textContent = "✓ 确认输入到电视";
+      if (btnTypeMac) btnTypeMac.textContent = "⌫ 清空内容";
+      if (btnOpenUrl) btnOpenUrl.classList.add("hidden");
+      searchInput.type = textInput.secure ? "password" : "text";
+      searchInput.placeholder = textInput.placeholder || textInput.label || "输入内容实时同步到电视…";
+    } else {
+      if (searchSheetTitle) searchSheetTitle.textContent = rt("search.title", "副屏搜片与文字输入");
+      if (btnSearchSubmit) btnSearchSubmit.textContent = "🔍 大屏搜索";
+      if (btnTypeMac) btnTypeMac.textContent = "⌨️ 直接输入到光标处";
+      if (btnOpenUrl) btnOpenUrl.classList.remove("hidden");
+      searchInput.type = "text";
+      searchInput.placeholder = "输入片名 / UP主 / 关键词或网址…";
+    }
+  }
 
   function openSearchSheet() {
     triggerHaptic(0);
+    if (!activeLinkedSessionId) {
+      setSearchSheetLinkedUI(false, null);
+    }
     searchSheet.classList.remove("hidden");
     setTimeout(() => searchInput.focus(), 80);
   }
@@ -1103,6 +1128,7 @@
     if (activeLinkedSessionId) {
       const sid = activeLinkedSessionId;
       activeLinkedSessionId = "";
+      setSearchSheetLinkedUI(false, null);
       sendCmd({ type: "text_input", action: "dismiss", target: sid });
     }
     searchSheet.classList.add("hidden");
@@ -1113,6 +1139,7 @@
     if (!textInput || !textInput.active) {
       if (activeLinkedSessionId) {
         activeLinkedSessionId = "";
+        setSearchSheetLinkedUI(false, null);
         searchSheet.classList.add("hidden");
         searchInput.blur();
       }
@@ -1120,10 +1147,16 @@
     }
     if (textInput.sessionId !== activeLinkedSessionId) {
       activeLinkedSessionId = textInput.sessionId;
+      setSearchSheetLinkedUI(true, textInput);
       searchInput.value = textInput.value || "";
-      searchInput.placeholder = textInput.placeholder || textInput.label || "输入内容同步到电视…";
       searchSheet.classList.remove("hidden");
       setTimeout(() => searchInput.focus(), 60);
+    } else if (
+      typeof textInput.value === "string" &&
+      document.activeElement !== searchInput &&
+      searchInput.value !== textInput.value
+    ) {
+      searchInput.value = textInput.value;
     }
   }
 
@@ -1151,6 +1184,7 @@
       triggerHaptic();
       sendCmd({ type: "text_input", action: "submit", target: activeLinkedSessionId, text: searchInput.value });
       activeLinkedSessionId = "";
+      setSearchSheetLinkedUI(false, null);
       searchSheet.classList.add("hidden");
       searchInput.blur();
       return;
@@ -1164,6 +1198,13 @@
   });
 
   document.getElementById("btn-type-mac")?.addEventListener("click", () => {
+    if (activeLinkedSessionId) {
+      triggerHaptic(0);
+      searchInput.value = "";
+      sendCmd({ type: "text_input", action: "update", target: activeLinkedSessionId, text: "" });
+      searchInput.focus();
+      return;
+    }
     const val = searchInput.value;
     if (!val) return;
     triggerHaptic();

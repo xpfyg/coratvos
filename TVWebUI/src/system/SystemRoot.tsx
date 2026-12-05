@@ -9,6 +9,7 @@ import { ControlCenter } from "./control-center/ControlCenter";
 import { FocusScope } from "./focus/react";
 import { installKeyboard } from "./input/InputRouter";
 import { installTextInputBridge } from "./input/textInputBridge";
+import { TVOnScreenKeyboard } from "./input/TVOnScreenKeyboard";
 import { HomeScreen } from "./home/HomeScreen";
 import { FallbackVideoSurface } from "./player/FallbackVideoSurface";
 import { hydrateSystemPrefsFromHost } from "./prefs/systemPrefs";
@@ -175,6 +176,7 @@ export const SystemRoot: React.FC<{ systemApps: AppManifest[]; devExternalApps?:
         </div>
         <CoraSpirit suppressed={screensaverActive} />
         <CoraAgentHUD open={api.aiOpen} onClose={() => api.setAiOpen(false)} />
+        <TVOnScreenKeyboard />
         <OobeSetupOverlay />
         <ScreensaverOverlay phase={phase} onActiveChange={setScreensaverActive} />
       </div>

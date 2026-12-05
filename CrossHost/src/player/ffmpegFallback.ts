@@ -33,7 +33,7 @@ export class FfmpegFallbackEngine {
   private isUsingRemux = false;
 
   public isActive = false;
-  public audioPassthrough = true;
+  public audioPassthrough = false;
   public localHTTPPort = 8765;
   public onTick?: (tick: NativePlayerTickPayload) => void;
   public onDirective?: (dir: FallbackDirective) => void;

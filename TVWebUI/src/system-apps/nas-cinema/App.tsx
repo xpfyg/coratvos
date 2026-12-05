@@ -329,7 +329,7 @@ const NASCinemaApp: React.FC<AppProps> = ({ launch }) => {
     });
   }, [playing, activeProfile.id]);
 
-  const videoSurfaceReady = !!playing && (tick.isPlaying || tick.currentTime > 0 || !tick.isBuffering);
+  const videoSurfaceReady = !!playing;
 
   useEffect(() => {
     document.documentElement.classList.toggle("native-video-playing", videoSurfaceReady);

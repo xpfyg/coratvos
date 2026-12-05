@@ -103,6 +103,12 @@ class FocusEngineImpl {
 
   getFocused = () => this.focusedId;
 
+  /** 当前焦点对应的 DOM 节点 */
+  getFocusedElement(): HTMLElement | null {
+    if (!this.focusedId) return null;
+    return this.items.get(this.focusedId)?.el ?? null;
+  }
+
   /** 当前焦点元素的屏幕矩形（供光灵视线追随） */
   getFocusedRect(): DOMRect | null {
     if (!this.focusedId) return null;

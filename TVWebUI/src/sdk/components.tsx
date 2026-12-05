@@ -293,14 +293,13 @@ export const TVTextField: React.FC<TVTextFieldProps> = ({
     scroll,
     aiLabel: resolvedLabel,
     aiRole: "input",
-    onSelect: () => inputRef.current?.focus()
+    onSelect: () => {
+      const inp = inputRef.current;
+      if (!inp) return;
+      inp.setAttribute("data-cora-open-osk", "1");
+      inp.focus();
+    }
   });
-
-  useEffect(() => {
-    if (!autoFocus) return;
-    const t = window.setTimeout(() => inputRef.current?.focus(), 80);
-    return () => window.clearTimeout(t);
-  }, [autoFocus]);
 
   if (layout === "inline") {
     return (

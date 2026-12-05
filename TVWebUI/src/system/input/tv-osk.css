@@ -1,0 +1,180 @@
+/* ==========================================================================
+   CoraOS TV On-Screen Keyboard (十尺屏幕软键盘 · 手机双向联动)
+   ========================================================================== */
+.tv-osk-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 920;
+  background: rgba(4, 6, 12, 0.56);
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  padding: 0 var(--safe-x) calc(34 * var(--u));
+}
+
+.tv-osk-panel {
+  width: 100%;
+  max-width: calc(1460 * var(--u));
+  margin: 0 auto;
+  border-radius: calc(34 * var(--u));
+  padding: calc(24 * var(--u)) calc(32 * var(--u)) calc(26 * var(--u));
+  display: flex;
+  flex-direction: column;
+  gap: calc(16 * var(--u));
+  box-shadow: var(--glass-edge), 0 calc(28 * var(--u)) calc(72 * var(--u)) rgba(0, 0, 0, 0.72);
+}
+
+.tv-osk-head {
+  display: flex;
+  flex-direction: column;
+  gap: calc(10 * var(--u));
+}
+
+.tv-osk-title-wrap {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-3);
+}
+
+.tv-osk-label {
+  color: var(--c-label-1);
+  font-weight: var(--fw-semibold);
+}
+
+.tv-osk-phone-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(8 * var(--u));
+  padding: calc(6 * var(--u)) calc(14 * var(--u));
+  border-radius: var(--r-pill);
+  background: rgba(10, 132, 255, 0.18);
+  color: #82c8ff;
+}
+
+.tv-osk-preview {
+  display: flex;
+  align-items: center;
+  min-height: calc(64 * var(--u));
+  padding: calc(10 * var(--u)) calc(20 * var(--u));
+  border-radius: calc(16 * var(--u));
+  background: rgba(255, 255, 255, 0.08);
+  box-shadow: inset 0 0 0 calc(1.5 * var(--u)) rgba(255, 255, 255, 0.16);
+  font-size: calc(30 * var(--u));
+  color: var(--c-label-1);
+  overflow: hidden;
+}
+
+.tv-osk-preview-text {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tv-osk-preview-text.is-placeholder {
+  color: var(--c-label-3);
+}
+
+.tv-osk-caret {
+  display: inline-block;
+  width: calc(3 * var(--u));
+  height: calc(30 * var(--u));
+  margin-left: calc(4 * var(--u));
+  border-radius: 2px;
+  background: #5ac8fa;
+  flex-shrink: 0;
+}
+
+.tv-osk-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: calc(10 * var(--u));
+}
+
+.tv-osk-chip {
+  height: calc(46 * var(--u));
+  padding: 0 calc(18 * var(--u));
+  border-radius: var(--r-pill);
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--c-label-2);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.09);
+  transition: scale var(--dur-focus) var(--ease-spring), background-color 140ms var(--ease-out);
+}
+
+.tv-osk-chip.is-focused {
+  background: var(--c-focus);
+  color: var(--c-on-focus);
+  scale: 1.06;
+  box-shadow: var(--elev-focus);
+}
+
+.tv-osk-rows {
+  display: flex;
+  flex-direction: column;
+  gap: calc(10 * var(--u));
+}
+
+.tv-osk-row {
+  display: grid;
+  grid-template-columns: repeat(10, minmax(0, 1fr));
+  gap: calc(10 * var(--u));
+}
+
+.tv-osk-key {
+  height: calc(64 * var(--u));
+  border-radius: calc(14 * var(--u));
+  background: rgba(255, 255, 255, 0.09);
+  color: var(--c-label-1);
+  font-size: calc(28 * var(--u));
+  font-weight: var(--fw-semibold);
+  display: grid;
+  place-items: center;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+  transition: scale var(--dur-focus) var(--ease-spring), background-color 140ms var(--ease-out);
+}
+
+.tv-osk-key.is-focused {
+  background: var(--c-focus);
+  color: var(--c-on-focus);
+  scale: 1.08;
+  box-shadow: var(--elev-focus);
+}
+
+.tv-osk-actions {
+  display: flex;
+  align-items: center;
+  gap: calc(12 * var(--u));
+}
+
+.tv-osk-act {
+  height: calc(62 * var(--u));
+  padding: 0 calc(24 * var(--u));
+  border-radius: calc(16 * var(--u));
+  background: rgba(255, 255, 255, 0.11);
+  color: var(--c-label-1);
+  font-size: calc(24 * var(--u));
+  font-weight: var(--fw-semibold);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: calc(8 * var(--u));
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1);
+  transition: scale var(--dur-focus) var(--ease-spring), background-color 140ms var(--ease-out);
+}
+
+.tv-osk-act.is-space {
+  flex: 1;
+}
+
+.tv-osk-act.is-primary {
+  background: rgba(10, 132, 255, 0.32);
+  color: #ffffff;
+  min-width: calc(160 * var(--u));
+}
+
+.tv-osk-act.is-focused {
+  background: var(--c-focus);
+  color: var(--c-on-focus);
+  scale: 1.05;
+  box-shadow: var(--elev-focus);
+}

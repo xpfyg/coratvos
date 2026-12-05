@@ -2080,24 +2080,56 @@ export class LocalControlServer {
       const storePath = path.join(this.roots.userDataDir, "nas_store.json");
       if (fs.existsSync(storePath)) {
         const raw = JSON.parse(fs.readFileSync(storePath, "utf8")) as {
-          servers?: Array<{ name?: string; baseURL?: string; username?: string; password?: string }>;
+          servers?: Array<{ id?: string; name?: string; baseURL?: string; username?: string; password?: string }>;
           items?: Array<{ files?: Array<{ remoteURL?: string; sizeBytes?: number; serverID?: string }> }>;
         };
-        const srv = raw.servers?.[0];
+        const firstFile = raw.items?.flatMap((it) => it.files || []).find((f) => Boolean(f?.remoteURL));
+        const srv =
+          (firstFile?.serverID ? raw.servers?.find((s) => s.id === firstFile.serverID) : undefined) ??
+          raw.servers?.[0];
         if (srv?.name) nasTarget = srv.name;
-        const firstFile = raw.items?.[0]?.files?.[0];
         if (firstFile?.remoteURL) {
           if (firstFile.remoteURL.startsWith("http")) {
-            const headers: Record<string, string> = { Range: "bytes=0-2097151" };
+            const headers: Record<string, string> = {
+              Range: "bytes=0-8388607",
+              "User-Agent": "Lavf/60.16.100"
+            };
             if (srv?.username || srv?.password) {
               headers.Authorization = `Basic ${Buffer.from(`${srv.username || ""}:${srv.password || ""}`).toString("base64")}`;
             }
-            const t0 = performance.now();
-            const res = await fetch(firstFile.remoteURL, { headers, signal: AbortSignal.timeout(8000) });
-            const buf = await res.arrayBuffer();
-            const sec = Math.max(0.01, (performance.now() - t0) / 1000);
-            if (buf.byteLength > 0) {
-              nasMbps = Number(((buf.byteLength * 8) / sec / 1_000_000).toFixed(1));
+            let res = await fetch(firstFile.remoteURL, {
+              headers,
+              redirect: "manual",
+              signal: AbortSignal.timeout(10_000)
+            });
+            // AList / OpenList 挂载网盘常见 302 跳转：跨源跳转时剥离 WebDAV Basic 认证头避免云端 CDN 拒签
+            if ([301, 302, 303, 307, 308].includes(res.status)) {
+              const loc = res.headers.get("location");
+              if (loc) {
+                const originHost = new URL(firstFile.remoteURL).host;
+                const nextUrl = new URL(loc, firstFile.remoteURL);
+                const nextHeaders: Record<string, string> = {
+                  Range: "bytes=0-8388607",
+                  "User-Agent": "Lavf/60.16.100"
+                };
+                if (nextUrl.host === originHost && headers.Authorization) {
+                  nextHeaders.Authorization = headers.Authorization;
+                }
+                res = await fetch(nextUrl.toString(), {
+                  headers: nextHeaders,
+                  redirect: "follow",
+                  signal: AbortSignal.timeout(10_000)
+                });
+              }
+            }
+            if (res.ok || res.status === 206) {
+              // 响应头返回后再计时，准确测得真实流媒体吞吐带宽（排除网盘 API 首次签名 TTFB 干扰）
+              const tStream = performance.now();
+              const buf = await res.arrayBuffer();
+              const sec = Math.max(0.01, (performance.now() - tStream) / 1000);
+              if (buf.byteLength >= 65536) {
+                nasMbps = Number(((buf.byteLength * 8) / sec / 1_000_000).toFixed(1));
+              }
             }
           } else {
             const filePath = firstFile.remoteURL.replace(/^file:\/\//, "");

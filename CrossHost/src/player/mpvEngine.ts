@@ -49,7 +49,7 @@ export class MpvEngine {
     null;
 
   public isActive = false;
-  public audioPassthrough = true;
+  public audioPassthrough = false;
   public audioDevice = "auto";
   public audioDelayMs = 0;
   public proxyUrl = "";
@@ -610,6 +610,29 @@ export class MpvEngine {
     this.stop();
   }
 
+  private static embedBasicAuthInUrl(rawUrl: string, authHeader?: string): { url: string; extraAuthHeader?: string } {
+    if (!authHeader) return { url: rawUrl };
+    const trimmed = authHeader.trim();
+    if (!/^Basic\s+/i.test(trimmed) || !/^https?:\/\//i.test(rawUrl)) {
+      return { url: rawUrl, extraAuthHeader: trimmed };
+    }
+    try {
+      const parsed = new URL(rawUrl);
+      if (parsed.username || parsed.password) {
+        return { url: rawUrl };
+      }
+      const decoded = Buffer.from(trimmed.replace(/^Basic\s+/i, "").trim(), "base64").toString("utf8");
+      const colonIdx = decoded.indexOf(":");
+      const user = colonIdx >= 0 ? decoded.slice(0, colonIdx) : decoded;
+      const pass = colonIdx >= 0 ? decoded.slice(colonIdx + 1) : "";
+      parsed.username = user;
+      parsed.password = pass;
+      return { url: parsed.toString() };
+    } catch {
+      return { url: rawUrl, extraAuthHeader: trimmed };
+    }
+  }
+
   private async spawnForPlayback(
     url: string,
     authHeader: string | undefined,
@@ -638,12 +661,15 @@ export class MpvEngine {
       this.setPipeWireSinkSuspended(true);
     }
 
+    const isLinux = process.platform === "linux";
+    const resolvedMedia = MpvEngine.embedBasicAuthInUrl(url, authHeader);
     const args = [
       "--keep-open=yes",
+      "--force-window=immediate",
       "--no-border",
       // Linux Wayland/labwc 下不能传 --ontop，否则 mpv 会盖住透明的 CoraOS 播控浮层
       ...(isLinuxTvos ? [] : ["--ontop"]),
-      ...(process.platform === "linux" ? ["--wayland-app-id=coraos-mpv", "--title=CoraOS-MPV-Underlay"] : []),
+      ...(isLinux ? ["--wayland-app-id=coraos-mpv", "--title=CoraOS-MPV-Underlay"] : []),
       ...(isLinuxTvos && (!bounds || bounds.width >= 1200) ? ["--fs=no", "--window-maximized=yes"] : []),
       "--no-osc",
       "--no-osd-bar",
@@ -651,9 +677,13 @@ export class MpvEngine {
       "--input-vo-keyboard=no",
       "--input-cursor=no",
       "--cursor-autohide=always",
-      isVM ? "--hwdec=no" : "--hwdec=auto-safe",
-      isVM ? "--vo=gpu" : "--vo=gpu-next",
-      ...(isVM ? ["--gpu-api=opengl"] : ["--target-colorspace-hint=yes"]),
+      isVM ? "--hwdec=no" : isLinux ? "--hwdec=vaapi" : "--hwdec=auto-safe",
+      isVM || isLinux ? "--vo=gpu" : "--vo=gpu-next",
+      ...(isVM
+        ? ["--gpu-api=opengl"]
+        : isLinux
+          ? ["--gpu-api=opengl", "--gpu-context=wayland"]
+          : ["--target-colorspace-hint=yes"]),
       "--sub-auto=fuzzy",
       "--audio-samplerate=0",
       "--volume=100",
@@ -661,8 +691,12 @@ export class MpvEngine {
       `--audio-device=${this.audioDevice || "auto"}`,
       `--audio-exclusive=${isVM ? "no" : effAudio.exclusive}`,
       `--audio-channels=${isVM ? "auto-safe" : effAudio.channels}`,
+      "--cache=yes",
       `--demuxer-max-bytes=${demuxerMaxMiB}MiB`,
       `--demuxer-max-back-bytes=${demuxerBackMiB}MiB`,
+      "--demuxer-readahead-secs=20",
+      "--stream-buffer-size=4MiB",
+      "--network-timeout=20",
       `--input-ipc-server=${this.socketPath}`
     ];
 
@@ -680,8 +714,8 @@ export class MpvEngine {
     if (!isVM && effAudio.spdif) {
       args.push(`--audio-spdif=${effAudio.spdif}`);
     }
-    if (authHeader) {
-      args.push(`--http-header-fields=Authorization: ${authHeader}`);
+    if (resolvedMedia.extraAuthHeader) {
+      args.push(`--http-header-fields=Authorization: ${resolvedMedia.extraAuthHeader}`);
     }
     if (startSeconds > 1) {
       args.push(`--start=${Math.floor(startSeconds)}`);
@@ -706,7 +740,7 @@ export class MpvEngine {
         args.push(`--http-proxy=${this.proxyUrl}`);
       }
     }
-    args.push(url);
+    args.push(resolvedMedia.url);
 
     const proc = spawn(this.binaryPath!, args, { stdio: ["ignore", "ignore", "pipe"], env: spawnEnv });
     this.proc = proc;
@@ -715,7 +749,12 @@ export class MpvEngine {
       const msg = chunk.toString("utf8");
       if (
         !aoFallbackTriggered &&
-        (msg.includes("No usable substream") || msg.includes("Failed to initialize audio driver"))
+        (msg.includes("No usable substream") ||
+          msg.includes("Failed to initialize audio driver") ||
+          msg.includes("Stream in error state") ||
+          msg.includes("Error during playback") ||
+          msg.includes("no target node available") ||
+          msg.includes("Device or resource busy"))
       ) {
         aoFallbackTriggered = true;
         void (async () => {

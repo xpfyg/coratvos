@@ -214,6 +214,23 @@ export function installKeyboard() {
       }
       return;
     }
+
+    // 焦点停在含可编辑输入框的 TVTextField 上时，物理键盘直接打字/退格/粘贴立即切入原生输入，不再被 Backspace 误判为返回
+    const focusedEl = FocusEngine.getFocusedElement();
+    const childInput = focusedEl?.querySelector<HTMLInputElement | HTMLTextAreaElement>(
+      'input:not([disabled]):not([readonly]):not([type="hidden"]):not([type="button"]):not([type="checkbox"]):not([type="radio"]):not([type="range"]), textarea:not([disabled]):not([readonly])'
+    );
+    if (childInput) {
+      const isDirectTyping =
+        (e.key.length === 1 && e.key !== " " && !e.ctrlKey && !e.metaKey && !e.altKey) ||
+        e.key === "Backspace" ||
+        e.key === "Delete" ||
+        ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "v");
+      if (isDirectTyping) {
+        childInput.focus({ preventScroll: true });
+        return;
+      }
+    }
     if (e.key === "Tab") {
       e.preventDefault();
       InputRouter.dispatch({ type: "ai", action: "toggle" });
