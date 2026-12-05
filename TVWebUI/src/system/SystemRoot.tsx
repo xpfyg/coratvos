@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { AnimatePresence, motion, useMotionValue, useTransform } from "motion/react";
 import type { AppManifest, LaunchParams } from "./apps/types";
 import { SystemProvider, useSystemState } from "./apps/AppManager";
@@ -38,8 +38,11 @@ export const SystemRoot: React.FC<{ systemApps: AppManifest[]; devExternalApps?:
     void hydrateSystemPrefsFromHost();
   }, []);
 
+  const [screensaverActive, setScreensaverActive] = useState(false);
+
   const phase = session.phase;
-  const homeHidden = phase === "open" || phase === "web";
+  const homeHidden = phase === "open" || phase === "web" || screensaverActive;
+  const homeTransitioning = phase === "launching" || phase === "closing";
 
   const progress = useMotionValue(0);
   const homeScale = useTransform(progress, [0, 1], [1, 0.94]);
@@ -75,11 +78,14 @@ export const SystemRoot: React.FC<{ systemApps: AppManifest[]; devExternalApps?:
       <div className="cora-window-canvas" aria-hidden />
       <FallbackVideoSurface />
       <div className="system-root">
-        <motion.div className={`home-layer ${homeHidden ? "is-hidden" : ""}`} style={{ scale: homeScale }}>
+        <motion.div
+          className={`home-layer ${homeHidden ? "is-hidden" : ""} ${homeTransitioning ? "is-transitioning" : ""}`}
+          style={{ scale: homeScale }}
+        >
           <FocusScope id="home">
             <HomeScreen paused={homeHidden} />
           </FocusScope>
-          <motion.div className="home-dim" style={{ opacity: homeDim }} />
+          {phase !== "home" && <motion.div className="home-dim" style={{ opacity: homeDim }} />}
         </motion.div>
 
         {mountedReactEntries.map((entry) => (
@@ -130,10 +136,10 @@ export const SystemRoot: React.FC<{ systemApps: AppManifest[]; devExternalApps?:
             ))}
           </AnimatePresence>
         </div>
-        <CoraSpirit />
+        <CoraSpirit suppressed={screensaverActive} />
         <CoraAgentHUD open={api.aiOpen} onClose={() => api.setAiOpen(false)} />
         <OobeSetupOverlay />
-        <ScreensaverOverlay phase={phase} />
+        <ScreensaverOverlay phase={phase} onActiveChange={setScreensaverActive} />
       </div>
     </SystemProvider>
   );

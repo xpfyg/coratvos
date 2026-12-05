@@ -45,8 +45,12 @@ export interface MemoryProfile {
 const VM_SIGNATURE_RE =
   /vmware|virtualbox|vbox|qemu|kvm|bochs|microsoft corporation|hyper-v|parallels|utm|xen|virtio|bhyve|innotek/i;
 
+const LOW_POWER_LINUX_CPU_RE =
+  /\b(N95|N97|N100|N150|N200|N300|N305|Celeron|Pentium|Atom|J4125|N5095|N5105|N6005)\b/i;
+
 let cachedVmInfo: VirtualMachineInfo | null = null;
 let cachedMemoryProfile: MemoryProfile | null = null;
+let cachedLowPowerLinuxGpu: boolean | null = null;
 
 /**
  * Detect whether CoraOS is running inside a virtual machine (VMware / VirtualBox / QEMU / Hyper-V / Parallels / UTM).
@@ -133,7 +137,7 @@ export function detectMemoryProfile(): MemoryProfile {
       suspendedIdleTtlMs: 60_000,
       evictSuspendedOnNativePlay: true,
       previewMaxWidth: 320,
-      gpuMemMb: 256,
+      gpuMemMb: 768,
       rendererProcessLimit: 2,
       v8MaxOldSpaceMb: 384,
       diskCacheSizeMb: 64,
@@ -152,7 +156,7 @@ export function detectMemoryProfile(): MemoryProfile {
       suspendedIdleTtlMs: 3 * 60_000,
       evictSuspendedOnNativePlay: true,
       previewMaxWidth: 400,
-      gpuMemMb: 512,
+      gpuMemMb: 1536,
       rendererProcessLimit: 4,
       v8MaxOldSpaceMb: 512,
       diskCacheSizeMb: 128,
@@ -171,7 +175,7 @@ export function detectMemoryProfile(): MemoryProfile {
       suspendedIdleTtlMs: 0,
       evictSuspendedOnNativePlay: false,
       previewMaxWidth: 480,
-      gpuMemMb: 1024,
+      gpuMemMb: 2048,
       rendererProcessLimit: 8,
       v8MaxOldSpaceMb: 1024,
       diskCacheSizeMb: 256,
@@ -187,11 +191,35 @@ export function detectMemoryProfile(): MemoryProfile {
   return cachedMemoryProfile;
 }
 
+export function detectLowPowerLinuxGpu(): boolean {
+  if (cachedLowPowerLinuxGpu !== null) return cachedLowPowerLinuxGpu;
+  if (process.platform !== "linux") {
+    cachedLowPowerLinuxGpu = false;
+    return false;
+  }
+  if (process.arch === "arm64" && detectMemoryProfile().totalMB <= 8704) {
+    cachedLowPowerLinuxGpu = true;
+    return true;
+  }
+  try {
+    const cpuinfo = fs.readFileSync("/proc/cpuinfo", "utf8");
+    const modelLine = cpuinfo.match(/^model name\s*:\s*(.+)$/im)?.[1] || "";
+    if (modelLine && LOW_POWER_LINUX_CPU_RE.test(modelLine)) {
+      cachedLowPowerLinuxGpu = true;
+      return true;
+    }
+  } catch {
+    /* ignore unreadable /proc/cpuinfo */
+  }
+  cachedLowPowerLinuxGpu = false;
+  return false;
+}
+
 export function isLowFxGraphicsMode(): boolean {
   const override = String(process.env.CORA_LOW_FX || "").trim();
   if (override === "1" || override.toLowerCase() === "true") return true;
   if (override === "0" || override.toLowerCase() === "false") return false;
-  return detectVirtualMachine().isVM || detectMemoryProfile().lowFxDefault;
+  return detectVirtualMachine().isVM || detectMemoryProfile().lowFxDefault || detectLowPowerLinuxGpu();
 }
 
 export type HostFetchFn = (url: string, init?: RequestInit) => Promise<Response>;

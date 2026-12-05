@@ -23,8 +23,16 @@
   object-position: center 20%;
 }
 .nas-backdrop.is-poster {
-  filter: blur(calc(40 * var(--u))) saturate(140%);
-  opacity: 0.6;
+  width: 26%;
+  height: 20%;
+  transform: scale(4);
+  transform-origin: top right;
+  filter: blur(calc(10 * var(--u))) saturate(135%);
+  opacity: 0.58;
+}
+html.cora-low-fx .nas-backdrop.is-poster {
+  filter: none;
+  opacity: 0.34;
 }
 .nas-scrim {
   position: absolute;

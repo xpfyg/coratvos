@@ -154,12 +154,22 @@ const COSMOS_SCENE_IMAGE = svgData(`<svg xmlns="http://www.w3.org/2000/svg" view
   </g>
 </svg>`);
 
-export const ScreensaverOverlay: React.FC<{ phase: SystemPhase }> = ({ phase }) => {
+export const ScreensaverOverlay: React.FC<{ phase: SystemPhase; onActiveChange?: (active: boolean) => void }> = ({
+  phase,
+  onActiveChange
+}) => {
   const [prefs, setPrefs] = useSystemPrefs();
   const { isPro } = useCommercialEntitlement();
   const { t } = useI18n();
   const audio = useAudioSession();
   const [active, setActive] = useState(false);
+
+  useEffect(() => {
+    onActiveChange?.(active);
+    return () => {
+      if (active) onActiveChange?.(false);
+    };
+  }, [active, onActiveChange]);
   const [now, setNow] = useState(() => new Date());
   const [orbitIdx, setOrbitIdx] = useState(0);
   const [sceneIdx, setSceneIdx] = useState(0);

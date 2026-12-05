@@ -24,8 +24,11 @@
   width: 100%;
   height: 100%;
   object-fit: cover;
-  animation: tvss-kenburns 28s ease-in-out infinite alternate;
-  will-change: transform;
+  animation: tvss-kenburns 22s cubic-bezier(0.22, 0.61, 0.36, 1) forwards;
+}
+
+html.cora-low-fx .tv-ss-backdrop-media {
+  animation: none !important;
 }
 
 @keyframes tvss-kenburns {

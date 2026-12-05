@@ -20,7 +20,13 @@ import { DisplayBridge } from "./system/displayBridge";
 import { createHostSafeStorage } from "./system/hostSafeStorage";
 import { detectCoraHostRole, OSBridge } from "./system/osBridge";
 import { applyOtaUpdate, checkOtaUpdate, getOtaProgress, readClientPackageVersion } from "./system/otaUpdater";
-import { detectMemoryProfile, detectVirtualMachine, isLowFxGraphicsMode, setHostFetchImpl } from "./system/runtimeEnv";
+import {
+  detectLowPowerLinuxGpu,
+  detectMemoryProfile,
+  detectVirtualMachine,
+  isLowFxGraphicsMode,
+  setHostFetchImpl
+} from "./system/runtimeEnv";
 import { sysLog } from "./system/systemLogger";
 import { testAIConnection } from "./ai/llmClient";
 import {
@@ -170,6 +176,18 @@ class CrossHostApp {
       extraAppsRoot: userAppsDir,
       userDataDir
     });
+    this.controlServer.artworkOptimizer = (buf) => {
+      try {
+        const img = nativeImage.createFromBuffer(buf);
+        if (img.isEmpty()) return null;
+        const size = img.getSize();
+        const resized = size.width > 1920 ? img.resize({ width: 1920, quality: "good" }) : img;
+        const out = resized.toJPEG(82);
+        return out.length > 0 && out.length < buf.byteLength ? out : null;
+      } catch {
+        return null;
+      }
+    };
     setHostFetchImpl((url, init) => session.defaultSession.fetch(url, init));
     const hostSafeStorage = createHostSafeStorage(safeStorage, userDataDir);
     this.controlServer.pluginHost.setElectronBridge({
@@ -771,7 +789,9 @@ class CrossHostApp {
     const lowFxMode = isLowFxGraphicsMode();
     const vmInfo = detectVirtualMachine();
     if (vmInfo.isVM) {
-      sysLog.info("Graphics", `检测到虚拟机环境 (${vmInfo.vendor || "VM"})，自动启用 OpenGL 流畅渲染与低开销毛玻璃模式`);
+      sysLog.info("Graphics", `检测到虚拟机环境 (${vmInfo.vendor || "VM"})，自动启用 OpenGL 流畅渲染与零回读合成管线`);
+    } else if (detectLowPowerLinuxGpu() && lowFxMode) {
+      sysLog.info("Graphics", "检测到低功耗核显平台，自动启用 4K 零帧缓冲回读流畅合成管线");
     }
 
     const isLinuxTvos = isTVOS && process.platform === "linux";
@@ -1783,6 +1803,7 @@ if (process.platform === "linux") {
   } else {
     // 开启 VA-API 硬件视频解码与 HEVC/H.265 平台解码支持，让腾讯视频 SuperPlayer / MSE 4K 走 Intel/AMD 核显硬解；
     // 默认走成熟稳定的 EGL/OpenGL 合成，并禁用 WaylandLinuxDrmSyncobj 以消除 Intel i915 + wlroots/labwc 显式同步围栏竞争导致的画面撕裂
+    app.commandLine.appendSwitch("num-raster-threads", "4");
     app.commandLine.appendSwitch("enable-accelerated-video-decode");
     const enableVulkan = process.env.CORA_ENABLE_VULKAN === "1";
     const features = [

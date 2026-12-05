@@ -104,9 +104,7 @@
   position: fixed;
   inset: 0;
   z-index: 70;
-  background: rgba(4, 6, 12, 0.48);
-  backdrop-filter: blur(calc(18 * var(--u)));
-  -webkit-backdrop-filter: blur(calc(18 * var(--u)));
+  background: radial-gradient(circle at 82% 40%, rgba(6, 8, 14, 0.36), rgba(3, 4, 8, 0.68));
 }
 
 .cc-panel {

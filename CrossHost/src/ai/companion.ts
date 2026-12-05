@@ -105,7 +105,7 @@ export class CompanionEngine {
 
   public start() {
     if (this.timer) return;
-    this.timer = setInterval(() => void this.tick(), 1000);
+    this.timer = setInterval(() => void this.tick(), 3000);
   }
 
   public stop() {

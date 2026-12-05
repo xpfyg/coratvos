@@ -176,7 +176,7 @@ export class MdnsResponder {
     if (this.watcher) clearInterval(this.watcher);
     this.watcher = setInterval(() => {
       void this.pollNetwork();
-    }, 2000);
+    }, 8000);
   }
 
   public stop() {

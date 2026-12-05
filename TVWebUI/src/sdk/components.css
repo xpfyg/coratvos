@@ -134,8 +134,6 @@
   overflow: hidden;
   background: linear-gradient(160deg, #1d1e25, #111116);
   box-shadow: var(--elev-rest);
-  transform: perspective(calc(900 * var(--u))) rotateX(calc(var(--ty, 0) * -0.7 * var(--tilt-max)))
-    rotateY(calc(var(--tx, 0) * 0.7 * var(--tilt-max)));
   transition:
     scale var(--dur-focus) var(--ease-spring),
     box-shadow var(--dur-focus) var(--ease-out);
@@ -169,6 +167,8 @@
 .tv-poster.is-focused .tv-poster-art {
   scale: var(--focus-scale);
   box-shadow: var(--elev-focus);
+  transform: perspective(calc(900 * var(--u))) rotateX(calc(var(--ty, 0) * -0.7 * var(--tilt-max)))
+    rotateY(calc(var(--tx, 0) * 0.7 * var(--tilt-max)));
 }
 .tv-poster-badge {
   position: absolute;
@@ -176,9 +176,8 @@
   left: var(--s-1);
   padding: calc(2 * var(--u)) calc(10 * var(--u));
   border-radius: calc(8 * var(--u));
-  background: rgba(0, 0, 0, 0.55);
-  backdrop-filter: blur(calc(12 * var(--u)));
-  -webkit-backdrop-filter: blur(calc(12 * var(--u)));
+  background: rgba(8, 10, 16, 0.78);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14);
   font-weight: var(--fw-semibold);
 }
 .tv-poster-progress,

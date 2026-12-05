@@ -285,6 +285,7 @@ export class LocalControlServer {
   public aiHandlers?: AIRouteHandlers;
   public companionHandlers?: CompanionRouteHandlers;
   public cloudHandlers?: CloudRouteHandlers;
+  public artworkOptimizer?: (buf: Buffer, mime: string, ext: string) => Buffer | null;
 
   constructor(private readonly roots: ServerRoots) {
     fs.mkdirSync(this.roots.userDataDir, { recursive: true });
@@ -1759,13 +1760,30 @@ export class LocalControlServer {
     const hash = crypto.createHash("sha256").update(rawUrl).digest("hex");
     const cacheFile = path.join(this.artworkCacheDir, `${hash}${ext}`);
 
-    if (fs.existsSync(cacheFile) && fs.statSync(cacheFile).size > 0) {
-      res.writeHead(200, {
-        "Content-Type": fallbackMime,
-        "Cache-Control": "public, max-age=31536000, immutable"
-      });
-      fs.createReadStream(cacheFile).pipe(res);
-      return;
+    const isOpaqueJpeg = (ext === ".jpg" || ext === ".jpeg") && fallbackMime === "image/jpeg";
+    if (fs.existsSync(cacheFile)) {
+      const stat = fs.statSync(cacheFile);
+      if (stat.size > 0) {
+        if (isOpaqueJpeg && stat.size > 900 * 1024 && this.artworkOptimizer) {
+          try {
+            const rawBuf = fs.readFileSync(cacheFile);
+            const optimized = this.artworkOptimizer(rawBuf, fallbackMime, ext);
+            if (optimized && optimized.length > 0 && optimized.length < rawBuf.length) {
+              const tmpFile = `${cacheFile}.opt.${process.pid}.${Date.now()}`;
+              fs.writeFileSync(tmpFile, optimized);
+              fs.renameSync(tmpFile, cacheFile);
+            }
+          } catch {
+            /* keep existing cached artwork if optimization fails */
+          }
+        }
+        res.writeHead(200, {
+          "Content-Type": fallbackMime,
+          "Cache-Control": "public, max-age=31536000, immutable"
+        });
+        fs.createReadStream(cacheFile).pipe(res);
+        return;
+      }
     }
 
     let pending = this.inFlightArtwork.get(rawUrl);
@@ -1777,8 +1795,25 @@ export class LocalControlServer {
           if (!upstream.ok) return null;
           const ct = upstream.headers.get("content-type")?.split(";")[0].trim().toLowerCase() || "";
           const mime = ct.startsWith("image/") ? ct : fallbackMime;
-          const buf = Buffer.from(await upstream.arrayBuffer());
+          let buf: Buffer = Buffer.from(await upstream.arrayBuffer());
           if (buf.length === 0) return null;
+          if (
+            this.artworkOptimizer &&
+            ext !== ".png" &&
+            ext !== ".webp" &&
+            mime !== "image/png" &&
+            mime !== "image/webp" &&
+            buf.byteLength > 450 * 1024
+          ) {
+            try {
+              const optimized = this.artworkOptimizer(buf, mime, ext);
+              if (optimized && optimized.length > 0 && optimized.length < buf.length) {
+                buf = optimized;
+              }
+            } catch {
+              /* fall back to original buffer */
+            }
+          }
           const tmpFile = `${cacheFile}.tmp.${process.pid}.${Date.now()}`;
           fs.writeFileSync(tmpFile, buf);
           fs.renameSync(tmpFile, cacheFile);

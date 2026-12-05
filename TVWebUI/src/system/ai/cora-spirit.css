@@ -50,8 +50,17 @@
   width: var(--size);
   height: var(--size);
   flex-shrink: 0;
-  animation: cora-float 5.2s ease-in-out infinite;
-  transition: filter 600ms var(--ease-out);
+  transition: opacity 420ms var(--ease-out);
+}
+
+/* 仅在活跃交互/情绪态驱动纯合成层浮动与流光旋转，静置与打盹严格保持 0 FPS */
+.cora-orb[data-mood="thinking"],
+.cora-orb[data-mood="talking"],
+.cora-orb[data-mood="happy"],
+.cora-orb[data-mood="curious"],
+.cora-orb[data-mood="surprised"],
+.cora-orb[data-mood="peek"] {
+  animation: cora-float 4.8s ease-in-out infinite;
 }
 
 @keyframes cora-float {
@@ -68,10 +77,11 @@
   position: absolute;
   inset: -45%;
   border-radius: 50%;
-  background: conic-gradient(from var(--cora-angle, 0deg), #ff6ec4, #b26bff, #5b8cff, #37e2d5, #ffd36e, #ff6ec4);
-  filter: blur(calc(26 * var(--u)));
-  opacity: calc(0.38 + var(--amp) * 0.45);
-  animation: cora-spin calc(var(--spin) * 1.4) linear infinite;
+  background:
+    radial-gradient(circle at 32% 30%, rgba(255, 110, 196, 0.52), transparent 62%),
+    radial-gradient(circle at 70% 68%, rgba(55, 226, 213, 0.46), transparent 62%),
+    radial-gradient(circle at 50% 50%, rgba(178, 107, 255, 0.42), transparent 72%);
+  opacity: calc(0.45 + var(--amp) * 0.45);
   transition: opacity 300ms var(--ease-out);
 }
 
@@ -83,46 +93,39 @@
   scale: calc(1 + var(--amp) * 0.12);
   box-shadow:
     inset 0 0 calc(14 * var(--u)) rgba(255, 255, 255, 0.35),
-    0 0 calc(22 * var(--u)) rgba(178, 107, 255, 0.55);
+    0 0 calc(20 * var(--u)) rgba(178, 107, 255, 0.48);
   transition: scale 90ms linear;
-}
-
-@keyframes cora-morph {
-  0%,
-  100% {
-    border-radius: 46% 54% 58% 42% / 48% 42% 58% 52%;
-  }
-  25% {
-    border-radius: 56% 44% 46% 54% / 52% 58% 42% 48%;
-  }
-  50% {
-    border-radius: 42% 58% 54% 46% / 58% 46% 54% 42%;
-  }
-  75% {
-    border-radius: 52% 48% 42% 58% / 44% 54% 46% 56%;
-  }
 }
 
 .cora-orb-swirl {
   position: absolute;
   inset: -35%;
-  background: conic-gradient(from 0deg, #ff6ec4, #b26bff, #5b8cff, #37e2d5, #ffd36e, #ff7a59, #ff6ec4);
-  filter: blur(calc(8 * var(--u)));
+  background:
+    radial-gradient(circle at 35% 30%, rgba(255, 211, 110, 0.85), transparent 55%),
+    radial-gradient(circle at 70% 70%, rgba(55, 226, 213, 0.85), transparent 58%),
+    linear-gradient(135deg, #ff6ec4 0%, #b26bff 48%, #5b8cff 100%);
+}
+
+.cora-orb[data-mood="thinking"] .cora-orb-swirl,
+.cora-orb[data-mood="talking"] .cora-orb-swirl,
+.cora-orb[data-mood="happy"] .cora-orb-swirl,
+.cora-orb[data-mood="curious"] .cora-orb-swirl,
+.cora-orb[data-mood="surprised"] .cora-orb-swirl,
+.cora-orb[data-mood="peek"] .cora-orb-swirl {
   animation: cora-rotate var(--spin) linear infinite;
 }
 
 @keyframes cora-rotate {
   to {
-    rotate: 360deg;
+    transform: rotate(360deg);
   }
 }
 
 .cora-orb-core {
   position: absolute;
-  inset: 18%;
+  inset: 14%;
   border-radius: 50%;
-  background: radial-gradient(circle at 50% 50%, rgba(255, 255, 255, 0.55), rgba(255, 255, 255, 0) 70%);
-  filter: blur(calc(6 * var(--u)));
+  background: radial-gradient(circle at 50% 50%, rgba(255, 255, 255, 0.52), rgba(255, 255, 255, 0) 68%);
 }
 
 .cora-orb-sheen {
@@ -132,8 +135,7 @@
   width: 42%;
   height: 26%;
   border-radius: 50%;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.75), rgba(255, 255, 255, 0));
-  filter: blur(calc(2 * var(--u)));
+  background: radial-gradient(ellipse 65% 65% at 50% 35%, rgba(255, 255, 255, 0.72), rgba(255, 255, 255, 0) 72%);
   opacity: 0.7;
 }
 
@@ -159,12 +161,18 @@
   background: #fff;
   box-shadow: 0 0 calc(8 * var(--u)) rgba(255, 255, 255, 0.95);
   transform-origin: center;
-  animation: cora-blink 5.4s infinite;
   transition:
     height 260ms var(--ease-spring),
     width 260ms var(--ease-spring),
     border-radius 260ms var(--ease-out),
     background-color 200ms;
+}
+
+.cora-orb[data-mood="thinking"] .cora-eye,
+.cora-orb[data-mood="talking"] .cora-eye,
+.cora-orb[data-mood="curious"] .cora-eye,
+.cora-orb[data-mood="peek"] .cora-eye {
+  animation: cora-blink 5.4s infinite;
 }
 
 .cora-eye.is-right {
@@ -248,11 +256,9 @@
   height: calc(var(--eye-h) * 0.85);
 }
 
-/* 打盹：眯成一条线，光变暗、浮动变慢 */
+/* 打盹：眯成一条线，柔和降暗、严格静息 0 FPS */
 .cora-orb[data-mood="sleepy"] {
-  --spin: 16s;
-  filter: saturate(0.6) brightness(0.8);
-  animation-duration: 8s;
+  opacity: 0.72;
 }
 .cora-orb[data-mood="sleepy"] .cora-eye {
   height: calc(3 * var(--u));
@@ -268,8 +274,7 @@
   right: -12%;
   font-size: calc(22 * var(--u));
   font-weight: 700;
-  color: rgba(255, 255, 255, 0.75);
-  animation: cora-zzz 2.8s ease-in-out infinite;
+  color: rgba(255, 255, 255, 0.65);
 }
 
 @keyframes cora-zzz {

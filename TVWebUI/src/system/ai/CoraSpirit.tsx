@@ -22,7 +22,7 @@ const HESITATE_WINDOW_MS = 25_000;
 const HESITATE_MIN_MOVES = 8;
 const HESITATE_COOLDOWN_MS = 4 * 60_000;
 
-export const CoraSpirit: React.FC = () => {
+export const CoraSpirit: React.FC<{ suppressed?: boolean }> = ({ suppressed = false }) => {
   const { phase, activeApp, aiOpen } = useSystem();
   const rootRef = useRef<HTMLDivElement | null>(null);
   const orbRef = useRef<HTMLDivElement | null>(null);
@@ -96,16 +96,26 @@ export const CoraSpirit: React.FC = () => {
     return FocusEngine.subscribe(follow);
   }, [lookAt]);
 
-  // 空闲时偶尔环顾四周
+  // 空闲短窗口内偶尔环顾四周；超过 45 秒无操作后保持平静平视，避免持续唤醒合成器
   useEffect(() => {
+    if (suppressed) return;
     const id = window.setInterval(() => {
-      if (performance.now() - FocusEngine.lastInputTs < 6000) return;
+      const idleMs = performance.now() - FocusEngine.lastInputTs;
+      if (idleMs < 6000) return;
+      if (idleMs > 45_000) {
+        const orb = orbRef.current;
+        if (orb && (orb.style.getPropertyValue("--look-x") !== "0" || orb.style.getPropertyValue("--look-y") !== "0.06")) {
+          orb.style.setProperty("--look-x", "0");
+          orb.style.setProperty("--look-y", "0.06");
+        }
+        return;
+      }
       const w = window.innerWidth;
       const h = window.innerHeight;
       lookAt(Math.random() * w, h * (0.3 + Math.random() * 0.6));
-    }, 7000);
+    }, 8000);
     return () => window.clearInterval(id);
-  }, [lookAt]);
+  }, [lookAt, suppressed]);
 
   // 打盹：深夜，或长时间无人操作
   const [drowsy, setDrowsy] = useState(false);
@@ -196,8 +206,8 @@ export const CoraSpirit: React.FC = () => {
           ? "sleepy"
           : "idle";
 
-  // 仅在桌面常驻；其他场景只有搭话时探出来
-  const visible = !aiOpen && (onHome || !!line || speaking);
+  // 仅在桌面常驻；其他场景只有搭话时探出来；屏保激活时完全退避
+  const visible = !suppressed && !aiOpen && (onHome || !!line || speaking);
 
   return (
     <AnimatePresence>
@@ -217,9 +227,9 @@ export const CoraSpirit: React.FC = () => {
               <motion.div
                 key={line.id}
                 className="cora-spirit-bubble"
-                initial={{ opacity: 0, x: 18, scale: 0.92, filter: "blur(6px)" }}
-                animate={{ opacity: 1, x: 0, scale: 1, filter: "blur(0px)" }}
-                exit={{ opacity: 0, x: 10, scale: 0.96, filter: "blur(6px)" }}
+                initial={{ opacity: 0, x: 18, scale: 0.92 }}
+                animate={{ opacity: 1, x: 0, scale: 1 }}
+                exit={{ opacity: 0, x: 10, scale: 0.96 }}
                 transition={{ type: "spring", stiffness: 300, damping: 28 }}
               >
                 {line.text}
