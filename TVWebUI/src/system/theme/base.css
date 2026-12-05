@@ -32,6 +32,14 @@ body,
   cursor: default;
 }
 
+/* TVOS 客厅模式与遥控器导航态彻底隐藏鼠标指针 */
+html.cora-tvos,
+html.cora-tvos *,
+html.cora-cursor-hidden,
+html.cora-cursor-hidden * {
+  cursor: none !important;
+}
+
 button {
   font: inherit;
   color: inherit;

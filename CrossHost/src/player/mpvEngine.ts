@@ -650,6 +650,7 @@ export class MpvEngine {
       "--no-input-default-bindings",
       "--input-vo-keyboard=no",
       "--input-cursor=no",
+      "--cursor-autohide=always",
       isVM ? "--hwdec=no" : "--hwdec=auto-safe",
       isVM ? "--vo=gpu" : "--vo=gpu-next",
       ...(isVM ? ["--gpu-api=opengl"] : ["--target-colorspace-hint=yes"]),

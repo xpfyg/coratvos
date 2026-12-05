@@ -29,6 +29,21 @@ export LANG="${LANG:-zh_CN.UTF-8}"
 export XDG_SESSION_TYPE=wayland
 export ELECTRON_OZONE_PLATFORM_HINT=wayland
 
+# TVOS kiosk: install a 1x1 fully transparent XCursor theme so composite USB keyboard/remote dongles
+# never leave a white mouse pointer sitting in the center of the TV (override with CORA_SHOW_CURSOR=1)
+if [[ "${CORA_SHOW_CURSOR:-0}" != "1" ]]; then
+  BLANK_CURSOR_DIR="${XDG_RUNTIME_DIR}/coraos-icons/CoraBlank/cursors"
+  mkdir -p "$BLANK_CURSOR_DIR"
+  if [[ ! -s "${BLANK_CURSOR_DIR}/default" ]]; then
+    printf '%s' 'WGN1chAAAAAAAAEAAQAAAAIA/f8YAAAAHAAAACQAAAACAP3/GAAAAAEAAAABAAAAAQAAAAAAAAAAAAAAMgAAAAAAAAA=' | base64 -d > "${BLANK_CURSOR_DIR}/default" 2>/dev/null || true
+    for cname in left_ptr arrow top_left_arrow hand1 hand2 pointer pointing_hand xterm ibeam text watch wait progress left_ptr_watch crosshair fleur grab grabbing not-allowed circle; do
+      ln -sf default "${BLANK_CURSOR_DIR}/${cname}" 2>/dev/null || true
+    done
+  fi
+  export XCURSOR_PATH="${XDG_RUNTIME_DIR}/coraos-icons:${XCURSOR_PATH:-/usr/share/icons}"
+  export XCURSOR_THEME="CoraBlank"
+fi
+
 # Unblock wireless & Bluetooth radios that some mini-PCs ship soft-blocked on first boot
 if command -v rfkill >/dev/null 2>&1; then
   rfkill unblock wifi bluetooth 2>/dev/null || true

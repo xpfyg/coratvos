@@ -38,6 +38,43 @@ export const SystemRoot: React.FC<{ systemApps: AppManifest[]; devExternalApps?:
     void hydrateSystemPrefsFromHost();
   }, []);
 
+  // 电视/桌面智能光标管理：遥控器与键盘导航时立即隐藏指针；普通桌面窗口仅在真实鼠标移动时短暂显露
+  useEffect(() => {
+    const root = document.documentElement;
+    if (!root) return;
+    if (root.classList.contains("cora-tvos")) return;
+    root.classList.add("cora-cursor-hidden");
+    let hideTimer = 0;
+    let lastX = -1;
+    let lastY = -1;
+    const hide = () => {
+      if (hideTimer) window.clearTimeout(hideTimer);
+      hideTimer = 0;
+      root.classList.add("cora-cursor-hidden");
+    };
+    const onPointerMove = (e: MouseEvent) => {
+      if (lastX < 0) {
+        lastX = e.clientX;
+        lastY = e.clientY;
+        return;
+      }
+      if (Math.hypot(e.clientX - lastX, e.clientY - lastY) < 8) return;
+      lastX = e.clientX;
+      lastY = e.clientY;
+      root.classList.remove("cora-cursor-hidden");
+      if (hideTimer) window.clearTimeout(hideTimer);
+      hideTimer = window.setTimeout(hide, 2500);
+    };
+    window.addEventListener("mousemove", onPointerMove, { passive: true });
+    window.addEventListener("keydown", hide, { passive: true });
+    return () => {
+      if (hideTimer) window.clearTimeout(hideTimer);
+      window.removeEventListener("mousemove", onPointerMove);
+      window.removeEventListener("keydown", hide);
+      root.classList.remove("cora-cursor-hidden");
+    };
+  }, []);
+
   const [screensaverActive, setScreensaverActive] = useState(false);
 
   const phase = session.phase;

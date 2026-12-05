@@ -231,6 +231,11 @@ export class ChannelViewManager {
       } catch {
         /* ignore */
       }
+      const tvosHideCursor =
+        (process.argv.includes("--tvos") || process.env.CORA_TVOS === "1") && process.env.CORA_SHOW_CURSOR !== "1";
+      if (tvosHideCursor) {
+        void wc.insertCSS("html, body, * { cursor: none !important; }").catch(() => {});
+      }
       void this.injectAdapters(view, entry.channel);
     });
 

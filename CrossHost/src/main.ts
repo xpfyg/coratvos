@@ -816,7 +816,10 @@ class CrossHostApp {
       title: "CoraOS",
       webPreferences: {
         preload: path.join(__dirname, "preload-shell.js"),
-        ...(lowFxMode ? { additionalArguments: ["--cora-low-fx=1"] } : {}),
+        additionalArguments: [
+          ...(lowFxMode ? ["--cora-low-fx=1"] : []),
+          ...(isTVOS && process.env.CORA_SHOW_CURSOR !== "1" ? ["--cora-tvos=1"] : [])
+        ],
         contextIsolation: true,
         nodeIntegration: false,
         sandbox: false

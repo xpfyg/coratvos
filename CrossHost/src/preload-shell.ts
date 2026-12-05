@@ -1,12 +1,14 @@
 import { contextBridge, ipcRenderer } from "electron";
 
 const isLowFxMode = process.argv.includes("--cora-low-fx=1");
-if (isLowFxMode) {
-  const applyLowFx = () => {
-    document.documentElement?.classList.add("cora-low-fx");
+const isTVOSMode = process.argv.includes("--cora-tvos=1");
+if (isLowFxMode || isTVOSMode) {
+  const applyHostClasses = () => {
+    if (isLowFxMode) document.documentElement?.classList.add("cora-low-fx");
+    if (isTVOSMode) document.documentElement?.classList.add("cora-tvos");
   };
-  if (document.documentElement) applyLowFx();
-  window.addEventListener("DOMContentLoaded", applyLowFx, { once: true });
+  if (document.documentElement) applyHostClasses();
+  window.addEventListener("DOMContentLoaded", applyHostClasses, { once: true });
 }
 
 function subscribe<T>(channel: string, fn: (payload: T) => void): () => void {
@@ -17,6 +19,7 @@ function subscribe<T>(channel: string, fn: (payload: T) => void): () => void {
 
 contextBridge.exposeInMainWorld("coraHost", {
   isLowFxMode,
+  isTVOSMode,
   postMessage(msg: Record<string, unknown>) {
     ipcRenderer.send("cora:shell-msg", msg);
   },
