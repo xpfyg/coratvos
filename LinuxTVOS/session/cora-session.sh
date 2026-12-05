@@ -168,6 +168,8 @@ if [[ "\$RC" -ne 0 && "\$ELAPSED" -lt 8 ]]; then
 else
   rm -f "\$STREAK_FILE"
 fi
+# Ensure labwc exits cleanly when Electron exits so systemd restart never stalls on orphaned DRM master
+labwc -e 2>/dev/null || pkill -u "\$(id -u)" -x labwc 2>/dev/null || true
 exit "\$RC"
 EOF
 chmod +x "$HOST_WRAPPER"
@@ -201,6 +203,8 @@ if [[ "$USE_GAMESCOPE" -eq 1 ]] && command -v gamescope >/dev/null 2>&1 && comma
   fi
   exit "$RC"
 elif command -v labwc >/dev/null 2>&1; then
+  # Clear any orphaned labwc from an abandoned PAM session scope before claiming DRM master
+  pkill -u "$MY_UID" -x labwc 2>/dev/null || true
   # Allow software rendering fallback when booted with nomodeset or on GPUs lacking hardware EGL
   if grep -qw "nomodeset" /proc/cmdline 2>/dev/null; then
     export WLR_RENDERER_ALLOW_SOFTWARE=1

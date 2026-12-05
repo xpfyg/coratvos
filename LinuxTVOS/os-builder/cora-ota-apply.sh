@@ -226,8 +226,13 @@ if mountpoint -q /data 2>/dev/null; then
   mv "$STAGING" "$OVERLAY_DIR"
   sync
 
-  if systemctl is-active --quiet cora-os.service 2>/dev/null; then
-    nohup bash -c 'sleep 1.5 && systemctl restart cora-os.service' >/dev/null 2>&1 &
+  if systemctl is-active --quiet cora-os.service 2>/dev/null || pgrep -x labwc >/dev/null 2>&1; then
+    RESTART_CMD='sleep 1.2; systemctl stop cora-os.service 2>/dev/null || true; pkill -x coraos 2>/dev/null || true; pkill -x labwc 2>/dev/null || true; sleep 0.6; systemctl start cora-os.service'
+    if command -v systemd-run >/dev/null 2>&1; then
+      systemd-run --quiet --unit="cora-ota-restart-$(date +%s)" bash -c "$RESTART_CMD" >/dev/null 2>&1 || nohup bash -c "$RESTART_CMD" >/dev/null 2>&1 &
+    else
+      nohup bash -c "$RESTART_CMD" >/dev/null 2>&1 &
+    fi
   fi
   echo "OK: hot-overlay upgraded ${PKG_NAME} -> ${PKG_VER:-latest} (/data/coraos-app)"
   exit 0
@@ -258,8 +263,13 @@ fi
 
 sync
 
-if systemctl is-active --quiet cora-os.service 2>/dev/null; then
-  nohup bash -c 'sleep 1.5 && systemctl restart cora-os.service' >/dev/null 2>&1 &
+if systemctl is-active --quiet cora-os.service 2>/dev/null || pgrep -x labwc >/dev/null 2>&1; then
+  RESTART_CMD='sleep 1.2; systemctl stop cora-os.service 2>/dev/null || true; pkill -x coraos 2>/dev/null || true; pkill -x labwc 2>/dev/null || true; sleep 0.6; systemctl start cora-os.service'
+  if command -v systemd-run >/dev/null 2>&1; then
+    systemd-run --quiet --unit="cora-ota-restart-$(date +%s)" bash -c "$RESTART_CMD" >/dev/null 2>&1 || nohup bash -c "$RESTART_CMD" >/dev/null 2>&1 &
+  else
+    nohup bash -c "$RESTART_CMD" >/dev/null 2>&1 &
+  fi
 fi
 
 echo "OK: upgraded ${PKG_NAME} -> ${PKG_VER:-latest}"
