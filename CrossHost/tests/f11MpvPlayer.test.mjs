@@ -1009,6 +1009,15 @@ setInterval(() => {}, 1000);
       path.join(tmpSrc, "libavcodec", "dovi_rpudec.c"),
       `int ff_dovi_rpu_parse(DOVIContext *s, const uint8_t *rpu, size_t rpu_size, int err_recognition)
 {
+    if (1) {
+        /* Strip trailing padding bytes */
+        while (rpu_size && rpu[rpu_size - 1] == 0)
+            rpu_size--;
+    }
+
+    if (!rpu_size || rpu[rpu_size - 1] != 0x80)
+        return AVERROR_INVALIDDATA;
+
     if (profile == 5 && use_nlq) {
         ff_dovi_ctx_unref(s);
         return AVERROR_INVALIDDATA;
@@ -1072,6 +1081,8 @@ setInterval(() => {}, 1000);
 
     const rpuDecC = fs.readFileSync(path.join(tmpSrc, "libavcodec", "dovi_rpudec.c"), "utf8");
     assert.ok(rpuDecC.includes("static void dovi_reset_frame_state(DOVIContext *s)"));
+    assert.ok(rpuDecC.includes("CoraOS DOVI watermark trim"));
+    assert.ok(rpuDecC.includes("av_crc(crc_tab, -1, rpu, trimmed - 1) == 0"));
     assert.equal(rpuDecC.includes("ff_dovi_ctx_unref(s);"), false);
     assert.ok(rpuDecC.includes("for (int i = 0; i <= DOVI_MAX_DM_ID; i++)"));
     assert.ok(rpuDecC.includes("AVDOVIDataMapping *neutral = ff_refstruct_allocz(sizeof(AVDOVIDataMapping));"));

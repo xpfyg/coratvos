@@ -435,7 +435,7 @@ jobs:
           npm --prefix CrossHost ci
           npm test
           npm run build
-          node --test CrossHost/tests/*.test.mjs
+          (cd CrossHost && node --test tests/*.test.mjs)
           mkdir -p "$PWD/CrossHost/resources/mpv-lib/linux-x64"
           docker run --rm -v "$PWD:/work" -w /work debian:trixie \
             bash /work/scripts/build-debian-dovi-libavcodec.sh "/work/CrossHost/resources/mpv-lib/linux-x64"

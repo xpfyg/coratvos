@@ -85,6 +85,45 @@ static void dovi_reset_frame_state(DOVIContext *s)
         raise RuntimeError(f"Expected ff_dovi_ctx_unref(s); inside ff_dovi_rpu_parse() in {path}")
     body = body.replace("ff_dovi_ctx_unref(s);", "dovi_reset_frame_state(s);")
 
+    # 1b. Strip trailing CDN forensic watermark bytes after the CRC32-verified 0x80 terminator
+    trim_anchor = """        /* Strip trailing padding bytes */
+        while (rpu_size && rpu[rpu_size - 1] == 0)
+            rpu_size--;
+    }
+
+    if (!rpu_size || rpu[rpu_size - 1] != 0x80)
+        return AVERROR_INVALIDDATA;"""
+    if trim_anchor not in body:
+        raise RuntimeError(f"Could not find trailing padding strip block in {path}")
+    trim_replacement = """        /* Strip trailing padding bytes */
+        while (rpu_size && rpu[rpu_size - 1] == 0)
+            rpu_size--;
+        if (rpu_size > 6) {
+            /* CoraOS DOVI watermark trim: domestic streaming WEB-DLs often append
+             * 4-16 forensic watermark bytes after the 0x80 RPU terminator (even
+             * occasionally ending in 0x80 by chance). Verify AV_CRC_32_IEEE and
+             * scan back up to 32 bytes for the true CRC-valid 0x80 terminator. */
+            const AVCRC *crc_tab = av_crc_get_table(AV_CRC_32_IEEE);
+            if (rpu[rpu_size - 1] != 0x80 || av_crc(crc_tab, -1, rpu, rpu_size - 1) != 0) {
+                size_t min_len = rpu_size > 32 ? rpu_size - 32 : 6;
+                for (size_t cand = rpu_size - 1; cand >= min_len; cand--) {
+                    size_t trimmed = cand;
+                    while (trimmed && rpu[trimmed - 1] == 0)
+                        trimmed--;
+                    if (trimmed >= 6 && rpu[trimmed - 1] == 0x80 &&
+                        av_crc(crc_tab, -1, rpu, trimmed - 1) == 0) {
+                        rpu_size = trimmed;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    if (!rpu_size || rpu[rpu_size - 1] != 0x80)
+        return AVERROR_INVALIDDATA;"""
+    body = body.replace(trim_anchor, trim_replacement, 1)
+
     # 2. Predictive RPU fallback + neutral VDR synthesis + RefStruct CoW on s->vdr[]
     use_prev_pattern = re.compile(
         r"    if \(use_prev_vdr_rpu\) \{\n"
