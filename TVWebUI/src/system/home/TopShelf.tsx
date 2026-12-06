@@ -213,7 +213,7 @@ export const TopShelf: React.FC<Props> = ({
   const { launch } = useSystem();
   const { t } = useI18n();
   const [page, setPage] = useState(0);
-  const [failedLogo, setFailedLogo] = useState<string | null>(null);
+  const [failedLogos, setFailedLogos] = useState<Record<string, true>>({});
   const heroFocusedRef = useRef(false);
 
   // 双缓冲剧照状态：baseBackdrop 底层常驻 opacity=1，incomingBackdrop 预解码完成后顶层 0→1 覆盖，杜绝交叉淡入漏黑底
@@ -255,7 +255,12 @@ export const TopShelf: React.FC<Props> = ({
       setBaseBackdrop(null);
       return;
     }
-    if (backdrop === baseBackdrop && !incomingBackdrop) return;
+    if (backdrop === baseBackdrop) {
+      if (incomingBackdrop !== null) {
+        setIncomingBackdrop(null);
+      }
+      return;
+    }
     if (backdrop === incomingBackdrop) return;
 
     let alive = true;
@@ -273,6 +278,16 @@ export const TopShelf: React.FC<Props> = ({
     };
   }, [showFullBackdrop, backdrop, baseBackdrop, incomingBackdrop]);
 
+  // 兜底提交定时器：若 motion onAnimationComplete 被中断或跳过，560ms 后仍稳定提交并卸载 incomingBackdrop
+  useEffect(() => {
+    if (!incomingBackdrop) return;
+    const timer = window.setTimeout(() => {
+      setBaseBackdrop(incomingBackdrop);
+      setIncomingBackdrop(null);
+    }, 560);
+    return () => window.clearTimeout(timer);
+  }, [incomingBackdrop]);
+
   const ambientColor = useMemo(
     () => hexToRgb(displayApp?.tint || "#1c2030", showFullBackdrop ? 0.18 : 0.55),
     [displayApp?.tint, showFullBackdrop]
@@ -286,7 +301,7 @@ export const TopShelf: React.FC<Props> = ({
 
   if (wallpaperOnly) {
     return (
-      <section className={`top-shelf is-wallpaper-only ${paused ? "is-paused" : ""}`} aria-hidden>
+      <section className={`top-shelf is-wallpaper-only ${paused ? "is-paused" : ""} ${dimmed ? "is-dimmed" : ""}`} aria-hidden>
         <div className="shelf-dock-vignette" />
       </section>
     );
@@ -300,7 +315,7 @@ export const TopShelf: React.FC<Props> = ({
 
   return (
     <motion.section
-      className={`top-shelf ${paused ? "is-paused" : ""} ${smartCoexist ? "is-smart-coexist" : ""}`}
+      className={`top-shelf ${paused ? "is-paused" : ""} ${dimmed ? "is-dimmed" : ""} ${smartCoexist ? "is-smart-coexist" : ""}`}
       animate={{
         opacity: dimmed ? (wallpaperActive ? 0.12 : 0.22) : 1
       }}
@@ -396,14 +411,18 @@ export const TopShelf: React.FC<Props> = ({
               {hero.meta && hero.meta.length > 0 && (
                 <div className="shelf-meta t-caption">{hero.meta.join("  ·  ")}</div>
               )}
-              {hero.logo && failedLogo !== hero.logo ? (
+              {hero.logo && !failedLogos[hero.logo] ? (
                 <div className="shelf-logo-wrap">
                   <img
                     src={hero.logo}
                     alt={hero.title}
                     className="shelf-logo"
                     decoding="async"
-                    onError={() => setFailedLogo(hero.logo || null)}
+                    onError={() => {
+                      const logoUrl = hero.logo;
+                      if (!logoUrl) return;
+                      setFailedLogos((prev) => (prev[logoUrl] ? prev : { ...prev, [logoUrl]: true }));
+                    }}
                   />
                 </div>
               ) : (

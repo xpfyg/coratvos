@@ -237,6 +237,7 @@ html[data-reduce-motion="true"] .aurora-blob {
   position: absolute;
   inset: 0;
   z-index: 0;
+  isolation: isolate;
   overflow: hidden;
   pointer-events: none;
   background: #05070e;
@@ -350,16 +351,23 @@ html[data-reduce-motion="true"] .home-wallpaper-caustics {
 .top-shelf {
   position: absolute;
   inset: 0;
+  z-index: 1;
+  isolation: isolate;
+}
+.top-shelf.is-dimmed {
+  pointer-events: none;
 }
 .shelf-dock-vignette {
   position: absolute;
   inset: 0;
+  z-index: 3;
   pointer-events: none;
   background: linear-gradient(180deg, transparent 58%, rgba(5, 5, 7, 0.66) 86%, rgba(5, 5, 7, 0.88) 100%);
 }
 .shelf-ambient {
   position: absolute;
   inset: 0;
+  z-index: 0;
   opacity: 0.9;
   pointer-events: none;
   background: radial-gradient(
@@ -372,10 +380,11 @@ html[data-reduce-motion="true"] .home-wallpaper-caustics {
 .shelf-backdrop {
   position: absolute;
   inset: 0;
+  z-index: 1;
   overflow: hidden;
 }
 .shelf-backdrop.is-incoming {
-  z-index: 1;
+  z-index: 2;
 }
 .shelf-backdrop img {
   position: absolute;
@@ -402,6 +411,7 @@ html[data-reduce-motion="true"] .home-wallpaper-caustics {
 .shelf-aurora {
   position: absolute;
   inset: 0;
+  z-index: 2;
   opacity: 0.72;
   pointer-events: none;
 }
@@ -445,6 +455,7 @@ html[data-reduce-motion="true"] .home-wallpaper-caustics {
 .shelf-scrim {
   position: absolute;
   inset: 0;
+  z-index: 3;
   pointer-events: none;
   background:
     linear-gradient(90deg, rgba(5, 5, 7, 0.78) 0%, rgba(5, 5, 7, 0.38) 38%, rgba(5, 5, 7, 0) 65%),
@@ -457,6 +468,7 @@ html[data-reduce-motion="true"] .home-wallpaper-caustics {
 }
 .shelf-smart-preview {
   position: absolute;
+  z-index: 5;
   right: var(--safe-x);
   bottom: calc((1080 - 636) * var(--u));
   width: calc(430 * var(--u));
@@ -493,12 +505,14 @@ html[data-reduce-motion="true"] .home-wallpaper-caustics {
 .shelf-glow {
   position: absolute;
   inset: 0;
+  z-index: 4;
   pointer-events: none;
   background: radial-gradient(ellipse 92% 62% at 50% 100%, rgb(var(--ambient) / 0.44), transparent 70%);
 }
 
 .shelf-copy {
   position: absolute;
+  z-index: 6;
   left: var(--safe-x);
   right: 40%;
   bottom: calc((1080 - 640) * var(--u));
@@ -640,6 +654,7 @@ html[data-reduce-motion="true"] .home-wallpaper-caustics {
 /* ---------------- App Grid ---------------- */
 .home-grid {
   position: absolute;
+  z-index: 10;
   left: 0;
   right: 0;
   width: calc(1760 * var(--u));
