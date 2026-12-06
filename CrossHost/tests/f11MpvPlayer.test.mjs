@@ -903,6 +903,9 @@ setInterval(() => {}, 1000);
     assert.equal(shaderContent, DOVI_P5_FALLBACK_GLSL);
     assert.ok(shaderContent.includes("//!HOOK MAIN"));
     assert.ok(shaderContent.includes("pq_eotf"));
+    assert.ok(shaderContent.includes("Ct_raw * 1.30 + 0.052"));
+    assert.ok(shaderContent.includes("Cp_raw * 1.30 + 0.035"));
+    assert.ok(shaderContent.includes("smoothstep(0.0, 0.08, I_raw)"));
 
     const luaContent = fs.readFileSync(files.scriptPath, "utf8");
     assert.ok(luaContent.includes("Error parsing DOVI NAL unit"));
@@ -910,6 +913,7 @@ setInterval(() => {}, 1000);
     assert.ok(luaContent.includes('levels == "full"'));
     assert.ok(luaContent.includes('gamma == "pq"'));
     assert.ok(luaContent.includes("glsl-shaders"));
+    assert.ok(luaContent.includes('observe_property("video-params/colormatrix"'));
 
     // Idempotent second call does not fail or corrupt files
     const files2 = ensureDoviSeekGuardFiles(tmpAssetDir);

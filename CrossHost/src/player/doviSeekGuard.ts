@@ -43,10 +43,13 @@ vec4 hook() {
     float Ct_raw = (rgb709.b - I_raw) / 1.8556;
     float Cp_raw = (rgb709.r - I_raw) / 1.5748;
 
-    // 2. Approximate Profile 5 inverse reshaping (1000-nit PQ ceiling ~0.75)
-    float I  = clamp(I_raw * 0.72 + 0.02, 0.0, 0.75);
-    float Ct = Ct_raw * 0.85;
-    float Cp = Cp_raw * 0.85;
+    // 2. Calibrated Profile 5 inverse reshaping:
+    //    Dolby Vision Profile 5 forward reshaping compresses IPTPQc2 chroma by ~1/1.30 and shifts
+    //    achromatic white slightly positive in Ct/Cp to pack the asymmetric BT.2020 gamut into [0,1].
+    //    Use a smoothstep knee near zero so letterbox black (I_raw == 0) remains true black.
+    float I  = clamp(I_raw * 0.62 + 0.08 * smoothstep(0.0, 0.08, I_raw), 0.0, 0.75);
+    float Ct = Ct_raw * 1.30 + 0.052;
+    float Cp = Cp_raw * 1.30 + 0.035;
 
     // 3. IPTPQc2 -> LMS_pq (standard Dolby Vision Profile 5 matrix)
     vec3 lms_pq;
@@ -159,6 +162,7 @@ mp.register_event("end-file", function()
     set_shader(false)
 end)
 
+mp.observe_property("video-params/colormatrix", "string", evaluate)
 mp.observe_property("video-params", "native", evaluate)
 `;
 }
