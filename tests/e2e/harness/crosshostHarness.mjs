@@ -130,6 +130,13 @@ export async function startIsolatedCrossHost(opts = {}) {
     ? requestedPort
     : await allocateEphemeralPort();
 
+  // Prevent isolated E2E CrossHost instances from broadcasting coraos.local on LAN mDNS
+  // and hijacking live hardware probes (e.g. T4-E2E-12 --live -> coraos.local:8765).
+  if (server.mdnsResponder) {
+    server.mdnsResponder.rebindResponders = () => {};
+    server.mdnsResponder.scheduleGratuitousAnnouncements = () => {};
+  }
+
   const actualPort = await server.start(port);
   if (actualPort === 8765) {
     server.stop();
