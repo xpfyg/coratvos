@@ -202,7 +202,8 @@ async function main() {
   const childEnv = {
     ...process.env,
     ...(opts.live ? { RUN_LIVE_E2E: "1" } : {}),
-    PYTHONUNBUFFERED: "1"
+    PYTHONUNBUFFERED: "1",
+    PYTHONDONTWRITEBYTECODE: "1"
   };
 
   const featurePattern = buildFeaturePattern(opts.features);

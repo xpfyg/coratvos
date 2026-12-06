@@ -75,6 +75,10 @@ describe("F10 UxPlayManager AirPlay Lifecycle & /api/system/status Exposure", ()
       gamesRoot: tmpRoot,
       userDataDir: tmpRoot
     });
+    if (server.mdnsResponder) {
+      server.mdnsResponder.rebindResponders = () => {};
+      server.mdnsResponder.scheduleGratuitousAnnouncements = () => {};
+    }
     const dlna = new DlnaRenderer({
       deviceId: "ux-test-dev",
       friendlyName: "Living Room TV",

@@ -33,3 +33,7 @@ audio_settings.json
 system_prefs.json
 device_id.txt
 artwork_cache/
+
+# Python bytecode
+__pycache__/
+*.pyc

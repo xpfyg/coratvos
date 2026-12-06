@@ -437,6 +437,10 @@ describe("F11 CrossHost MpvEngine, PlayerCoordinator & ControlServer /api/player
       gamesRoot: staticDir,
       userDataDir
     });
+    if (server.mdnsResponder) {
+      server.mdnsResponder.rebindResponders = () => {};
+      server.mdnsResponder.scheduleGratuitousAnnouncements = () => {};
+    }
     server.playerHandlers = {
       getStatus: () => coordinator.getStatus(),
       open: async (opts) => {

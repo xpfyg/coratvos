@@ -157,6 +157,10 @@ describe("R4 CrossHost WebDAV discovery, OpenSubtitles proxy & status.memoryTier
       gamesRoot: staticDir,
       userDataDir
     });
+    if (controlServer.mdnsResponder) {
+      controlServer.mdnsResponder.rebindResponders = () => {};
+      controlServer.mdnsResponder.scheduleGratuitousAnnouncements = () => {};
+    }
     controlServer.openSubtitlesBaseUrl = `http://127.0.0.1:${mockOsPort}/api/v1`;
     controlServer.discoverWebdavHandler = () =>
       discoverWebDAVServices({
@@ -310,6 +314,10 @@ describe("R4 CrossHost WebDAV discovery, OpenSubtitles proxy & status.memoryTier
         const dir = ${JSON.stringify(path.join(tmpRoot, `tier-${tierEnv}`))};
         fs.mkdirSync(dir, { recursive: true });
         const srv = new LocalControlServer({ remoteWebRoot: dir, tvWebUIRoot: dir, gamesRoot: dir, userDataDir: dir });
+        if (srv.mdnsResponder) {
+          srv.mdnsResponder.rebindResponders = () => {};
+          srv.mdnsResponder.scheduleGratuitousAnnouncements = () => {};
+        }
         srv.systemHandlers = {
           getStatus: () => ({ memoryTier: detectMemoryProfile().tier === "compact" ? "compact" : "standard" }),
           setAudioPassthrough: () => ({ ok: true, audioPassthrough: true }),

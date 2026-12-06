@@ -182,6 +182,10 @@ describe("M3 CrossHost F5 Audio, F6 CEC/RemoteWeb, and F9 OOBE Capabilities", ()
       tvWebUIRoot: remoteDir,
       gamesRoot: remoteDir
     });
+    if (server.mdnsResponder) {
+      server.mdnsResponder.rebindResponders = () => {};
+      server.mdnsResponder.scheduleGratuitousAnnouncements = () => {};
+    }
     let lastRefreshFlag = false;
     let selectedDevice = null;
 

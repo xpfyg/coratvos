@@ -323,6 +323,10 @@ describe("F8 AerialCacheManager & ControlServer /api/screensaver/* endpoints", (
       gamesRoot: tmpRoot,
       userDataDir: tmpRoot
     });
+    if (server.mdnsResponder) {
+      server.mdnsResponder.rebindResponders = () => {};
+      server.mdnsResponder.scheduleGratuitousAnnouncements = () => {};
+    }
 
     try {
       server.aerialCache.setDirs(["/", "/etc", mediaDir]);

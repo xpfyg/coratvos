@@ -249,6 +249,11 @@ const server = new LocalControlServer({
   userDataDir: cfg.userDataDir
 });
 
+if (server.mdnsResponder) {
+  server.mdnsResponder.rebindResponders = () => {};
+  server.mdnsResponder.scheduleGratuitousAnnouncements = () => {};
+}
+
 server.stateProvider = () => ({
   ...stateSnapshot,
   volume: systemStatus.volume,

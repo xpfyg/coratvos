@@ -33,6 +33,10 @@ describe("Tier 5 Adversarial Hardening: CrossHost HTTP Input Validation & Atomic
       gamesRoot: staticDir,
       userDataDir
     });
+    if (server.mdnsResponder) {
+      server.mdnsResponder.rebindResponders = () => {};
+      server.mdnsResponder.scheduleGratuitousAnnouncements = () => {};
+    }
     const port = await server.start(19100);
     baseUrl = `http://127.0.0.1:${port}`;
   });

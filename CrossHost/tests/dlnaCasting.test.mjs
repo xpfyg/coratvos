@@ -115,6 +115,10 @@ describe("F10 Built-in DLNA/UPnP MediaRenderer & Player Pause/Sync", () => {
       gamesRoot: tmpRoot,
       userDataDir: tmpRoot
     });
+    if (server.mdnsResponder) {
+      server.mdnsResponder.rebindResponders = () => {};
+      server.mdnsResponder.scheduleGratuitousAnnouncements = () => {};
+    }
 
     const events = [];
     let volState = { volume: 40, muted: false };
@@ -312,6 +316,10 @@ describe("F10 Built-in DLNA/UPnP MediaRenderer & Player Pause/Sync", () => {
       gamesRoot: tmpRoot,
       userDataDir: tmpRoot
     });
+    if (server.mdnsResponder) {
+      server.mdnsResponder.rebindResponders = () => {};
+      server.mdnsResponder.scheduleGratuitousAnnouncements = () => {};
+    }
 
     const played = [];
     const dlna = new DlnaRenderer({
@@ -398,6 +406,10 @@ describe("F10 Built-in DLNA/UPnP MediaRenderer & Player Pause/Sync", () => {
       gamesRoot: tmpRoot,
       userDataDir: tmpRoot
     });
+    if (server.mdnsResponder) {
+      server.mdnsResponder.rebindResponders = () => {};
+      server.mdnsResponder.scheduleGratuitousAnnouncements = () => {};
+    }
 
     const rendererCmds = [];
     const castStates = [];
@@ -535,6 +547,10 @@ describe("F10 Built-in DLNA/UPnP MediaRenderer & Player Pause/Sync", () => {
       gamesRoot: tmpRoot,
       userDataDir: tmpRoot
     });
+    if (server.mdnsResponder) {
+      server.mdnsResponder.rebindResponders = () => {};
+      server.mdnsResponder.scheduleGratuitousAnnouncements = () => {};
+    }
     try {
       const port = await server.start(19885);
       const devXml = await rawHttp(`http://127.0.0.1:${port}/dlna/device.xml`);
@@ -564,6 +580,10 @@ describe("F10 Built-in DLNA/UPnP MediaRenderer & Player Pause/Sync", () => {
       gamesRoot: tmpRoot,
       userDataDir: tmpRoot
     });
+    if (server.mdnsResponder) {
+      server.mdnsResponder.rebindResponders = () => {};
+      server.mdnsResponder.scheduleGratuitousAnnouncements = () => {};
+    }
     server.playerHandlers = {
       getStatus: () => ({
         isActive: openCalls.length > 0,
@@ -699,6 +719,10 @@ describe("F10 Built-in DLNA/UPnP MediaRenderer & Player Pause/Sync", () => {
       gamesRoot: tmpRoot,
       userDataDir: tmpRoot
     });
+    if (server.mdnsResponder) {
+      server.mdnsResponder.rebindResponders = () => {};
+      server.mdnsResponder.scheduleGratuitousAnnouncements = () => {};
+    }
 
     let toggleMuteCalls = 0;
     let statusMode = "undefined"; // "undefined" | "async" | "throw"
