@@ -2,6 +2,10 @@
    NAS 影院 · Cinema Noir Glass
    零硬编码 px；同屏 backdrop-filter <= 3；无线性位移动画
    ========================================================================== */
+.nas-nav-underlay {
+  position: absolute;
+  inset: 0;
+}
 .nas-shell,
 .nas-library,
 .nas-detail {
@@ -10,12 +14,17 @@
   overflow: hidden;
   background: var(--c-canvas);
 }
+html.native-video-playing .nas-shell,
+html.native-video-playing .nas-library,
+html.native-video-playing .nas-detail {
+  background: transparent !important;
+}
 
-/* ---------- 顶部居中悬浮胶囊导航栏 ---------- */
+/* ---------- 顶部居中悬浮胶囊导航栏（tvOS 26 毛玻璃） ---------- */
 .nas-capsule-wrap {
   position: fixed;
   z-index: 20;
-  top: calc(32 * var(--u));
+  top: calc(30 * var(--u));
   left: 0;
   right: 0;
   display: flex;
@@ -32,10 +41,42 @@
   pointer-events: auto;
   display: inline-flex;
   align-items: center;
-  gap: var(--s-1);
-  padding: calc(8 * var(--u));
+  gap: calc(4 * var(--u));
+  padding: calc(6 * var(--u));
   border-radius: var(--r-pill);
-  box-shadow: var(--elev-rest), var(--glass-edge);
+}
+.nas-capsule-nav .tv-btn {
+  height: calc(56 * var(--u));
+  padding: 0 calc(26 * var(--u));
+  font-size: var(--fs-caption);
+  color: rgba(255, 255, 255, 0.74);
+  letter-spacing: 0.005em;
+}
+.nas-capsule-nav .tv-btn.is-active:not(.is-focused) {
+  color: var(--c-label-1);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.24) 0%, rgba(255, 255, 255, 0.14) 100%);
+  box-shadow:
+    inset 0 calc(1 * var(--u)) 0 rgba(255, 255, 255, 0.34),
+    inset 0 0 0 calc(1 * var(--u)) rgba(255, 255, 255, 0.12),
+    0 calc(4 * var(--u)) calc(12 * var(--u)) rgba(0, 0, 0, 0.18);
+}
+.nas-capsule-nav .tv-btn.is-focused {
+  background: var(--c-focus);
+  color: var(--c-on-focus);
+  box-shadow: var(--elev-focus);
+}
+.nas-capsule-divider {
+  width: calc(1 * var(--u));
+  height: calc(28 * var(--u));
+  margin: 0 calc(6 * var(--u));
+  flex-shrink: 0;
+  border-radius: var(--r-pill);
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.04) 0%,
+    rgba(255, 255, 255, 0.28) 50%,
+    rgba(255, 255, 255, 0.04) 100%
+  );
 }
 .nas-nav-scan-hint {
   display: inline-flex;
@@ -44,7 +85,10 @@
   max-width: calc(760 * var(--u));
   padding: calc(4 * var(--u)) var(--s-3);
   border-radius: var(--r-pill);
-  background: rgba(16, 16, 20, 0.72);
+  background: rgba(18, 20, 28, 0.62);
+  box-shadow:
+    inset 0 calc(1 * var(--u)) 0 rgba(255, 255, 255, 0.18),
+    inset 0 0 0 calc(1 * var(--u)) rgba(255, 255, 255, 0.08);
 }
 
 /* ---------- 背景剧照与暗场渐隐 ---------- */

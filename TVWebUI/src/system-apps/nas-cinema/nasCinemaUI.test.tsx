@@ -538,8 +538,9 @@ describe("NAS Cinema M5 UI Integration (F15–F18 & Design Guardrails)", () => {
       vi.advanceTimersByTime(30);
     });
 
-    const nav = dom.container.querySelectorAll(".nas-capsule-nav.glass-regular");
+    const nav = dom.container.querySelectorAll(".nas-capsule-nav.glass-regular.tv-glass-tabbar");
     expect(nav).toHaveLength(1);
+    expect(dom.container.querySelectorAll(".nas-capsule-divider")).toHaveLength(1);
     const tabs = dom.container.querySelectorAll(".nas-capsule-nav .tv-btn");
     expect(tabs).toHaveLength(6);
     expect(tabs.map((el) => el.textContent)).toEqual([
@@ -1932,5 +1933,85 @@ describe("NAS Cinema M5 UI Integration (F15–F18 & Design Guardrails)", () => {
       await new Promise((r) => setTimeout(r, 20));
     });
     expect(dom.container.textContent).toContain("+2.5s");
+  });
+
+  it("tvOS 26 .tv-glass-tabbar low-fx exemption and NAS player underlay isolation during playback", async () => {
+    vi.useRealTimers();
+    const dom = setupFakeDom();
+    const memStorage = createMemoryStorage();
+    Object.defineProperty(globalThis, "localStorage", {
+      value: memStorage,
+      configurable: true
+    });
+
+    const fsModName = ["node", "fs"].join(":");
+    const fsMod = (await import(/* @vite-ignore */ fsModName)) as {
+      readFileSync: (file: URL, encoding: string) => string;
+    };
+    const tokensCss = fsMod.readFileSync(new URL("../../system/theme/tokens.css", import.meta.url), "utf8");
+    const baseCss = fsMod.readFileSync(new URL("../../system/theme/base.css", import.meta.url), "utf8");
+    const nasCss = fsMod.readFileSync(new URL("./nas.css", import.meta.url), "utf8");
+
+    expect(tokensCss).toContain("--glass-tabbar-bg:");
+    expect(tokensCss).toContain("--glass-tabbar-blur:");
+    expect(tokensCss).toContain("--glass-tabbar-blur-low-fx:");
+    expect(baseCss).toMatch(/\.tv-glass-tabbar\s*\{[\s\S]*backdrop-filter:\s*var\(--glass-tabbar-blur\)/);
+    expect(baseCss).toMatch(
+      /html\.cora-low-fx\s+\.tv-glass-tabbar\s*\{[\s\S]*backdrop-filter:\s*var\(--glass-tabbar-blur-low-fx\)\s*!important/
+    );
+    expect(nasCss).toMatch(
+      /html\.native-video-playing\s+\.nas-shell,[\s\S]*html\.native-video-playing\s+\.nas-library,[\s\S]*html\.native-video-playing\s+\.nas-detail\s*\{[\s\S]*background:\s*transparent\s*!important;/
+    );
+
+    vi.spyOn(NativeBridge, "loadPersistentStore").mockResolvedValue({});
+    vi.spyOn(NativeBridge, "savePersistentStore").mockResolvedValue(undefined);
+    vi.spyOn(NativeBridge.player, "open").mockImplementation(() => {});
+    vi.spyOn(NativeBridge.player, "stop").mockImplementation(() => {});
+    vi.spyOn(NativeBridge, "syncRemoteState").mockImplementation(() => {});
+
+    memStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({
+        tmdbKey: "",
+        servers: [SAMPLE_SERVER],
+        items: [SAMPLE_MULTI_MOVIE],
+        watchHistory: {},
+        watchHistoryByProfile: { default: {} },
+        scrapeCache: {},
+        dirSnapshots: {},
+        settings: { ...DEFAULT_NAS_SETTINGS, autoScanOnLaunch: false }
+      })
+    );
+
+    const sysApi = { launch: () => {}, exit: () => {}, toast: () => {} } as unknown as SystemApi;
+    root = createRoot(dom.container as unknown as HTMLElement);
+    await act(async () => {
+      root!.render(
+        React.createElement(SystemProvider, {
+          value: sysApi,
+          children: React.createElement(NASCinemaApp, {
+            launch: { route: "play", params: { itemId: SAMPLE_MULTI_MOVIE.id } }
+          })
+        })
+      );
+      await new Promise((r) => setTimeout(r, 40));
+    });
+
+    const underlay = dom.container.querySelectorAll(".nas-nav-underlay");
+    expect(underlay).toHaveLength(1);
+    expect(underlay[0].style.visibility).toBe("hidden");
+    expect(underlay[0].style.pointerEvents).toBe("none");
+    expect(dom.container.querySelectorAll(".tv-pvc-stage")).toHaveLength(1);
+
+    // Pressing Back during playback exits NasPlayerScreen and restores underlay visibility
+    await act(async () => {
+      InputRouter.dispatch({ type: "nav", key: "back" });
+      await new Promise((r) => setTimeout(r, 30));
+    });
+
+    const underlayAfter = dom.container.querySelectorAll(".nas-nav-underlay");
+    expect(underlayAfter).toHaveLength(1);
+    expect(underlayAfter[0].style.visibility).not.toBe("hidden");
+    expect(dom.container.querySelectorAll(".tv-pvc-stage")).toHaveLength(0);
   });
 });

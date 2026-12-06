@@ -91,6 +91,12 @@ img {
   -webkit-backdrop-filter: var(--glass-thick-blur);
   box-shadow: var(--glass-edge);
 }
+.tv-glass-tabbar {
+  background: var(--glass-tabbar-bg);
+  backdrop-filter: var(--glass-tabbar-blur);
+  -webkit-backdrop-filter: var(--glass-tabbar-blur);
+  box-shadow: var(--glass-tabbar-shadow);
+}
 
 /* ---- 虚拟机 / 低功耗核显 4K 流畅模式（零帧缓冲回读的高质感暗场玻璃渐变） ---- */
 html.cora-low-fx .glass-thin {
@@ -107,6 +113,13 @@ html.cora-low-fx .glass-thick {
   background: linear-gradient(180deg, rgba(24, 27, 36, 0.95), rgba(13, 15, 22, 0.98));
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
+}
+/* tvOS 26 紧凑悬浮毛玻璃胶囊（<2% 视口面积）：N100 低特效模式豁免，保持真实 GPU 毛玻璃 */
+html.cora-low-fx .tv-glass-tabbar {
+  background: var(--glass-tabbar-bg) !important;
+  backdrop-filter: var(--glass-tabbar-blur-low-fx) !important;
+  -webkit-backdrop-filter: var(--glass-tabbar-blur-low-fx) !important;
+  box-shadow: var(--glass-tabbar-shadow);
 }
 html.cora-low-fx .shelf-play,
 html.cora-low-fx .shelf-smart-preview,

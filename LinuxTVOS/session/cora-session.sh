@@ -14,8 +14,12 @@ if [[ -z "${XDG_RUNTIME_DIR:-}" || "${XDG_RUNTIME_DIR}" == "/run/user/0" || ! -d
 fi
 
 # Ensure a live D-Bus user session for PipeWire, WirePlumber, gvfs & udiskie
-if [[ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ]] && command -v dbus-run-session >/dev/null 2>&1; then
-  exec dbus-run-session -- "$0" "$@"
+if [[ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ]]; then
+  if [[ -S "/run/user/${MY_UID}/bus" ]]; then
+    export DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/${MY_UID}/bus"
+  elif command -v dbus-run-session >/dev/null 2>&1; then
+    exec dbus-run-session -- "$0" "$@"
+  fi
 fi
 
 ROOT_DIR="/opt/coraos"

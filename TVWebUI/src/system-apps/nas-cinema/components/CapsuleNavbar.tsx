@@ -15,11 +15,21 @@ interface CapsuleNavbarProps {
   onFocusNavbar: () => void;
 }
 
-const TAB_DEFS: ReadonlyArray<{ id: NasTabId; i18nKey: string; fallback: string; icon: React.ReactNode }> = [
+type TabDef = {
+  id: NasTabId;
+  i18nKey: string;
+  fallback: string;
+  icon: React.ReactNode;
+};
+
+const CONTENT_TAB_DEFS: ReadonlyArray<TabDef> = [
   { id: "home", i18nKey: "nav.home", fallback: "主页", icon: <Home size="1em" /> },
   { id: "movies", i18nKey: "nav.movies", fallback: "电影", icon: <Film size="1em" /> },
   { id: "series", i18nKey: "nav.series", fallback: "剧集", icon: <Tv size="1em" /> },
-  { id: "files", i18nKey: "nav.files", fallback: "文件直览", icon: <FolderTree size="1em" /> },
+  { id: "files", i18nKey: "nav.files", fallback: "文件直览", icon: <FolderTree size="1em" /> }
+];
+
+const UTILITY_TAB_DEFS: ReadonlyArray<TabDef> = [
   { id: "search", i18nKey: "nav.search", fallback: "搜索", icon: <Search size="1em" /> },
   { id: "settings", i18nKey: "nav.settings", fallback: "设置", icon: <Settings size="1em" /> }
 ];
@@ -92,8 +102,27 @@ export const CapsuleNavbar: React.FC<CapsuleNavbarProps> = ({
       }}
       transition={spring.move}
     >
-      <FocusGroup id="nas-navbar" className="nas-capsule-nav glass-regular">
-        {TAB_DEFS.map((tab) => {
+      <FocusGroup id="nas-navbar" className="nas-capsule-nav glass-regular tv-glass-tabbar">
+        {CONTENT_TAB_DEFS.map((tab) => {
+          const label = ta(tab.i18nKey, tab.fallback);
+          return (
+            <CapsuleNavTab
+              key={tab.id}
+              tabId={tab.id}
+              label={label}
+              icon={tab.icon}
+              active={activeTab === tab.id}
+              focusSignal={focusSignal}
+              onFocusNavbar={onFocusNavbar}
+              onSelect={() => {
+                onFocusNavbar();
+                onChangeTab(tab.id);
+              }}
+            />
+          );
+        })}
+        <span className="nas-capsule-divider" aria-hidden="true" />
+        {UTILITY_TAB_DEFS.map((tab) => {
           const label = ta(tab.i18nKey, tab.fallback);
           return (
             <CapsuleNavTab

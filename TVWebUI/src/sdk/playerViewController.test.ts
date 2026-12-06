@@ -1535,4 +1535,61 @@ describe("TVPlayerViewController Mounted Regression Suite (Findings 2, 3, 4, 6)"
     });
     expect(playedEps).toEqual(["EP2", "EP3"]);
   });
+
+  it("acquires native-video-playing underlay immediately on mount before first mpv tick and keeps poster until nativeSurfaceReady", async () => {
+    const dom = setupFakeDom();
+    const tickSpy = makeNativeTickSpy(dom.emitTick);
+
+    root = createRoot(dom.container as unknown as HTMLElement);
+    await act(async () => {
+      root!.render(
+        React.createElement(TVPlayerViewController, {
+          src: "https://cdn.example.com/video.m4s",
+          audioSrc: "https://cdn.example.com/audio.m4s",
+          preferNativeMpv: true,
+          title: "Wayland Underlay Test",
+          posterUrl: "https://cdn.example.com/poster.jpg",
+          onBack: () => {}
+        })
+      );
+      vi.advanceTimersByTime(20);
+    });
+
+    // Immediately active BEFORE any mpv tick arrives (prevents Wayland occlusion deadlock on Frame 1)
+    expect(document.documentElement.classList.contains("native-video-playing")).toBe(true);
+    expect(dom.container.querySelectorAll(".tv-pvc-stage.is-underlay-ready").length).toBe(1);
+    // Poster backdrop remains visible while !nativeSurfaceReady
+    expect(dom.container.querySelectorAll(".tv-pvc-poster-backdrop").length).toBe(1);
+
+    // Once mpv tick reports playback/duration ready, poster backdrop clears while underlay remains active
+    await act(async () => {
+      tickSpy.emit({ url: "https://cdn.example.com/video.m4s", currentTime: 0.5, duration: 120, isPlaying: true, paused: false });
+      vi.advanceTimersByTime(20);
+    });
+    expect(document.documentElement.classList.contains("native-video-playing")).toBe(true);
+    expect(dom.container.querySelectorAll(".tv-pvc-poster-backdrop").length).toBe(0);
+
+    // Unmount releases underlay surface
+    await act(async () => {
+      root!.unmount();
+    });
+    root = null;
+    expect(document.documentElement.classList.contains("native-video-playing")).toBe(false);
+  });
+
+  it("positions .tv-pvc-stage deterministically with absolute inset: 0 and z-index: 40 without altering .tv-video-stage", async () => {
+    const fsModName = ["node", "fs"].join(":");
+    const fsMod = (await import(/* @vite-ignore */ fsModName)) as {
+      readFileSync: (file: URL, encoding: string) => string;
+    };
+    const css = fsMod.readFileSync(new URL("./components.css", import.meta.url), "utf8");
+    const pvcStageMatch = css.match(/\.tv-pvc-stage\s*\{([^}]+)\}/);
+    expect(pvcStageMatch).toBeTruthy();
+    const pvcStageBody = pvcStageMatch![1];
+    expect(pvcStageBody).toContain("position: absolute;");
+    expect(pvcStageBody).toContain("inset: 0;");
+    expect(pvcStageBody).toContain("z-index: 40;");
+    expect(pvcStageBody).toContain("width: 100%;");
+    expect(pvcStageBody).toContain("height: 100%;");
+  });
 });

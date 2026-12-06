@@ -12,7 +12,8 @@ import {
   buildAudioFilterSpec,
   buildHeaderArgs,
   buildMpvPlaybackArgs,
-  normalizeOpenPlayerOptions
+  normalizeOpenPlayerOptions,
+  resolveEffectiveAudioOutput
 } from "../dist/player/mpvEngine.js";
 import { PlayerCoordinator } from "../dist/player/playerCoordinator.js";
 import { LocalControlServer } from "../dist/server/controlServer.js";
@@ -705,5 +706,166 @@ setInterval(() => {}, 1000);
     } finally {
       engine.dispose();
     }
+  });
+
+  it("passes --no-config and Linux Wayland non-occluding vsync flags in buildMpvPlaybackArgs", () => {
+    const linuxHw = buildMpvPlaybackArgs({
+      options: {
+        url: "https://cdn.example.com/v.m4s",
+        audioUrl: "https://cdn.example.com/a.m4s",
+        headers: { Referer: "https://www.bilibili.com/", "User-Agent": "Mozilla/5.0" }
+      },
+      socketPath: "/tmp/linux-hw.sock",
+      platform: "linux",
+      isVM: false,
+      isLinuxTvos: true
+    });
+    assert.equal(linuxHw.args[0], "--no-config");
+    assert.ok(linuxHw.args.includes("--vo=gpu"));
+    assert.ok(linuxHw.args.includes("--gpu-api=opengl"));
+    assert.ok(linuxHw.args.includes("--gpu-context=wayland"));
+    assert.ok(linuxHw.args.includes("--wayland-internal-vsync=no"));
+    assert.ok(linuxHw.args.includes("--wayland-present=no"));
+    const refIdx = linuxHw.args.indexOf("--referrer=https://www.bilibili.com/");
+    const uaIdx = linuxHw.args.indexOf("--user-agent=Mozilla/5.0");
+    const audioIdx = linuxHw.args.indexOf("--audio-file=https://cdn.example.com/a.m4s");
+    assert.ok(refIdx >= 0 && uaIdx >= 0 && audioIdx > refIdx && audioIdx > uaIdx);
+
+    const linuxVm = buildMpvPlaybackArgs({
+      options: { url: "http://nas.local/movie.mp4" },
+      socketPath: "/tmp/linux-vm.sock",
+      platform: "linux",
+      isVM: true
+    });
+    assert.equal(linuxVm.args[0], "--no-config");
+    assert.equal(linuxVm.args.includes("--wayland-internal-vsync=no"), false);
+
+    const darwinBuilt = buildMpvPlaybackArgs({
+      options: { url: "http://nas.local/movie.mp4" },
+      socketPath: "/tmp/darwin.sock",
+      platform: "darwin",
+      isVM: false
+    });
+    assert.equal(darwinBuilt.args[0], "--no-config");
+    assert.equal(darwinBuilt.args.includes("--wayland-internal-vsync=no"), false);
+  });
+
+  it("refines Linux resolveEffectiveAudioOutput so auto/pipewire/pulse never force exclusive or spdif", () => {
+    assert.deepEqual(
+      resolveEffectiveAudioOutput({ platform: "linux", audioPassthrough: true, audioDevice: "auto" }),
+      { exclusive: "no", spdif: "", channels: "auto-safe" }
+    );
+    assert.deepEqual(
+      resolveEffectiveAudioOutput({
+        platform: "linux",
+        audioPassthrough: true,
+        audioDevice: "pipewire/alsa_output.pci-0000_00_1f.3.analog-stereo"
+      }),
+      { exclusive: "no", spdif: "", channels: "auto-safe" }
+    );
+    assert.deepEqual(
+      resolveEffectiveAudioOutput({
+        platform: "linux",
+        audioPassthrough: true,
+        audioDevice: "pulse/alsa_output.pci-0000_00_1f.3.analog-stereo"
+      }),
+      { exclusive: "no", spdif: "", channels: "auto-safe" }
+    );
+    assert.deepEqual(
+      resolveEffectiveAudioOutput({
+        platform: "linux",
+        audioPassthrough: true,
+        audioDevice: "alsa/hdmi:CARD=PCH,DEV=0"
+      }),
+      { exclusive: "yes", spdif: "ac3,eac3,dts,dts-hd,truehd", channels: "auto" }
+    );
+    assert.deepEqual(
+      resolveEffectiveAudioOutput({
+        platform: "linux",
+        audioPassthrough: true,
+        audioDevice: "alsa/iec958:CARD=PCH,DEV=0"
+      }),
+      { exclusive: "yes", spdif: "ac3,eac3,dts,dts-hd,truehd", channels: "auto" }
+    );
+  });
+
+  it("downgrades audio output via IPC when stuck-clock watchdog detects frozen Frame 1 under exclusive/spdif", async () => {
+    const sockPath = path.join(os.tmpdir(), `cora-stuck-${process.pid}-${crypto.randomUUID().slice(0, 6)}.sock`);
+    cleanupPaths.push(sockPath);
+
+    const receivedCommands = [];
+    const ipcServer = net.createServer((socket) => {
+      let buf = "";
+      socket.on("data", (chunk) => {
+        buf += chunk.toString("utf8");
+        let idx = buf.indexOf("\n");
+        while (idx >= 0) {
+          const line = buf.slice(0, idx).trim();
+          buf = buf.slice(idx + 1);
+          if (line) {
+            const msg = JSON.parse(line);
+            receivedCommands.push(msg.command);
+            const [cmd, arg1] = msg.command;
+            let data = null;
+            if (cmd === "get_property") {
+              if (arg1 === "time-pos") data = 0;
+              else if (arg1 === "duration") data = 224.6;
+              else if (arg1 === "pause") data = false;
+              else if (arg1 === "eof-reached") data = false;
+              else if (arg1 === "core-idle") data = false;
+              else if (arg1 === "paused-for-cache") data = false;
+              else if (arg1 === "track-list") data = [];
+            }
+            socket.write(JSON.stringify({ request_id: msg.request_id, data, error: "success" }) + "\n");
+          }
+          idx = buf.indexOf("\n");
+        }
+      });
+    });
+    await new Promise((resolve) => ipcServer.listen(sockPath, resolve));
+
+    const engine = new MpvEngine();
+    engine.socketPath = sockPath;
+    engine.isActive = true;
+    engine.activeAudioExclusive = "yes";
+    engine.activeAudioSpdif = "ac3,eac3,dts,dts-hd,truehd";
+    await engine.connectIPC();
+
+    try {
+      // First poll starts the stuck-clock timer at time-pos=0
+      await engine.pollState();
+      // Simulate 2.1s elapsed with time-pos still stuck at 0
+      engine.stuckClockStartMs = Date.now() - 2100;
+      await engine.pollState();
+      await new Promise((r) => setTimeout(r, 40));
+
+      const setCmds = receivedCommands.filter((c) => c[0] === "set_property" || c[0] === "ao-reload");
+      assert.deepEqual(setCmds, [
+        ["set_property", "audio-spdif", ""],
+        ["set_property", "audio-exclusive", "no"],
+        ["set_property", "audio-channels", "auto-safe"],
+        ["ao-reload"]
+      ]);
+    } finally {
+      engine.ipcClient?.destroy();
+      await closeServer(ipcServer);
+    }
+  });
+
+  it("keeps LinuxTVOS mpv.conf safe and cora-session.sh reusing existing systemd user D-Bus socket", () => {
+    const mpvConfPath = path.resolve(process.cwd(), "../LinuxTVOS/config/mpv.conf");
+    const mpvConf = fs.readFileSync(mpvConfPath, "utf8");
+    assert.ok(mpvConf.includes("vo=gpu"));
+    assert.ok(mpvConf.includes("wayland-internal-vsync=no"));
+    assert.equal(mpvConf.includes("vo=gpu-next"), false);
+    assert.equal(mpvConf.includes("target-colorspace-hint=yes"), false);
+
+    const sessionPath = path.resolve(process.cwd(), "../LinuxTVOS/session/cora-session.sh");
+    const sessionSh = fs.readFileSync(sessionPath, "utf8");
+    const reuseIdx = sessionSh.indexOf('[[ -S "/run/user/${MY_UID}/bus" ]]');
+    const dbusRunIdx = sessionSh.indexOf("exec dbus-run-session");
+    assert.ok(reuseIdx > 0, "cora-session.sh checks /run/user/${MY_UID}/bus");
+    assert.ok(sessionSh.includes('export DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/${MY_UID}/bus"'));
+    assert.ok(dbusRunIdx > reuseIdx, "reuses existing user bus before falling back to dbus-run-session");
   });
 });

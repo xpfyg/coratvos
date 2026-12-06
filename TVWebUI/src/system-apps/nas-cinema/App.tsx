@@ -7,6 +7,7 @@ import {
   useAIContext,
   useBack,
   useDesignUnit,
+  useIsAppActive,
   useNavigationStack,
   useRemoteCommand,
   useRemoteProfile,
@@ -16,6 +17,7 @@ import {
   type ExternalDriveInfo,
   type TVRouteBase
 } from "@cora/sdk";
+import { AppActiveProvider } from "../../system/apps/AppHost";
 import { CapsuleNavbar } from "./components/CapsuleNavbar";
 import { ServerEditorSheet } from "./components/ServerEditorSheet";
 import { FilesBrowser } from "./screens/FilesBrowser";
@@ -179,6 +181,7 @@ function resolveNasTabRoute(route?: string): NasTabId | null {
 
 const NASCinemaApp: React.FC<AppProps> = ({ launch }) => {
   const { toast } = useSystem();
+  const isAppActive = useIsAppActive();
   const [sysPrefs] = useSystemPrefs();
   const u = useDesignUnit();
   const initial = useMemo(loadLocalStore, []);
@@ -761,10 +764,16 @@ const NASCinemaApp: React.FC<AppProps> = ({ launch }) => {
 
   return (
     <>
-      <TVNavigationStack
-        stack={nav.stack}
-        onPop={() => nav.pop()}
-        renderScreen={(route) => {
+      <AppActiveProvider value={isAppActive && !playing}>
+        <div
+          className="nas-nav-underlay"
+          style={playing ? { visibility: "hidden", pointerEvents: "none" } : undefined}
+          aria-hidden={Boolean(playing) || undefined}
+        >
+          <TVNavigationStack
+            stack={nav.stack}
+            onPop={() => nav.pop()}
+            renderScreen={(route) => {
           if (route.kind === "detail") {
             const liveItem = enriched.find((i) => i.id === route.itemId) || route.snapshot;
             if (!liveItem) return null;
@@ -884,7 +893,9 @@ const NASCinemaApp: React.FC<AppProps> = ({ launch }) => {
             </div>
           );
         }}
-      />
+          />
+        </div>
+      </AppActiveProvider>
 
       {playing && (
         <NasPlayerScreen

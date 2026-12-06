@@ -56,6 +56,17 @@
   --glass-thick-blur: blur(28px) saturate(150%);
   --glass-edge: inset 0 1px 0 rgba(255, 255, 255, 0.14), inset 0 0 0 1px rgba(255, 255, 255, 0.06);
 
+  /* ---- tvOS 26 悬浮毛玻璃导航胶囊材质（<2% 视口面积，N100 亦可保持真实毛玻璃） ---- */
+  --glass-tabbar-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.16) 0%, rgba(255, 255, 255, 0.07) 100%),
+    rgba(22, 24, 32, 0.44);
+  --glass-tabbar-blur: blur(26px) saturate(190%) brightness(1.06);
+  --glass-tabbar-blur-low-fx: blur(20px) saturate(180%);
+  --glass-tabbar-shadow:
+    0 calc(16 * var(--u)) calc(40 * var(--u)) rgba(0, 0, 0, 0.42),
+    inset 0 1px 0 rgba(255, 255, 255, 0.34),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.08),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.14);
+
   /* ---- 圆角 ---- */
   --r-icon: calc(24 * var(--u));
   --r-card: calc(20 * var(--u));

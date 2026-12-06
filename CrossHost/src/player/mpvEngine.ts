@@ -50,6 +50,39 @@ export interface BuildMpvPlaybackArgsInput {
 }
 
 const SPDIF_PASSTHROUGH_CODECS = "ac3,eac3,dts,dts-hd,truehd";
+const STUCK_CLOCK_FALLBACK_MS = 2000;
+const STUCK_CLOCK_MIN_ADVANCE_SEC = 0.05;
+
+export function resolveEffectiveAudioOutput(input: {
+  platform?: NodeJS.Platform;
+  audioPassthrough: boolean;
+  audioDevice?: string;
+  macHdmiHbrPatched?: boolean;
+}): { exclusive: "yes" | "no"; spdif: string; channels: string } {
+  if (!input.audioPassthrough) {
+    return { exclusive: "no", spdif: "", channels: "auto-safe" };
+  }
+  const platform = input.platform ?? process.platform;
+  const audioDevice = (input.audioDevice || "auto").trim();
+  if (platform === "darwin") {
+    // 标准版 macOS CoreAudio 不支持 E-AC-3 / TrueHD / DTS-HD 源码直通；
+    // 在内置扬声器或普通显示器上强传 `--audio-spdif` 会导致 `ao/coreaudio_exclusive` 报错并卡死 `gpu-next` 首帧。
+    // 仅当检测到定制 HBR 补丁二进制且显式选定外接设备时才启用源码直通，其余情况走 CoreAudio 无损多声道 LPCM。
+    if (input.macHdmiHbrPatched && audioDevice && audioDevice !== "auto") {
+      return { exclusive: "yes", spdif: SPDIF_PASSTHROUGH_CODECS, channels: "auto" };
+    }
+    return { exclusive: "no", spdif: "", channels: "auto-safe" };
+  }
+  if (platform === "linux") {
+    // Linux 下当 audioDevice 为 auto / pipewire/* / pulse/*（非显式 ALSA 数字直通端点 alsa/hdmi:* 或 alsa/iec958:*）时，
+    // 不得强开 exclusive="yes" 或 SPDIF，否则会与共享 PipeWire 立体声 sink 冲突导致音频时钟停滞、首帧卡死。
+    if (!/^alsa\/(hdmi|iec958):/i.test(audioDevice)) {
+      return { exclusive: "no", spdif: "", channels: "auto-safe" };
+    }
+    return { exclusive: "yes", spdif: SPDIF_PASSTHROUGH_CODECS, channels: "auto" };
+  }
+  return { exclusive: "yes", spdif: SPDIF_PASSTHROUGH_CODECS, channels: "auto" };
+}
 
 function sanitizeHeaderString(raw: string): string {
   return raw.replace(/[\r\n]+/g, "").trim();
@@ -248,6 +281,7 @@ export function buildMpvPlaybackArgs(input: BuildMpvPlaybackArgsInput): {
 
   const headerResult = buildHeaderArgs(input.options.url, input.options.authHeader, input.options.headers);
   const args: string[] = [
+    "--no-config",
     "--keep-open=yes",
     "--force-window=immediate",
     "--no-border",
@@ -265,7 +299,7 @@ export function buildMpvPlaybackArgs(input: BuildMpvPlaybackArgsInput): {
     ...(isVM
       ? ["--gpu-api=opengl"]
       : isLinux
-        ? ["--gpu-api=opengl", "--gpu-context=wayland"]
+        ? ["--gpu-api=opengl", "--gpu-context=wayland", "--wayland-internal-vsync=no", "--wayland-present=no"]
         : ["--target-colorspace-hint=yes"]),
     "--sub-auto=fuzzy",
     "--audio-samplerate=0",
@@ -417,11 +451,17 @@ export class MpvEngine {
   private desiredPaused: boolean | null = null;
   private hasPolledState = false;
   private spawnedPaused = false;
+  private activeAudioExclusive: "yes" | "no" = "no";
+  private activeAudioSpdif = "";
+  private stuckClockStartMs: number | null = null;
+  private stuckClockBasePos = 0;
+  private stuckClockFallbackTriggered = false;
 
   public static normalizeOpenPlayerOptions = normalizeOpenPlayerOptions;
   public static buildAudioFilterSpec = buildAudioFilterSpec;
   public static buildHeaderArgs = buildHeaderArgs;
   public static buildMpvPlaybackArgs = buildMpvPlaybackArgs;
+  public static resolveEffectiveAudioOutput = resolveEffectiveAudioOutput;
 
   constructor(projectRoot?: string) {
     this.projectRoot = projectRoot;
@@ -633,7 +673,7 @@ export class MpvEngine {
       if (this.audioDevice.startsWith("alsa/")) {
         return "alsa,pipewire,pulse";
       }
-      return this.audioPassthrough ? "pipewire,alsa,pulse" : "pipewire,pulse,alsa";
+      return "pipewire,pulse,alsa";
     }
     return "";
   }
@@ -726,24 +766,22 @@ export class MpvEngine {
   }
 
   private resolveEffectiveAudioOutput(): { exclusive: "yes" | "no"; spdif: string; channels: string } {
-    if (!this.audioPassthrough) {
-      return { exclusive: "no", spdif: "", channels: "auto-safe" };
-    }
-    if (process.platform === "darwin") {
-      // 标准版 macOS CoreAudio 不支持 E-AC-3 / TrueHD / DTS-HD 源码直通；
-      // 在内置扬声器或普通显示器上强传 `--audio-spdif` 会导致 `ao/coreaudio_exclusive` 报错并卡死 `gpu-next` 首帧。
-      // 仅当检测到定制 HBR 补丁二进制且显式选定外接设备时才启用源码直通，其余情况走 CoreAudio 无损多声道 LPCM。
-      if (this.macHdmiHbrPatched && this.audioDevice && this.audioDevice !== "auto") {
-        return { exclusive: "yes", spdif: SPDIF_PASSTHROUGH_CODECS, channels: "auto" };
-      }
-      return { exclusive: "no", spdif: "", channels: "auto-safe" };
-    }
-    return { exclusive: "yes", spdif: SPDIF_PASSTHROUGH_CODECS, channels: "auto" };
+    return resolveEffectiveAudioOutput({
+      platform: process.platform,
+      audioPassthrough: this.audioPassthrough,
+      audioDevice: this.audioDevice,
+      macHdmiHbrPatched: this.macHdmiHbrPatched
+    });
   }
 
   private async applyAudioPropertiesIPC(reloadAo: boolean) {
     if (!this.ipcClient || this.ipcClient.destroyed) return;
     const eff = this.resolveEffectiveAudioOutput();
+    this.activeAudioExclusive = this.isActive ? eff.exclusive : "no";
+    this.activeAudioSpdif = eff.spdif;
+    this.stuckClockStartMs = null;
+    this.stuckClockBasePos = this.currentTime;
+    this.stuckClockFallbackTriggered = false;
     await this.sendIPC(["set_property", "audio-device", this.audioDevice || "auto"]);
     await this.sendIPC(["set_property", "audio-exclusive", this.isActive ? eff.exclusive : "no"]);
     await this.sendIPC(["set_property", "audio-spdif", eff.spdif]);
@@ -1238,6 +1276,11 @@ export class MpvEngine {
     this.subDelay = 0;
     this.audioOutputMode = null;
     this.audioOutputSummary = null;
+    this.activeAudioExclusive = "no";
+    this.activeAudioSpdif = "";
+    this.stuckClockStartMs = null;
+    this.stuckClockBasePos = 0;
+    this.stuckClockFallbackTriggered = false;
     this.onWindowStateNeeded?.(false);
     this.killProcessOnly();
     this.cleanupTempSubtitles();
@@ -1284,6 +1327,11 @@ export class MpvEngine {
     const shouldPauseAtSpawn =
       this.desiredPaused === true || (isRespawn && this.hasPolledState && !this.isPlaying);
     this.spawnedPaused = shouldPauseAtSpawn;
+    this.activeAudioExclusive = isVM ? "no" : effAudio.exclusive;
+    this.activeAudioSpdif = isVM ? "" : effAudio.spdif;
+    this.stuckClockStartMs = null;
+    this.stuckClockBasePos = this.currentTime;
+    this.stuckClockFallbackTriggered = false;
     const spawnAfSpec = isVM || !effAudio.spdif ? buildAudioFilterSpec(this.audioFilter) : "";
     const spawnRate = this.playbackRate;
     const spawnSubDelay = this.subDelay;
@@ -1338,21 +1386,8 @@ export class MpvEngine {
           msg.includes("Device or resource busy"))
       ) {
         aoFallbackTriggered = true;
-        void (async () => {
-          const isAlive = () =>
-            this.isActive &&
-            this.proc === proc &&
-            Boolean(this.ipcClient && !this.ipcClient.destroyed) &&
-            this.playbackSessionSeq === sessionSeq;
-          if (!isAlive()) return;
-          await this.sendIPC(["set_property", "audio-spdif", ""]);
-          if (!isAlive()) return;
-          await this.sendIPC(["set_property", "audio-exclusive", "no"]);
-          if (!isAlive()) return;
-          await this.sendIPC(["set_property", "audio-channels", "auto-safe"]);
-          if (!isAlive()) return;
-          await this.sendIPC(["ao-reload"]);
-        })();
+        this.stuckClockFallbackTriggered = true;
+        void this.downgradeAudioOutputIPC(proc, sessionSeq);
       }
     });
     proc.on("exit", () => {
@@ -1625,6 +1660,65 @@ export class MpvEngine {
     });
   }
 
+  private async downgradeAudioOutputIPC(expectedProc: ChildProcess | null, expectedSessionSeq: number): Promise<void> {
+    const isAlive = () =>
+      this.isActive &&
+      this.proc === expectedProc &&
+      Boolean(this.ipcClient && !this.ipcClient.destroyed) &&
+      this.playbackSessionSeq === expectedSessionSeq;
+    if (!isAlive()) return;
+    this.activeAudioSpdif = "";
+    this.activeAudioExclusive = "no";
+    this.stuckClockStartMs = null;
+    await this.sendIPC(["set_property", "audio-spdif", ""]);
+    if (!isAlive()) return;
+    await this.sendIPC(["set_property", "audio-exclusive", "no"]);
+    if (!isAlive()) return;
+    await this.sendIPC(["set_property", "audio-channels", "auto-safe"]);
+    if (!isAlive()) return;
+    await this.sendIPC(["ao-reload"]);
+  }
+
+  private checkStuckClockFallback(
+    pos: unknown,
+    paused: unknown,
+    pausedForCache: unknown,
+    expectedProc: ChildProcess | null,
+    expectedSessionSeq: number
+  ) {
+    const exclusiveOrSpdifActive = this.activeAudioExclusive === "yes" || Boolean(this.activeAudioSpdif);
+    const shouldMonitor =
+      this.isActive &&
+      this.desiredPaused !== true &&
+      !this.spawnedPaused &&
+      !this.eofReached &&
+      paused === false &&
+      pausedForCache !== true &&
+      exclusiveOrSpdifActive &&
+      !this.stuckClockFallbackTriggered;
+    if (!shouldMonitor) {
+      this.stuckClockStartMs = null;
+      return;
+    }
+    const now = Date.now();
+    const posVal = typeof pos === "number" && Number.isFinite(pos) ? Math.max(0, pos) : this.currentTime;
+    if (this.stuckClockStartMs === null) {
+      this.stuckClockStartMs = now;
+      this.stuckClockBasePos = posVal;
+      return;
+    }
+    if (posVal - this.stuckClockBasePos > STUCK_CLOCK_MIN_ADVANCE_SEC) {
+      this.stuckClockStartMs = now;
+      this.stuckClockBasePos = posVal;
+      return;
+    }
+    if (now - this.stuckClockStartMs >= STUCK_CLOCK_FALLBACK_MS) {
+      this.stuckClockFallbackTriggered = true;
+      this.stuckClockStartMs = null;
+      void this.downgradeAudioOutputIPC(expectedProc, expectedSessionSeq);
+    }
+  }
+
   private startPolling() {
     if (this.pollTimer) clearInterval(this.pollTimer);
     this.pollTimer = setInterval(() => {
@@ -1689,6 +1783,7 @@ export class MpvEngine {
       this.isPlaying = paused === false && !this.eofReached;
     }
     this.isBuffering = (idle === true || pausedForCache === true) && paused === false && !this.eofReached;
+    this.checkStuckClockFallback(pos, paused, pausedForCache, proc, sessionSeq);
     this.embeddedSubtitleText = typeof subText === "string" && subText.trim() ? subText : null;
     if (typeof aid === "number") this.selectedAudioTrack = aid;
     if (sid === false || sid === "no" || sid === null) {
@@ -1792,7 +1887,7 @@ export class MpvEngine {
         ? `${(samplerate / 1000).toFixed(samplerate % 1000 === 0 ? 0 : 1)}kHz`
         : "";
 
-    if (this.audioPassthrough) {
+    if (this.audioPassthrough && this.activeAudioExclusive === "yes") {
       this.audioOutputMode = "exclusive-pcm";
       this.audioOutputSummary = ["独占无损 LPCM", chLabel, rateLabel].filter(Boolean).join(" · ");
     } else {

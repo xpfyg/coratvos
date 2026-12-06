@@ -322,15 +322,15 @@ test("[T4-E2E-11] QQVideo DRM app test suite, TVVideoPlayer export & drmProvider
 });
 
 // =========================================================================
-// T4-E2E-12: v3.1.6 Packaging, Registry Validation & Hardware Deploy Readiness (R7)
+// T4-E2E-12: v3.1.7 Packaging, Registry Validation & Hardware Deploy Readiness (R7)
 // =========================================================================
-test("[T4-E2E-12] v3.1.6 packaging, registry validation, LinuxTVOS/uxplay & optional live probes", async () => {
+test("[T4-E2E-12] v3.1.7 packaging, registry validation, LinuxTVOS/uxplay & optional live probes", async () => {
   const rootPkg = JSON.parse(fs.readFileSync(path.join(MAC_CONTROL_ROOT, "package.json"), "utf8"));
   const hostPkg = JSON.parse(fs.readFileSync(path.join(MAC_CONTROL_ROOT, "CrossHost/package.json"), "utf8"));
   assertRequirement(
-    rootPkg.version === "3.1.6" && hostPkg.version === "3.1.6",
+    rootPkg.version === "3.1.7" && hostPkg.version === "3.1.7",
     "T4-E2E-12",
-    `Expected version 3.1.6 in root (${rootPkg.version}) & CrossHost (${hostPkg.version}) for R7 (M7)`
+    `Expected version 3.1.7 in root (${rootPkg.version}) & CrossHost (${hostPkg.version}) for R7 (M7)`
   );
 
   // Market validation
@@ -389,9 +389,9 @@ test("[T4-E2E-12] v3.1.6 packaging, registry validation, LinuxTVOS/uxplay & opti
     try {
       const liveTv = await jsonFetch("http://coraos.local:8765/api/system/status");
       assertRequirement(
-        liveTv.data?.systemVersion === "3.1.6",
+        liveTv.data?.systemVersion === "3.1.7",
         "T4-E2E-12",
-        `Live coraos.local systemVersion expected 3.1.6, got ${liveTv.data?.systemVersion}`
+        `Live coraos.local systemVersion expected 3.1.7, got ${liveTv.data?.systemVersion}`
       );
     } catch (err) {
       assertRequirement(false, "T4-E2E-12", `Live coraos.local unreachable in --live mode: ${err}`);

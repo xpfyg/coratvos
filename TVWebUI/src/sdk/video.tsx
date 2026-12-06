@@ -1280,7 +1280,7 @@ export const TVPlayerViewController: React.FC<TVPlayerViewControllerProps> = ({
     }
   }, [useNativeMpv, appActive, src]);
 
-  const underlayVisible = useNativeMpv && appActive && !internalError && nativeSurfaceReady;
+  const underlayVisible = useNativeMpv && appActive && Boolean(src) && !internalError;
   useEffect(() => {
     if (!underlayVisible) return;
     return acquireUnderlaySurface();
