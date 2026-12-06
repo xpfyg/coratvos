@@ -2,6 +2,7 @@ import { useCallback, useSyncExternalStore } from "react";
 import type {
   CustomWallpaperKind,
   DynamicWallpaperStyle,
+  HomeFolderRecord,
   ScreensaverStyle,
   SystemLocaleSetting,
   TVSystemPrefs,
@@ -64,6 +65,8 @@ export const DEFAULT_SYSTEM_PREFS: TVSystemPrefs = {
   devProPreview: false,
   uninstalledExternalAppIds: [],
   homeAppOrder: [],
+  homeFolders: [],
+  oobeCompleted: false,
   dockAppOrder: [],
   externalAppOrder: [],
   wallpaperStyle: "off",
@@ -71,7 +74,11 @@ export const DEFAULT_SYSTEM_PREFS: TVSystemPrefs = {
   customWallpaperKind: "video",
   customWallpaperName: "",
   wallpaperTopShelfMode: "smart",
-  wallpaperSound: false
+  wallpaperSound: false,
+  aerialVideoDirs: [],
+  dlnaEnabled: true,
+  airplayEnabled: true,
+  castingName: ""
 };
 
 export function inferWallpaperKindFromUrl(url: string): CustomWallpaperKind {
@@ -119,6 +126,33 @@ function normalizeProfiles(raw: unknown): TVUserProfile[] {
     });
   }
   return out.length > 0 ? out : DEFAULT_PROFILES;
+}
+
+function normalizeHomeFolders(raw: unknown): HomeFolderRecord[] {
+  if (!Array.isArray(raw)) return [];
+  const out: HomeFolderRecord[] = [];
+  const seenFolderIds = new Set<string>();
+  const seenAppIds = new Set<string>();
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const obj = item as Record<string, unknown>;
+    const id = typeof obj.id === "string" ? obj.id.trim() : "";
+    const name = typeof obj.name === "string" ? obj.name.trim().slice(0, 24) : "";
+    if (!id || !name || seenFolderIds.has(id)) continue;
+    const rawApps = Array.isArray(obj.appIds) ? obj.appIds : [];
+    const appIds: string[] = [];
+    for (const a of rawApps) {
+      if (typeof a !== "string") continue;
+      const clean = a.trim();
+      if (!clean || seenAppIds.has(clean)) continue;
+      seenAppIds.add(clean);
+      appIds.push(clean);
+    }
+    if (appIds.length === 0) continue;
+    seenFolderIds.add(id);
+    out.push({ id, name, appIds });
+  }
+  return out;
 }
 
 export function normalizeSystemPrefs(raw?: unknown): TVSystemPrefs {
@@ -254,6 +288,8 @@ export function normalizeSystemPrefs(raw?: unknown): TVSystemPrefs {
     devProPreview: typeof r.devProPreview === "boolean" ? r.devProPreview : false,
     uninstalledExternalAppIds: normalizeIdList(r.uninstalledExternalAppIds),
     homeAppOrder,
+    homeFolders: normalizeHomeFolders(r.homeFolders),
+    oobeCompleted: typeof r.oobeCompleted === "boolean" ? r.oobeCompleted : DEFAULT_SYSTEM_PREFS.oobeCompleted,
     dockAppOrder,
     externalAppOrder,
     wallpaperStyle,
@@ -261,7 +297,11 @@ export function normalizeSystemPrefs(raw?: unknown): TVSystemPrefs {
     customWallpaperKind,
     customWallpaperName,
     wallpaperTopShelfMode,
-    wallpaperSound: typeof r.wallpaperSound === "boolean" ? r.wallpaperSound : DEFAULT_SYSTEM_PREFS.wallpaperSound
+    wallpaperSound: typeof r.wallpaperSound === "boolean" ? r.wallpaperSound : DEFAULT_SYSTEM_PREFS.wallpaperSound,
+    aerialVideoDirs: normalizeIdList(r.aerialVideoDirs),
+    dlnaEnabled: typeof r.dlnaEnabled === "boolean" ? r.dlnaEnabled : DEFAULT_SYSTEM_PREFS.dlnaEnabled,
+    airplayEnabled: typeof r.airplayEnabled === "boolean" ? r.airplayEnabled : DEFAULT_SYSTEM_PREFS.airplayEnabled,
+    castingName: typeof r.castingName === "string" ? r.castingName.trim().slice(0, 64) : DEFAULT_SYSTEM_PREFS.castingName
   };
 }
 
@@ -294,6 +334,7 @@ applyPrefsToDOM(currentPrefs);
 
 const listeners = new Set<() => void>();
 const screensaverListeners = new Set<() => void>();
+const oobeListeners = new Set<() => void>();
 
 function emitPrefs() {
   for (const fn of listeners) fn();
@@ -373,6 +414,15 @@ export function triggerScreensaverNow() {
 export function onScreensaverTrigger(fn: () => void): () => void {
   screensaverListeners.add(fn);
   return () => screensaverListeners.delete(fn);
+}
+
+export function triggerOobeNow() {
+  for (const fn of oobeListeners) fn();
+}
+
+export function onOobeTrigger(fn: () => void): () => void {
+  oobeListeners.add(fn);
+  return () => oobeListeners.delete(fn);
 }
 
 /** 为跨平台宿主（Electron / Linux TVOS）提供 Apple tvOS 物理建模触感音效 */

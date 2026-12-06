@@ -4,10 +4,25 @@ import http from "node:http";
 import https from "node:https";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { WebSocket, WebSocketServer } from "ws";
-import { hostFetch } from "../system/runtimeEnv";
+import { DlnaRenderer, type DlnaTransportState } from "../casting/dlnaRenderer";
+import { UxPlayManager } from "../casting/uxplayManager";
+import { AerialCacheManager } from "../system/aerialCache";
+import { detectMemoryProfile, hostFetch } from "../system/runtimeEnv";
 import { sysLog } from "../system/systemLogger";
-import type { ConnectedPlayerInfo, GameManifestItem, RemoteCommand, ServerStateSnapshot, StreamingChannel, TVSceneMode } from "../types";
+import type {
+  ConnectedPlayerInfo,
+  GameManifestItem,
+  NativeAudioFilterOptions,
+  NativePlayerTickPayload,
+  NativeSubtitleOption,
+  OpenPlayerOptions,
+  RemoteCommand,
+  ServerStateSnapshot,
+  StreamingChannel,
+  TVSceneMode
+} from "../types";
 import { AppPluginHost, type AppMediaProxyConfig, type PluginPackageDescriptor } from "./appPluginHost";
 import {
   GAME_MIME_MAP,
@@ -18,7 +33,14 @@ import {
   type ImportGameSpec
 } from "./gameImporter";
 import { MarketService, OFFICIAL_MARKET_SOURCE_URL, type AppPackageRuntime, type MarketAppEntry } from "./marketService";
-import { detectLANAddresses, loadOrCreateDeviceId, MdnsResponder, type NetworkChangeInfo } from "./networkDiscovery";
+import {
+  detectLANAddresses,
+  discoverWebDAVServices,
+  loadOrCreateDeviceId,
+  MdnsResponder,
+  type DiscoveredWebDAVService,
+  type NetworkChangeInfo
+} from "./networkDiscovery";
 
 const VIDEO_EXTS = new Set([
   ".mp4", ".mkv", ".mov", ".m4v", ".avi", ".ts", ".m2ts", ".webm", ".flv", ".wmv", ".mpg", ".mpeg"
@@ -32,6 +54,13 @@ class PayloadTooLargeError extends Error {
   constructor() {
     super("Request payload exceeds maximum allowed size");
     this.name = "PayloadTooLargeError";
+  }
+}
+
+class InvalidJsonPayloadError extends Error {
+  constructor(message = "Invalid JSON payload") {
+    super(message);
+    this.name = "InvalidJsonPayloadError";
   }
 }
 
@@ -197,7 +226,7 @@ export interface CompanionRouteHandlers {
 }
 
 export interface SystemRouteHandlers {
-  getStatus: () => Record<string, unknown>;
+  getStatus: (opts?: { refreshAudio?: boolean }) => Record<string, unknown>;
   setAudioPassthrough: (enabled: boolean) => { ok: boolean; audioPassthrough: boolean };
   selectAudioDevice: (id: string) => Promise<{ ok: boolean }>;
   scanWifi: () => Promise<unknown>;
@@ -255,6 +284,23 @@ export interface CloudRouteHandlers {
   logout: () => Promise<unknown>;
 }
 
+export interface PlayerRouteHandlers {
+  getStatus: () => NativePlayerTickPayload;
+  open: (options: OpenPlayerOptions) => Promise<{ ok: boolean; error?: string }>;
+  command: (spec: {
+    action: string;
+    time?: number;
+    delta?: number;
+    rate?: number;
+    active?: boolean;
+    index?: number;
+    trackId?: number | "no";
+    seconds?: number;
+    sub?: NativeSubtitleOption;
+    filter?: NativeAudioFilterOptions;
+  }) => Promise<{ ok: boolean; error?: string }>;
+}
+
 interface ClientSession {
   id: string;
   ws: WebSocket;
@@ -268,6 +314,7 @@ export class LocalControlServer {
   private clients = new Map<string, ClientSession>();
   private readonly artworkCacheDir: string;
   private readonly wallpapersDir: string;
+  private readonly subtitleCacheDir: string;
   private inFlightArtwork = new Map<string, Promise<{ filePath: string; mime: string } | null>>();
   public readonly pluginHost: AppPluginHost;
   public readonly marketService: MarketService;
@@ -285,7 +332,37 @@ export class LocalControlServer {
   public aiHandlers?: AIRouteHandlers;
   public companionHandlers?: CompanionRouteHandlers;
   public cloudHandlers?: CloudRouteHandlers;
+  public playerHandlers?: PlayerRouteHandlers;
   public artworkOptimizer?: (buf: Buffer, mime: string, ext: string) => Buffer | null;
+  public openSubtitlesBaseUrl = process.env.CORA_OPENSUBTITLES_BASE_URL?.trim() || "https://api.opensubtitles.com/api/v1";
+  public discoverWebdavHandler?: () => Promise<DiscoveredWebDAVService[]>;
+  public aerialCache: AerialCacheManager;
+  private _dlnaRenderer?: DlnaRenderer;
+  private dlnaLastKnownMuted = false;
+  private dlnaLastKnownVolume = 50;
+  public uxplayManager?: UxPlayManager;
+  public castingHandlers?: {
+    stopDlna?: () => void;
+    reportDlnaState?: (spec: {
+      sessionId?: string;
+      state: DlnaTransportState;
+      position?: number;
+      duration?: number;
+      reason?: string;
+    }) => { ok: boolean };
+    toggleService?: (service: "dlna" | "airplay", enabled: boolean, name?: string) => Promise<{ ok: boolean }>;
+  };
+
+  public get dlnaRenderer(): DlnaRenderer | undefined {
+    return this._dlnaRenderer;
+  }
+
+  public set dlnaRenderer(next: DlnaRenderer | undefined) {
+    if (this._dlnaRenderer && this._dlnaRenderer !== next) {
+      this._dlnaRenderer.stop();
+    }
+    this._dlnaRenderer = next;
+  }
 
   constructor(private readonly roots: ServerRoots) {
     fs.mkdirSync(this.roots.userDataDir, { recursive: true });
@@ -293,6 +370,9 @@ export class LocalControlServer {
     fs.mkdirSync(this.artworkCacheDir, { recursive: true });
     this.wallpapersDir = path.join(this.roots.userDataDir, "wallpapers");
     fs.mkdirSync(this.wallpapersDir, { recursive: true });
+    this.subtitleCacheDir = path.join(this.roots.userDataDir, "subtitle_cache");
+    fs.mkdirSync(this.subtitleCacheDir, { recursive: true });
+    this.aerialCache = new AerialCacheManager({ userDataDir: this.roots.userDataDir });
     this.pluginHost = new AppPluginHost(this.roots.userDataDir);
     const installRoot = this.roots.extraAppsRoot || path.join(this.roots.userDataDir, "Apps");
     fs.mkdirSync(installRoot, { recursive: true });
@@ -300,6 +380,71 @@ export class LocalControlServer {
     this.deviceId = loadOrCreateDeviceId(this.roots.userDataDir);
     this.adminToken = loadOrCreateAdminToken(this.roots.userDataDir);
     this.mdnsResponder = new MdnsResponder(this.deviceId);
+    this._dlnaRenderer = new DlnaRenderer({
+      deviceId: this.deviceId,
+      enableSsdp: process.env.CORA_DISABLE_SSDP !== "1",
+      getPrimaryIP: () => this.primaryIP,
+      getLanIPs: () => this.lanIPs,
+      getPort: () => this.port,
+      callbacks: {
+        onPlay: async (spec) => {
+          if (spec.resume) {
+            await this.playerHandlers?.command({ action: "play" });
+          } else {
+            await this.playerHandlers?.open({
+              url: spec.uri,
+              title: spec.title,
+              posterUrl: spec.posterUrl
+            } as OpenPlayerOptions);
+          }
+        },
+        onPause: async () => {
+          await this.playerHandlers?.command({ action: "pause" });
+        },
+        onStop: async () => {
+          await this.playerHandlers?.command({ action: "stop" });
+        },
+        onSeek: async (seconds) => {
+          await this.playerHandlers?.command({ action: "seek", time: seconds });
+        },
+        onSetVolume: async (volume) => {
+          const res = await this.systemHandlers?.setVolume?.({ volume });
+          this.dlnaLastKnownVolume =
+            res && typeof res.volume === "number" && Number.isFinite(res.volume) ? res.volume : volume;
+          if (res && typeof res.isMuted === "boolean") {
+            this.dlnaLastKnownMuted = res.isMuted;
+          }
+        },
+        onSetMute: async (muted) => {
+          const st = await Promise.resolve(this.systemHandlers?.getStatus?.());
+          const currentMuted =
+            st && typeof st.isMuted === "boolean" ? st.isMuted : this.dlnaLastKnownMuted;
+          if (st && typeof st.isMuted === "boolean") {
+            this.dlnaLastKnownMuted = st.isMuted;
+          }
+          if (currentMuted !== muted) {
+            const res = await this.systemHandlers?.setVolume?.({ toggleMute: true });
+            if (res && typeof res.isMuted === "boolean") {
+              this.dlnaLastKnownMuted = res.isMuted;
+            } else {
+              this.dlnaLastKnownMuted = muted;
+            }
+          }
+        },
+        getVolumeState: async () => {
+          const st = await Promise.resolve(this.systemHandlers?.getStatus?.());
+          const volume =
+            st && typeof st.volume === "number" && Number.isFinite(st.volume)
+              ? st.volume
+              : this.dlnaLastKnownVolume;
+          const muted =
+            st && typeof st.isMuted === "boolean" ? st.isMuted : this.dlnaLastKnownMuted;
+          this.dlnaLastKnownVolume = volume;
+          this.dlnaLastKnownMuted = muted;
+          return { volume, muted };
+        }
+      }
+    });
   }
 
   private isHostAdminAuthorized(req: http.IncomingMessage): boolean {
@@ -346,6 +491,7 @@ export class LocalControlServer {
         await this.mdnsResponder.start(candidate, (info) => {
           this.onNetworkChanged?.(info);
         });
+        this._dlnaRenderer?.start();
         return candidate;
       }
     }
@@ -354,6 +500,10 @@ export class LocalControlServer {
 
   public broadcastState(snapshot: ServerStateSnapshot) {
     this.broadcastJSON(snapshot);
+  }
+
+  public broadcastPlayerTick(tick: NativePlayerTickPayload) {
+    this.broadcastJSON({ type: "player_tick", tick });
   }
 
   public broadcastJSON(payload: unknown) {
@@ -366,6 +516,7 @@ export class LocalControlServer {
   }
 
   public stop() {
+    this._dlnaRenderer?.stop();
     this.mdnsResponder.stop();
     for (const c of this.clients.values()) {
       try {
@@ -377,8 +528,10 @@ export class LocalControlServer {
     this.clients.clear();
     this.wss?.close();
     this.wss = null;
-    this.server?.close();
+    const srv = this.server;
     this.server = null;
+    srv?.close();
+    srv?.closeAllConnections?.();
   }
 
   private tryListen(port: number): Promise<boolean> {
@@ -386,6 +539,8 @@ export class LocalControlServer {
       const srv = http.createServer((req, res) => {
         void this.handleHTTP(req, res);
       });
+      srv.keepAliveTimeout = 61_000;
+      srv.headersTimeout = Math.max(srv.headersTimeout, 65_000);
       srv.on("connection", (socket) => {
         socket.setNoDelay(true);
       });
@@ -455,7 +610,7 @@ export class LocalControlServer {
       res.setHeader("Access-Control-Allow-Origin", req.headers.origin);
       res.setHeader("Vary", "Origin");
       res.setHeader("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS");
-      res.setHeader("Access-Control-Allow-Headers", "Content-Type, X-Cora-Token");
+      res.setHeader("Access-Control-Allow-Headers", "Content-Type, X-Cora-Token, X-OpenSubtitles-Api-Key");
     }
     res.setHeader("Cache-Control", "no-cache");
 
@@ -469,6 +624,17 @@ export class LocalControlServer {
     const pathname = urlObj.pathname;
 
     try {
+      if (pathname.startsWith("/dlna/")) {
+        if (!this.dlnaRenderer) {
+          res.writeHead(503, { "Content-Type": "text/plain; charset=utf-8" });
+          res.end("DLNA MediaRenderer unavailable");
+          return;
+        }
+        const rawBody = req.method === "POST" ? await readBody(req) : "";
+        const handled = await this.dlnaRenderer.handleHttpRequest(req, res, pathname, rawBody);
+        if (handled) return;
+      }
+
       if (req.method === "GET" && pathname === "/api/ping") {
         const cleanHostName = os.hostname().replace(/\.local$/i, "") || "CoraOS";
         const sanitizedHost = cleanHostName.replace(/[^a-zA-Z0-9-]/g, "").toLowerCase();
@@ -496,8 +662,7 @@ export class LocalControlServer {
         });
       }
       if (req.method === "POST" && pathname === "/api/cmd") {
-        const body = await readBody(req);
-        const cmd = JSON.parse(body || "{}") as RemoteCommand;
+        const cmd = await readJsonBody<RemoteCommand>(req);
         this.onCommand?.(cmd);
         return sendJSON(res, 200, { ok: true });
       }
@@ -506,13 +671,12 @@ export class LocalControlServer {
         if (!this.isHostAdminAuthorized(req)) {
           return sendJSON(res, 403, { ok: false, status: 403, body: "", error: "Unauthorized admin request" });
         }
-        const body = await readBody(req);
-        const spec = JSON.parse(body || "{}") as {
+        const spec = await readJsonBody<{
           url: string;
           method?: string;
           headers?: Record<string, string>;
           body?: string;
-        };
+        }>(req);
         if (!isSafeProxyTargetUrl(spec.url)) {
           return sendJSON(res, 403, { ok: false, status: 403, body: "", error: "Blocked unsafe proxy target" });
         }
@@ -537,8 +701,19 @@ export class LocalControlServer {
       if (pathname === "/api/nas-store") {
         const storePath = path.join(this.roots.userDataDir, "nas_store.json");
         if (req.method === "POST") {
-          const body = await readBody(req);
-          fs.writeFileSync(storePath, body, "utf8");
+          const rawBody = await readBody(req);
+          let parsed: unknown;
+          try {
+            parsed = JSON.parse(rawBody);
+          } catch {
+            return sendJSON(res, 400, { ok: false, error: "Invalid JSON payload" });
+          }
+          if (!parsed || typeof parsed !== "object") {
+            return sendJSON(res, 400, { ok: false, error: "NAS store payload must be a JSON object or array" });
+          }
+          const tmpFile = `${storePath}.tmp.${process.pid}.${Date.now()}`;
+          fs.writeFileSync(tmpFile, JSON.stringify(parsed), "utf8");
+          fs.renameSync(tmpFile, storePath);
           return sendJSON(res, 200, { ok: true });
         }
         if (fs.existsSync(storePath)) {
@@ -548,6 +723,29 @@ export class LocalControlServer {
           sendJSON(res, 200, {});
         }
         return;
+      }
+
+      if (req.method === "GET" && pathname === "/api/nas/discover-webdav") {
+        try {
+          const services = this.discoverWebdavHandler
+            ? await this.discoverWebdavHandler()
+            : await discoverWebDAVServices();
+          return sendJSON(res, 200, { ok: true, services });
+        } catch (err) {
+          return sendJSON(res, 500, {
+            ok: false,
+            services: [],
+            error: err instanceof Error ? err.message : String(err)
+          });
+        }
+      }
+
+      if (req.method === "GET" && pathname === "/api/subtitles/search") {
+        return await this.handleSubtitlesSearch(req, urlObj, res);
+      }
+
+      if (req.method === "POST" && pathname === "/api/subtitles/download") {
+        return await this.handleSubtitlesDownload(req, res);
       }
 
       if (pathname.startsWith("/api/app-store/")) {
@@ -591,11 +789,19 @@ export class LocalControlServer {
       }
 
       if (req.method === "POST" && pathname.startsWith("/api/app-rpc/")) {
-        const appId = decodeURIComponent(pathname.slice("/api/app-rpc/".length)).trim();
-        const body = JSON.parse((await readBody(req)) || "{}") as {
+        let appId: string;
+        try {
+          appId = decodeURIComponent(pathname.slice("/api/app-rpc/".length)).trim();
+        } catch {
+          return sendJSON(res, 400, { ok: false, error: "Invalid appId encoding" });
+        }
+        if (!appId) {
+          return sendJSON(res, 400, { ok: false, error: "Missing appId" });
+        }
+        const body = await readJsonBody<{
           operation?: string;
           params?: Record<string, unknown>;
-        };
+        }>(req);
         const result = await this.pluginHost.invokeAppRpc(appId, String(body.operation || ""), body.params || {});
         return sendJSON(res, 200, result);
       }
@@ -624,10 +830,11 @@ export class LocalControlServer {
         }
         if (req.method === "POST") {
           try {
-            const spec = JSON.parse((await readBody(req)) || "{}") as ImportGameSpec;
+            const spec = await readJsonBody<ImportGameSpec>(req);
             const games = await this.addCustomGame(spec);
             return sendJSON(res, 200, { games });
           } catch (err) {
+            if (err instanceof PayloadTooLargeError || err instanceof InvalidJsonPayloadError) throw err;
             return sendJSON(res, 400, {
               error: err instanceof Error ? err.message : String(err)
             });
@@ -669,7 +876,7 @@ export class LocalControlServer {
           if (!this.isHostAdminAuthorized(req)) {
             return sendJSON(res, 403, { ok: false, error: "Unauthorized" });
           }
-          const body = JSON.parse((await readBody(req)) || "{}") as { url?: string };
+          const body = await readJsonBody<{ url?: string }>(req);
           try {
             const added = await this.marketService.addSource(String(body.url || ""));
             return sendJSON(res, 200, {
@@ -698,7 +905,7 @@ export class LocalControlServer {
       }
 
       if (pathname === "/api/market/refresh" && req.method === "POST") {
-        const body = JSON.parse((await readBody(req)) || "{}") as { id?: string };
+        const body = await readJsonBody<{ id?: string }>(req);
         const sources = await this.marketService.refreshSources(
           typeof body.id === "string" && body.id.trim() ? body.id.trim() : undefined
         );
@@ -713,10 +920,10 @@ export class LocalControlServer {
         if (!this.isHostAdminAuthorized(req)) {
           return sendJSON(res, 403, { ok: false, error: "Unauthorized" });
         }
-        const body = JSON.parse((await readBody(req)) || "{}") as {
+        const body = await readJsonBody<{
           sourceId?: string;
           app?: MarketAppEntry;
-        };
+        }>(req);
         if (!body.app || typeof body.app !== "object") {
           return sendJSON(res, 400, { ok: false, error: "缺少 app 安装描述" });
         }
@@ -743,12 +950,12 @@ export class LocalControlServer {
           return sendJSON(res, 200, this.aiHandlers?.getConfig() ?? { provider: "openai", baseURL: "", model: "", hasApiKey: false, maskedApiKey: "", enableHostCli: true, systemPromptExtra: "" });
         }
         if (req.method === "POST") {
-          const patch = JSON.parse((await readBody(req)) || "{}") as Record<string, unknown>;
+          const patch = await readJsonBody<Record<string, unknown>>(req);
           return sendJSON(res, 200, { ok: true, config: this.aiHandlers?.saveConfig(patch) ?? {} });
         }
       }
       if (pathname === "/api/ai/test" && req.method === "POST") {
-        const patch = JSON.parse((await readBody(req)) || "{}") as Record<string, unknown>;
+        const patch = await readJsonBody<Record<string, unknown>>(req);
         return sendJSON(res, 200, (await this.aiHandlers?.testConnection(patch)) ?? { ok: false, error: "AI 模块未启用" });
       }
       if (pathname === "/api/ai/history" && req.method === "GET") {
@@ -759,7 +966,7 @@ export class LocalControlServer {
         return sendJSON(res, 200, { ok: true });
       }
       if (pathname === "/api/ai/chat" && req.method === "POST") {
-        const body = JSON.parse((await readBody(req)) || "{}") as { text?: string; includeScreen?: boolean };
+        const body = await readJsonBody<{ text?: string; includeScreen?: boolean }>(req);
         return sendJSON(
           res,
           200,
@@ -783,25 +990,25 @@ export class LocalControlServer {
         if (pathname === "/api/ai/companion/config") {
           if (req.method === "GET") return sendJSON(res, 200, ch.getConfig());
           if (req.method === "POST") {
-            const patch = JSON.parse((await readBody(req)) || "{}") as Record<string, unknown>;
+            const patch = await readJsonBody<Record<string, unknown>>(req);
             return sendJSON(res, 200, { ok: true, config: ch.saveConfig(patch) });
           }
         }
         if (pathname === "/api/ai/companion/trigger" && req.method === "POST") {
-          const body = JSON.parse((await readBody(req)) || "{}") as { trigger?: string; context?: Record<string, unknown> };
+          const body = await readJsonBody<{ trigger?: string; context?: Record<string, unknown> }>(req);
           return sendJSON(res, 200, await ch.trigger(String(body.trigger || ""), body.context || {}));
         }
         if (pathname === "/api/ai/companion/say" && req.method === "POST") {
-          const body = JSON.parse((await readBody(req)) || "{}") as { text?: string; mood?: string; speak?: boolean };
+          const body = await readJsonBody<{ text?: string; mood?: string; speak?: boolean }>(req);
           return sendJSON(res, 200, await ch.say(String(body.text || ""), body.mood, body.speak));
         }
         if (pathname === "/api/ai/tts" && req.method === "POST") {
-          const body = JSON.parse((await readBody(req)) || "{}") as {
+          const body = await readJsonBody<{
             text?: string;
             mood?: string;
             purpose?: string;
             provider?: string;
-          };
+          }>(req);
           return sendJSON(
             res,
             200,
@@ -816,11 +1023,11 @@ export class LocalControlServer {
         }
       }
       if (pathname === "/api/ai/channel-tool" && req.method === "POST") {
-        const body = JSON.parse((await readBody(req)) || "{}") as {
+        const body = await readJsonBody<{
           channelId?: string;
           tool?: string;
           args?: Record<string, unknown>;
-        };
+        }>(req);
         return sendJSON(
           res,
           200,
@@ -836,16 +1043,16 @@ export class LocalControlServer {
           return sendJSON(res, 200, (await this.aiHandlers?.uiRpc("getSemanticSnapshot")) ?? {});
         }
         if (req.method === "POST") {
-          const body = JSON.parse((await readBody(req)) || "{}") as Record<string, unknown>;
+          const body = await readJsonBody<Record<string, unknown>>(req);
           return sendJSON(res, 200, (await this.aiHandlers?.uiRpc("actFocus", body)) ?? { ok: false });
         }
       }
       if (pathname === "/api/ui/launch" && req.method === "POST") {
-        const body = JSON.parse((await readBody(req)) || "{}") as {
+        const body = await readJsonBody<{
           appId?: string;
           route?: string;
           params?: Record<string, unknown>;
-        };
+        }>(req);
         return sendJSON(
           res,
           200,
@@ -853,11 +1060,11 @@ export class LocalControlServer {
         );
       }
       if (pathname === "/api/ui/tool" && req.method === "POST") {
-        const body = JSON.parse((await readBody(req)) || "{}") as {
+        const body = await readJsonBody<{
           appId?: string;
           tool?: string;
           args?: Record<string, unknown>;
-        };
+        }>(req);
         return sendJSON(
           res,
           200,
@@ -869,7 +1076,7 @@ export class LocalControlServer {
         );
       }
       if (pathname === "/api/ui/player" && req.method === "POST") {
-        const body = JSON.parse((await readBody(req)) || "{}") as { action?: string; value?: number };
+        const body = await readJsonBody<{ action?: string; value?: number }>(req);
         return sendJSON(
           res,
           200,
@@ -877,22 +1084,152 @@ export class LocalControlServer {
         );
       }
 
+      if (pathname === "/api/player/status" && req.method === "GET") {
+        const status = this.playerHandlers?.getStatus() ?? {
+          isActive: false,
+          isPlaying: false,
+          paused: true,
+          isBuffering: false,
+          buffering: false,
+          currentTime: 0,
+          position: 0,
+          duration: 0,
+          playbackRate: 1,
+          rate: 1,
+          isBoosting2x: false,
+          audioTracks: [],
+          selectedAudioTrack: 0,
+          tracks: [],
+          subtitleTracks: [],
+          selectedSubtitleTrack: "no" as const,
+          subDelay: 0,
+          audioFilter: { nightMode: false, dialogueEnhance: false }
+        };
+        return sendJSON(res, 200, { ok: true, ...status });
+      }
+      if (pathname === "/api/player/open" && req.method === "POST") {
+        let body: Partial<OpenPlayerOptions>;
+        try {
+          body = JSON.parse((await readBody(req)) || "{}") as Partial<OpenPlayerOptions>;
+        } catch (err) {
+          if (err instanceof PayloadTooLargeError) throw err;
+          return sendJSON(res, 400, { ok: false, error: "Invalid JSON body" });
+        }
+        if (!body || typeof body !== "object" || Array.isArray(body) || !body.url || typeof body.url !== "string" || !body.url.trim()) {
+          return sendJSON(res, 400, { ok: false, error: "Missing url" });
+        }
+        if (!this.playerHandlers) {
+          return sendJSON(res, 503, { ok: false, error: "Player unavailable" });
+        }
+        return sendJSON(res, 200, await this.playerHandlers.open(body as OpenPlayerOptions));
+      }
+      if (pathname === "/api/player/command" && req.method === "POST") {
+        let body: {
+          action?: string;
+          time?: number;
+          delta?: number;
+          rate?: number;
+          active?: boolean;
+          index?: number;
+          trackId?: number | "no";
+          seconds?: number;
+          sub?: NativeSubtitleOption;
+          filter?: NativeAudioFilterOptions;
+        };
+        try {
+          body = JSON.parse((await readBody(req)) || "{}") as typeof body;
+        } catch (err) {
+          if (err instanceof PayloadTooLargeError) throw err;
+          return sendJSON(res, 400, { ok: false, error: "Invalid JSON body" });
+        }
+        if (!body || typeof body !== "object" || Array.isArray(body) || !body.action || typeof body.action !== "string") {
+          return sendJSON(res, 400, { ok: false, error: "Missing action" });
+        }
+        if (!this.playerHandlers) {
+          return sendJSON(res, 503, { ok: false, error: "Player unavailable" });
+        }
+        return sendJSON(
+          res,
+          200,
+          await this.playerHandlers.command({
+            ...body,
+            action: body.action
+          })
+        );
+      }
+
       if (pathname === "/api/system/status" && req.method === "GET") {
-        return sendJSON(res, 200, this.systemHandlers?.getStatus() ?? {});
+        const refreshAudio = urlObj.searchParams.get("refreshAudio") === "1";
+        const status = { ...(this.systemHandlers?.getStatus({ refreshAudio }) ?? {}) } as Record<string, unknown>;
+        if (status.memoryTier !== "standard" && status.memoryTier !== "compact") {
+          status.memoryTier = detectMemoryProfile().tier === "compact" ? "compact" : "standard";
+        }
+        if (typeof status.hdrSupported !== "boolean") {
+          status.hdrSupported = Boolean(status.hdrEnabled);
+        }
+        if (typeof status.audioPassthroughSupported !== "boolean") {
+          status.audioPassthroughSupported = Boolean(status.mpvAvailable || status.audioPassthrough);
+        }
+        if (!status.airplay) {
+          const ux = this.uxplayManager?.getStatus();
+          status.airplay = ux
+            ? {
+                available: ux.available,
+                running: ux.running,
+                mirroring: ux.mirroring,
+                enabled: ux.enabled,
+                name: ux.name
+              }
+            : {
+                available: false,
+                running: false,
+                mirroring: false,
+                enabled: true,
+                name: String(status.hostname || "CoraOS")
+              };
+        }
+        if (!status.dlna) {
+          const dl = this.dlnaRenderer?.getStatus();
+          status.dlna = dl
+            ? {
+                running: dl.running,
+                enabled: dl.enabled,
+                friendlyName: dl.friendlyName,
+                udn: dl.udn,
+                transportState: dl.transportState,
+                title: dl.title
+              }
+            : {
+                running: false,
+                enabled: true,
+                friendlyName: String(status.hostname || "CoraOS")
+              };
+        }
+        if (!status.networkQuality) {
+          status.networkQuality = {
+            online: this.aerialCache.networkOnline && this.lanIPs.length > 0,
+            weakNetwork: this.aerialCache.lowBandwidthHint,
+            rttMs: this.aerialCache.lastRttMs
+          };
+        }
+        if (!status.aerialCache) {
+          status.aerialCache = this.aerialCache.getSummary();
+        }
+        return sendJSON(res, 200, status);
       }
       if (pathname === "/api/system/audio-passthrough" && req.method === "POST") {
-        const body = JSON.parse((await readBody(req)) || "{}") as { enabled?: boolean };
+        const body = await readJsonBody<{ enabled?: boolean }>(req);
         return sendJSON(res, 200, this.systemHandlers?.setAudioPassthrough(!!body.enabled) ?? { ok: false });
       }
       if (pathname === "/api/system/audio-device" && req.method === "POST") {
-        const body = JSON.parse((await readBody(req)) || "{}") as { id?: string };
+        const body = await readJsonBody<{ id?: string }>(req);
         return sendJSON(res, 200, (await this.systemHandlers?.selectAudioDevice(body.id || "")) ?? { ok: false });
       }
       if (pathname === "/api/system/wifi/scan" && req.method === "POST") {
         return sendJSON(res, 200, (await this.systemHandlers?.scanWifi()) ?? { supported: false, networks: [] });
       }
       if (pathname === "/api/system/wifi/connect" && req.method === "POST") {
-        const body = JSON.parse((await readBody(req)) || "{}") as { ssid?: string; password?: string };
+        const body = await readJsonBody<{ ssid?: string; password?: string }>(req);
         return sendJSON(
           res,
           200,
@@ -907,7 +1244,7 @@ export class LocalControlServer {
         );
       }
       if (pathname === "/api/system/bluetooth/power" && req.method === "POST") {
-        const body = JSON.parse((await readBody(req)) || "{}") as { enabled?: boolean };
+        const body = await readJsonBody<{ enabled?: boolean }>(req);
         return sendJSON(
           res,
           200,
@@ -918,10 +1255,10 @@ export class LocalControlServer {
         );
       }
       if (pathname === "/api/system/bluetooth/pair" && req.method === "POST") {
-        const body = JSON.parse((await readBody(req)) || "{}") as {
+        const body = await readJsonBody<{
           mac?: string;
           action?: "connect" | "disconnect" | "unpair";
-        };
+        }>(req);
         return sendJSON(
           res,
           200,
@@ -929,9 +1266,9 @@ export class LocalControlServer {
         );
       }
       if (pathname === "/api/system/power" && req.method === "POST") {
-        const body = JSON.parse((await readBody(req)) || "{}") as {
+        const body = await readJsonBody<{
           action?: "sleep" | "reboot" | "poweroff" | "fullscreen" | "quit";
-        };
+        }>(req);
         return sendJSON(
           res,
           200,
@@ -939,19 +1276,19 @@ export class LocalControlServer {
         );
       }
       if (pathname === "/api/system/volume" && req.method === "POST") {
-        const body = JSON.parse((await readBody(req)) || "{}") as {
+        const body = await readJsonBody<{
           volume?: number;
           delta?: number;
           toggleMute?: boolean;
-        };
+        }>(req);
         return sendJSON(res, 200, this.systemHandlers?.setVolume?.(body) ?? { ok: false });
       }
       if (pathname === "/api/system/prefs" && req.method === "POST") {
-        const body = JSON.parse((await readBody(req)) || "{}") as Record<string, unknown>;
+        const body = await readJsonBody<Record<string, unknown>>(req);
         return sendJSON(res, 200, (await this.systemHandlers?.savePrefs?.(body)) ?? { ok: true, prefs: body });
       }
       if (pathname === "/api/system/cache/clear" && req.method === "POST") {
-        const body = JSON.parse((await readBody(req)) || "{}") as { target?: string };
+        const body = await readJsonBody<{ target?: string }>(req);
         return sendJSON(
           res,
           200,
@@ -968,7 +1305,7 @@ export class LocalControlServer {
         if (!this.isHostAdminAuthorized(req)) {
           return sendJSON(res, 403, { ok: false, error: "Unauthorized" });
         }
-        const body = JSON.parse((await readBody(req)) || "{}") as { id?: string };
+        const body = await readJsonBody<{ id?: string }>(req);
         return sendJSON(
           res,
           200,
@@ -981,11 +1318,11 @@ export class LocalControlServer {
         );
       }
       if (pathname === "/api/system/display/mode" && req.method === "POST") {
-        const body = JSON.parse((await readBody(req)) || "{}") as {
+        const body = await readJsonBody<{
           width: number;
           height: number;
           refreshHz: number;
-        };
+        }>(req);
         return sendJSON(
           res,
           200,
@@ -993,7 +1330,7 @@ export class LocalControlServer {
         );
       }
       if (pathname === "/api/system/cec/action" && req.method === "POST") {
-        const body = JSON.parse((await readBody(req)) || "{}") as { action?: "wake_tv" | "standby_tv" };
+        const body = await readJsonBody<{ action?: "wake_tv" | "standby_tv" }>(req);
         return sendJSON(
           res,
           200,
@@ -1007,7 +1344,7 @@ export class LocalControlServer {
         if (!this.isHostAdminAuthorized(req)) {
           return sendJSON(res, 403, { ok: false, error: "Unauthorized" });
         }
-        const body = JSON.parse((await readBody(req)) || "{}") as { name?: string; path?: string };
+        const body = await readJsonBody<{ name?: string; path?: string }>(req);
         const added = this.addNasStorageSource({
           name: body.name || path.basename(body.path || "外接存储"),
           baseURL: body.path || ""
@@ -1018,12 +1355,12 @@ export class LocalControlServer {
         if (!this.isHostAdminAuthorized(req)) {
           return sendJSON(res, 403, { ok: false, error: "Unauthorized" });
         }
-        const body = JSON.parse((await readBody(req)) || "{}") as {
+        const body = await readJsonBody<{
           url: string;
           username?: string;
           password?: string;
           addToNas?: boolean;
-        };
+        }>(req);
         const mounted = (await this.systemHandlers?.mountSmb?.(body)) ?? {
           ok: false,
           error: "当前宿主未启用 SMB"
@@ -1061,7 +1398,7 @@ export class LocalControlServer {
           return sendJSON(res, 200, this.systemHandlers?.getLifecycle?.() ?? { channels: [], hostMemoryMB: 0, systemFreeMB: 0, systemTotalMB: 0 });
         }
         if (req.method === "POST") {
-          const body = JSON.parse((await readBody(req)) || "{}") as { action?: string; id?: string };
+          const body = await readJsonBody<{ action?: string; id?: string }>(req);
           return sendJSON(
             res,
             200,
@@ -1076,7 +1413,7 @@ export class LocalControlServer {
         if (!this.isHostAdminAuthorized(req)) {
           return sendJSON(res, 403, { ok: false, error: "Unauthorized" });
         }
-        const body = JSON.parse((await readBody(req)) || "{}") as { cloudUrl?: string };
+        const body = await readJsonBody<{ cloudUrl?: string }>(req);
         return sendJSON(
           res,
           200,
@@ -1087,7 +1424,7 @@ export class LocalControlServer {
         if (!this.isHostAdminAuthorized(req)) {
           return sendJSON(res, 403, { status: "error", error: "Unauthorized" });
         }
-        const body = JSON.parse((await readBody(req)) || "{}") as { deviceSecret?: string };
+        const body = await readJsonBody<{ deviceSecret?: string }>(req);
         return sendJSON(
           res,
           200,
@@ -1098,11 +1435,11 @@ export class LocalControlServer {
         if (!this.isHostAdminAuthorized(req)) {
           return sendJSON(res, 403, { ok: false, error: "Unauthorized" });
         }
-        const body = JSON.parse((await readBody(req)) || "{}") as {
+        const body = await readJsonBody<{
           email?: string;
           password?: string;
           cloudUrl?: string;
-        };
+        }>(req);
         return sendJSON(
           res,
           200,
@@ -1163,17 +1500,155 @@ export class LocalControlServer {
         return this.serveWallpaperMedia(req, res);
       }
 
+      if (pathname === "/api/screensaver/aerials" && req.method === "GET") {
+        return sendJSON(res, 200, this.aerialCache.listAerials());
+      }
+
+      if (pathname === "/api/screensaver/video" && (req.method === "GET" || req.method === "HEAD")) {
+        const id = urlObj.searchParams.get("id") || "";
+        const target = this.aerialCache.resolveVideoStreamTarget(id);
+        if (!target) {
+          res.writeHead(404);
+          res.end("Aerial Video Not Found");
+          return;
+        }
+        return this.serveMediaFileWithRange(req, res, target.filePath, target.mime);
+      }
+
+      if (
+        (pathname === "/api/screensaver/cache/refresh" || pathname === "/api/screensaver/aerials/refresh") &&
+        req.method === "POST"
+      ) {
+        const body = await readJsonBody<{ force?: boolean; dirs?: string[] }>(req);
+        const result = this.aerialCache.refreshCache({
+          force: Boolean(body.force),
+          dirs: Array.isArray(body.dirs) ? body.dirs : undefined
+        });
+        const list = this.aerialCache.listAerials();
+        return sendJSON(res, 200, {
+          ...list,
+          started: result.started,
+          skippedReason: result.skippedReason
+        });
+      }
+
+      if (pathname === "/api/casting/status" && req.method === "GET") {
+        return sendJSON(res, 200, {
+          ok: true,
+          dlna: this.dlnaRenderer?.getStatus() ?? { running: false, friendlyName: "CoraOS" },
+          airplay: this.uxplayManager?.getStatus() ?? { available: false, running: false, name: "CoraOS" }
+        });
+      }
+
+      if (pathname === "/api/casting/dlna/state" && req.method === "POST") {
+        const body = await readJsonBody<{
+          sessionId?: string;
+          state?: DlnaTransportState;
+          position?: number;
+          duration?: number;
+          reason?: string;
+        }>(req);
+        const state: DlnaTransportState =
+          body.state === "PLAYING" ||
+          body.state === "PAUSED_PLAYBACK" ||
+          body.state === "STOPPED" ||
+          body.state === "TRANSITIONING"
+            ? body.state
+            : "STOPPED";
+        if (this.castingHandlers?.reportDlnaState) {
+          return sendJSON(
+            res,
+            200,
+            this.castingHandlers.reportDlnaState({
+              sessionId: body.sessionId,
+              state,
+              position: body.position,
+              duration: body.duration,
+              reason: body.reason
+            })
+          );
+        }
+        return sendJSON(
+          res,
+          200,
+          this.dlnaRenderer?.reportStateFromClient({
+            sessionId: body.sessionId,
+            state,
+            position: body.position,
+            duration: body.duration
+          }) ?? { ok: true }
+        );
+      }
+
+      if (pathname === "/api/casting/dlna/stop" && req.method === "POST") {
+        if (this.castingHandlers?.stopDlna) {
+          this.castingHandlers.stopDlna();
+        } else {
+          this.dlnaRenderer?.forceStopFromHost();
+        }
+        return sendJSON(res, 200, { ok: true });
+      }
+
+      if (pathname === "/api/casting/toggle" && req.method === "POST") {
+        const body = await readJsonBody<{
+          service?: "dlna" | "airplay";
+          enabled?: boolean;
+          name?: string;
+        }>(req);
+        const service = body.service === "airplay" ? "airplay" : "dlna";
+        const enabled = body.enabled !== false;
+        if (this.castingHandlers?.toggleService) {
+          return sendJSON(res, 200, await this.castingHandlers.toggleService(service, enabled, body.name));
+        }
+        if (service === "dlna") {
+          if (typeof body.name === "string") this.dlnaRenderer?.setFriendlyName(body.name);
+          this.dlnaRenderer?.setEnabled(enabled);
+        } else {
+          if (typeof body.name === "string") this.uxplayManager?.setFriendlyName(body.name);
+          this.uxplayManager?.setEnabled(enabled);
+        }
+        return sendJSON(res, 200, {
+          ok: true,
+          dlna: this.dlnaRenderer?.getStatus() ?? null,
+          airplay: this.uxplayManager?.getStatus() ?? null
+        });
+      }
+
+      if ((pathname === "/api/casting/dlna" || pathname === "/api/casting/airplay") && req.method === "POST") {
+        const body = await readJsonBody<{
+          action?: "start" | "stop" | "restart";
+          name?: string;
+        }>(req);
+        const isAirplay = pathname === "/api/casting/airplay";
+        const action = body.action || "restart";
+        if (isAirplay) {
+          if (typeof body.name === "string") this.uxplayManager?.setFriendlyName(body.name);
+          if (action === "stop") this.uxplayManager?.setEnabled(false);
+          else if (action === "start") this.uxplayManager?.setEnabled(true);
+          else this.uxplayManager?.restart();
+          return sendJSON(res, 200, { ok: true, airplay: this.uxplayManager?.getStatus() ?? null });
+        }
+        if (typeof body.name === "string") this.dlnaRenderer?.setFriendlyName(body.name);
+        if (action === "stop") this.dlnaRenderer?.setEnabled(false);
+        else if (action === "start") this.dlnaRenderer?.setEnabled(true);
+        else {
+          this.dlnaRenderer?.stop();
+          this.dlnaRenderer?.start();
+        }
+        return sendJSON(res, 200, { ok: true, dlna: this.dlnaRenderer?.getStatus() ?? null });
+      }
+
       if (pathname === "/api/system/network/config" && req.method === "POST") {
         if (!this.isHostAdminAuthorized(req)) {
           return sendJSON(res, 403, { ok: false, message: "Unauthorized" });
         }
-        const body = JSON.parse((await readBody(req)) || "{}") as {
+        const body = await readJsonBody<{
           mode?: "auto" | "manual";
           ipAddress?: string;
           prefixLength?: number;
           gateway?: string;
           dns?: string;
-        };
+        }>(req);
         return sendJSON(
           res,
           200,
@@ -1191,7 +1666,7 @@ export class LocalControlServer {
         if (!this.isHostAdminAuthorized(req)) {
           return sendJSON(res, 403, { ok: false, message: "Unauthorized" });
         }
-        const body = JSON.parse((await readBody(req)) || "{}") as { path?: string };
+        const body = await readJsonBody<{ path?: string }>(req);
         return sendJSON(
           res,
           200,
@@ -1206,10 +1681,10 @@ export class LocalControlServer {
         if (!this.isHostAdminAuthorized(req)) {
           return sendJSON(res, 403, { ok: false, message: "Unauthorized" });
         }
-        const body = JSON.parse((await readBody(req)) || "{}") as {
+        const body = await readJsonBody<{
           action?: "set_hostname" | "set_timezone" | "set_ssh" | "factory_reset";
           value?: string;
-        };
+        }>(req);
         if (!body.action) {
           return sendJSON(res, 400, { ok: false, message: "缺少系统管理动作" });
         }
@@ -1315,7 +1790,12 @@ export class LocalControlServer {
       }
 
       if (pathname.startsWith("/games/imported/")) {
-        const sub = decodeURIComponent(pathname.replace(/^\/games\/imported\/?/, ""));
+        let sub: string;
+        try {
+          sub = decodeURIComponent(pathname.replace(/^\/games\/imported\/?/, ""));
+        } catch {
+          return sendJSON(res, 400, { ok: false, error: "Invalid path encoding" });
+        }
         return await serveImportedGameAsset(this.roots.userDataDir, sub, res);
       }
 
@@ -1339,6 +1819,12 @@ export class LocalControlServer {
         if (!res.headersSent) {
           res.setHeader("Connection", "close");
           sendJSON(res, 413, { ok: false, error: err.message });
+        }
+        return;
+      }
+      if (err instanceof InvalidJsonPayloadError) {
+        if (!res.headersSent) {
+          sendJSON(res, 400, { ok: false, error: err.message });
         }
         return;
       }
@@ -1985,6 +2471,9 @@ export class LocalControlServer {
   }
 
   public clearCache(target: string): { ok: boolean; freedBytes: number; removedEntries: number } {
+    if (target === "aerial") {
+      return this.aerialCache.clearCache();
+    }
     if (target === "negative_scrape") {
       let removedEntries = 0;
       try {
@@ -2132,8 +2621,8 @@ export class LocalControlServer {
               }
             }
           } else {
-            const filePath = firstFile.remoteURL.replace(/^file:\/\//, "");
-            if (fs.existsSync(filePath)) {
+            const filePath = normalizeLocalFolderPath(firstFile.remoteURL);
+            if (filePath && fs.existsSync(filePath)) {
               const t0 = performance.now();
               const fd = fs.openSync(filePath, "r");
               const buf = Buffer.allocUnsafe(Math.min(4 * 1024 * 1024, Math.max(65536, firstFile.sizeBytes || 1024 * 1024)));
@@ -2338,14 +2827,29 @@ export class LocalControlServer {
       res.end("Wallpaper Not Found");
       return;
     }
-    const stat = fs.statSync(meta.filePath);
-    if (!stat.isFile()) {
-      res.writeHead(404);
-      res.end("Wallpaper Not Found");
-      return;
-    }
     const spec = this.resolveWallpaperSpec(meta.filePath);
     const contentType = spec?.mime || "application/octet-stream";
+    return this.serveMediaFileWithRange(req, res, meta.filePath, contentType, "private, max-age=3600");
+  }
+
+  public serveMediaFileWithRange(
+    req: http.IncomingMessage,
+    res: http.ServerResponse,
+    filePath: string,
+    contentType: string,
+    cacheControl = "private, max-age=3600"
+  ) {
+    if (!filePath || !fs.existsSync(filePath)) {
+      res.writeHead(404);
+      res.end("Media Not Found");
+      return;
+    }
+    const stat = fs.statSync(filePath);
+    if (!stat.isFile()) {
+      res.writeHead(404);
+      res.end("Media Not Found");
+      return;
+    }
     const total = stat.size;
     const rangeHeader = req.headers.range;
 
@@ -2369,13 +2873,13 @@ export class LocalControlServer {
         "Accept-Ranges": "bytes",
         "Content-Length": chunkSize,
         "Content-Type": contentType,
-        "Cache-Control": "private, max-age=3600"
+        "Cache-Control": cacheControl
       });
       if (req.method === "HEAD") {
         res.end();
         return;
       }
-      const stream = fs.createReadStream(meta.filePath, { start, end });
+      const stream = fs.createReadStream(filePath, { start, end });
       stream.on("error", () => {
         if (!res.writableEnded) res.destroy();
       });
@@ -2387,17 +2891,255 @@ export class LocalControlServer {
       "Content-Type": contentType,
       "Content-Length": total,
       "Accept-Ranges": "bytes",
-      "Cache-Control": "private, max-age=3600"
+      "Cache-Control": cacheControl
     });
     if (req.method === "HEAD") {
       res.end();
       return;
     }
-    const stream = fs.createReadStream(meta.filePath);
+    const stream = fs.createReadStream(filePath);
     stream.on("error", () => {
       if (!res.writableEnded) res.destroy();
     });
     stream.pipe(res);
+  }
+
+  private resolveOpenSubtitlesApiKey(req: http.IncomingMessage, overrideKey?: string): string {
+    const rawHeader = req.headers["x-opensubtitles-api-key"];
+    const headerKey = (Array.isArray(rawHeader) ? rawHeader[0] : rawHeader || "").trim();
+    const overrideClean = String(overrideKey || "").trim();
+    const envKey = (process.env.OPENSUBTITLES_API_KEY || process.env.VITE_OPENSUBTITLES_API_KEY || "").trim();
+    return headerKey || overrideClean || envKey;
+  }
+
+  private async handleSubtitlesSearch(req: http.IncomingMessage, urlObj: URL, res: http.ServerResponse) {
+    const apiKey = this.resolveOpenSubtitlesApiKey(req, urlObj.searchParams.get("apiKey") || undefined);
+    if (!apiKey) {
+      return sendJSON(res, 400, { ok: false, items: [], error: "Missing OpenSubtitles API key" });
+    }
+
+    const mapped = new Map<string, string>();
+    const rawQuery = (urlObj.searchParams.get("query") || "").trim().toLowerCase();
+    if (rawQuery) mapped.set("query", rawQuery);
+
+    const rawImdb = (urlObj.searchParams.get("imdbId") || "").trim().replace(/^tt/i, "").replace(/[^\d]/g, "");
+    if (rawImdb) mapped.set("imdb_id", rawImdb);
+
+    const rawTmdb = (urlObj.searchParams.get("tmdbId") || "").trim().replace(/[^\d]/g, "");
+    if (rawTmdb) mapped.set("tmdb_id", rawTmdb);
+
+    const rawSeason = (urlObj.searchParams.get("season") || "").trim().replace(/[^\d]/g, "");
+    if (rawSeason) mapped.set("season_number", rawSeason);
+
+    const rawEpisode = (urlObj.searchParams.get("episode") || "").trim().replace(/[^\d]/g, "");
+    if (rawEpisode) mapped.set("episode_number", rawEpisode);
+
+    const rawLangs = (urlObj.searchParams.get("languages") || "").trim().toLowerCase();
+    if (rawLangs) mapped.set("languages", rawLangs);
+
+    if (!mapped.has("query") && !mapped.has("imdb_id") && !mapped.has("tmdb_id")) {
+      return sendJSON(res, 400, { ok: false, items: [], error: "Missing query, imdbId, or tmdbId" });
+    }
+
+    const sortedParams = new URLSearchParams();
+    for (const [k, v] of Array.from(mapped.entries()).sort(([a], [b]) => a.localeCompare(b))) {
+      sortedParams.set(k, v);
+    }
+
+    const base = this.openSubtitlesBaseUrl.replace(/\/+$/, "");
+    const targetUrl = `${base}/subtitles?${sortedParams.toString()}`;
+
+    try {
+      const upstream = await hostFetch(targetUrl, {
+        method: "GET",
+        headers: {
+          "Api-Key": apiKey,
+          "User-Agent": "CoraOS v3.1.6",
+          "X-User-Agent": "CoraOS v3.1.6",
+          Accept: "application/json"
+        },
+        signal: AbortSignal.timeout(12000)
+      });
+
+      const rawText = await upstream.text();
+      if (!upstream.ok) {
+        const status = upstream.status >= 400 && upstream.status < 600 ? upstream.status : 502;
+        return sendJSON(res, status, {
+          ok: false,
+          items: [],
+          error: `OpenSubtitles search failed (${upstream.status}): ${rawText.slice(0, 200)}`
+        });
+      }
+
+      const parsed = JSON.parse(rawText) as {
+        data?: Array<{
+          attributes?: {
+            language?: string;
+            download_count?: number;
+            ratings?: number;
+            fps?: number;
+            release?: string;
+            hearing_impaired?: boolean;
+            files?: Array<{ file_id?: number; file_name?: string }>;
+          };
+        }>;
+      };
+
+      const items: Array<{
+        fileId: number;
+        fileName: string;
+        language: string;
+        downloadCount: number;
+        ratings: number;
+        fps?: number;
+        release?: string;
+        hearingImpaired?: boolean;
+      }> = [];
+
+      for (const entry of parsed.data || []) {
+        const attr = entry?.attributes;
+        const primaryFile = Array.isArray(attr?.files) ? attr.files[0] : undefined;
+        const fileId = Number(primaryFile?.file_id);
+        if (!Number.isInteger(fileId) || fileId <= 0) continue;
+        items.push({
+          fileId,
+          fileName: String(primaryFile?.file_name || attr?.release || `subtitle-${fileId}`),
+          language: String(attr?.language || ""),
+          downloadCount: Number(attr?.download_count || 0),
+          ratings: Number(attr?.ratings || 0),
+          ...(typeof attr?.fps === "number" && attr.fps > 0 ? { fps: attr.fps } : {}),
+          ...(typeof attr?.release === "string" && attr.release ? { release: attr.release } : {}),
+          ...(typeof attr?.hearing_impaired === "boolean" ? { hearingImpaired: attr.hearing_impaired } : {})
+        });
+      }
+
+      return sendJSON(res, 200, { ok: true, items });
+    } catch (err) {
+      return sendJSON(res, 502, {
+        ok: false,
+        items: [],
+        error: err instanceof Error ? err.message : String(err)
+      });
+    }
+  }
+
+  private sanitizeSubtitleFileName(rawName: string, fileId: number, fallbackExt: string): string {
+    const normalized = String(rawName || "").replace(/\\/g, "/");
+    let base = path.posix.basename(normalized).replace(/\.\.+/g, "_");
+    base = base.replace(/[^a-zA-Z0-9._\-\u4e00-\u9fa5]/g, "_").replace(/^[._]+/, "");
+    const allowedExts = new Set([".srt", ".ass", ".ssa", ".vtt", ".sub"]);
+    let ext = path.posix.extname(base).toLowerCase();
+    let stem = ext ? base.slice(0, -ext.length) : base;
+    if (!allowedExts.has(ext)) {
+      ext = allowedExts.has(fallbackExt.toLowerCase()) ? fallbackExt.toLowerCase() : ".srt";
+      stem = base || "subtitle";
+    }
+    stem = stem.replace(/[^a-zA-Z0-9._\-\u4e00-\u9fa5]/g, "_").slice(0, 80) || "subtitle";
+    const prefixed = stem.startsWith(`${fileId}_`) ? `${stem}${ext}` : `${fileId}_${stem}${ext}`;
+    return prefixed;
+  }
+
+  private async handleSubtitlesDownload(req: http.IncomingMessage, res: http.ServerResponse) {
+    let body: { fileId?: unknown; fileName?: unknown; apiKey?: unknown } = {};
+    try {
+      const raw = await readBody(req);
+      body = JSON.parse(raw || "{}") as { fileId?: unknown; fileName?: unknown; apiKey?: unknown };
+    } catch (err) {
+      if (err instanceof PayloadTooLargeError) throw err;
+      return sendJSON(res, 400, { ok: false, error: "Invalid JSON request body" });
+    }
+
+    const fileId = Number(body.fileId);
+    if (!Number.isInteger(fileId) || fileId <= 0) {
+      return sendJSON(res, 400, { ok: false, error: "Invalid fileId" });
+    }
+
+    const apiKey = this.resolveOpenSubtitlesApiKey(
+      req,
+      typeof body.apiKey === "string" ? body.apiKey : undefined
+    );
+    if (!apiKey) {
+      return sendJSON(res, 400, { ok: false, error: "Missing OpenSubtitles API key" });
+    }
+
+    const base = this.openSubtitlesBaseUrl.replace(/\/+$/, "");
+    try {
+      const upstream = await hostFetch(`${base}/download`, {
+        method: "POST",
+        headers: {
+          "Api-Key": apiKey,
+          "User-Agent": "CoraOS v3.1.6",
+          "X-User-Agent": "CoraOS v3.1.6",
+          Accept: "application/json",
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({ file_id: fileId }),
+        signal: AbortSignal.timeout(12000)
+      });
+
+      const rawText = await upstream.text();
+      if (!upstream.ok) {
+        const status = upstream.status >= 400 && upstream.status < 600 ? upstream.status : 502;
+        return sendJSON(res, status, {
+          ok: false,
+          error: `OpenSubtitles download failed (${upstream.status}): ${rawText.slice(0, 200)}`
+        });
+      }
+
+      const dlJson = JSON.parse(rawText) as { link?: string; file_name?: string };
+      let linkUrl: URL;
+      try {
+        linkUrl = new URL(String(dlJson.link || "").trim());
+        if (linkUrl.protocol !== "https:" && linkUrl.protocol !== "http:") {
+          throw new Error("Unsupported protocol");
+        }
+      } catch {
+        return sendJSON(res, 502, { ok: false, error: "OpenSubtitles did not return a valid download link" });
+      }
+
+      const fileResp = await hostFetch(linkUrl.toString(), {
+        method: "GET",
+        signal: AbortSignal.timeout(15000)
+      });
+      if (!fileResp.ok) {
+        return sendJSON(res, 502, { ok: false, error: `Subtitle file fetch failed (${fileResp.status})` });
+      }
+
+      const buf = Buffer.from(await fileResp.arrayBuffer());
+      const fallbackExt = path.posix.extname(linkUrl.pathname).toLowerCase() || ".srt";
+      const rawCandidate =
+        (typeof dlJson.file_name === "string" && dlJson.file_name.trim()) ||
+        (typeof body.fileName === "string" && body.fileName.trim()) ||
+        path.posix.basename(linkUrl.pathname) ||
+        `subtitle_${fileId}${fallbackExt}`;
+      const safeName = this.sanitizeSubtitleFileName(rawCandidate, fileId, fallbackExt);
+
+      const resolvedCacheDir = path.resolve(this.subtitleCacheDir);
+      const localPath = path.resolve(resolvedCacheDir, safeName);
+      if (!localPath.startsWith(resolvedCacheDir + path.sep)) {
+        return sendJSON(res, 400, { ok: false, error: "Invalid subtitle destination path" });
+      }
+
+      const tmpPath = `${localPath}.${crypto.randomBytes(4).toString("hex")}.tmp`;
+      fs.writeFileSync(tmpPath, buf);
+      fs.renameSync(tmpPath, localPath);
+
+      const format = path.extname(safeName).slice(1).toLowerCase() || "srt";
+      const content = buf.toString("utf8");
+
+      return sendJSON(res, 200, {
+        ok: true,
+        localPath,
+        fileName: safeName,
+        format,
+        content
+      });
+    } catch (err) {
+      return sendJSON(res, 502, {
+        ok: false,
+        error: err instanceof Error ? err.message : String(err)
+      });
+    }
   }
 
   public static primaryLANAddress(): string {
@@ -2433,6 +3175,23 @@ function readBody(req: http.IncomingMessage, maxBytes = MAX_BODY_BYTES): Promise
       reject(err);
     });
   });
+}
+
+async function readJsonBody<T = Record<string, unknown>>(
+  req: http.IncomingMessage,
+  maxBytes = MAX_BODY_BYTES
+): Promise<T> {
+  const raw = await readBody(req, maxBytes);
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw || "{}");
+  } catch {
+    throw new InvalidJsonPayloadError("Invalid JSON payload");
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new InvalidJsonPayloadError("JSON payload must be an object");
+  }
+  return parsed as T;
 }
 
 function sendJSON(res: http.ServerResponse, status: number, payload: unknown) {
@@ -2496,8 +3255,50 @@ function serveStatic(root: string, rel: string, res: http.ServerResponse, spaFal
   fs.createReadStream(filePath).pipe(res);
 }
 
+function safeDecodeLocalUriComponent(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value.replace(/%[0-9A-Fa-f]{2}/g, (seq) => {
+      try {
+        return decodeURIComponent(seq);
+      } catch {
+        return seq;
+      }
+    });
+  }
+}
+
+function normalizeLocalFolderPath(folderPath: string): string {
+  const trimmed = (folderPath || "").trim();
+  if (!trimmed) return "";
+  if (!/^file:\/\//i.test(trimmed)) return trimmed;
+
+  const stripped = trimmed.replace(/^file:\/\/localhost(?=\/)/i, "").replace(/^file:\/\//i, "");
+  const safeDecoded = safeDecodeLocalUriComponent(stripped);
+  let urlDecoded: string | null = null;
+  try {
+    urlDecoded = fileURLToPath(trimmed);
+  } catch {
+    urlDecoded = null;
+  }
+
+  if (/[#?]/.test(stripped)) {
+    if (fs.existsSync(stripped)) return stripped;
+    if (fs.existsSync(safeDecoded)) return safeDecoded;
+    if (urlDecoded && fs.existsSync(urlDecoded)) return urlDecoded;
+    return safeDecoded;
+  }
+
+  if (urlDecoded && fs.existsSync(urlDecoded)) return urlDecoded;
+  if (fs.existsSync(stripped)) return stripped;
+  if (fs.existsSync(safeDecoded)) return safeDecoded;
+  return urlDecoded ?? safeDecoded;
+}
+
 function scanLocalFolder(folderPath: string) {
-  if (!folderPath || !fs.existsSync(folderPath)) return [];
+  const normalizedPath = normalizeLocalFolderPath(folderPath);
+  if (!normalizedPath || !fs.existsSync(normalizedPath)) return [];
   const results: Array<{
     fileName: string;
     parentFolder: string;
@@ -2528,7 +3329,7 @@ function scanLocalFolder(folderPath: string) {
         if (SUB_EXTS.has(ext)) {
           const stem = path.basename(item.name, ext).toLowerCase();
           const list = subsByBase.get(stem) || [];
-          list.push(`file://${full}`);
+          list.push(pathToFileURL(full).href);
           subsByBase.set(stem, list);
         } else if (VIDEO_EXTS.has(ext)) {
           const st = fs.statSync(full);
@@ -2544,13 +3345,13 @@ function scanLocalFolder(folderPath: string) {
     }
   }
 
-  walk(folderPath, 0);
+  walk(normalizedPath, 0);
   for (const v of videoEntries) {
     const stem = path.basename(v.fileName, path.extname(v.fileName)).toLowerCase();
     results.push({
       fileName: v.fileName,
       parentFolder: v.parentFolder,
-      fullURL: `file://${v.filePath}`,
+      fullURL: pathToFileURL(v.filePath).href,
       sizeBytes: v.sizeBytes,
       mtimeMs: v.mtimeMs,
       subtitleURLs: subsByBase.get(stem) || []

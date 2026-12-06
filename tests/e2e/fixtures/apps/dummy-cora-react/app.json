@@ -1,0 +1,12 @@
+{
+  "schema": "coraos.app.v2",
+  "id": "dummy-cora-react",
+  "name": "测试应用",
+  "description": "Fixture cora-react app for E2E isolation",
+  "category": "工具",
+  "version": "1.0.0",
+  "author": "CoraOS",
+  "runtime": "cora-react",
+  "entry": "dist/bundle.js",
+  "style": "dist/style.css"
+}

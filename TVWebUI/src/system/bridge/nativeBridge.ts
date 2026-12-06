@@ -5,16 +5,22 @@ import {
   type TVSoundKind,
 } from "../prefs/systemPrefs";
 import type {
+  AerialCacheSummary,
+  AerialPlaylistResponse,
+  AerialSceneItem,
   AIChatMessage,
   AIConfigSnapshot,
   AIConfigUpdate,
   AIStreamEvent,
+  AirplayStatusInfo,
   CompanionConfigSnapshot,
   CompanionConfigUpdate,
   CompanionMood,
   CompanionTrigger,
   CoraCloudPairSession,
   CoraCloudStatus,
+  DlnaCastStatePayload,
+  DlnaStatusInfo,
   DrmAuthStatus,
   DrmKernelTick,
   DrmMediaRequest,
@@ -31,8 +37,14 @@ import type {
   MarketAppEntry,
   MarketSourcesPayload,
   StoredMarketSource,
+  NativeAudioFilterOptions,
+  NativeAudioTrack,
   NativePlayerTick,
+  NativePlayerTrack,
+  NativeSubtitleOption,
   NetworkDiagnosticsInfo,
+  NetworkQualityInfo,
+  OpenPlayerOptions,
   RemoteCommand,
   RuntimeDepInfo,
   SpeedTestResult,
@@ -45,6 +57,9 @@ import type {
 } from "./types";
 
 export type {
+  AerialCacheSummary,
+  AerialPlaylistResponse,
+  AerialSceneItem,
   AIChatMessage,
   AIConfigSnapshot,
   AIConfigUpdate,
@@ -52,8 +67,11 @@ export type {
   AIVisionMode,
   AIStreamEvent,
   AIToolTrace,
+  AirplayStatusInfo,
   ConnectedPlayerInfo,
   DisplayModeInfo,
+  DlnaCastStatePayload,
+  DlnaStatusInfo,
   ExternalDriveInfo,
   FallbackVideoDirective,
   GameManifestItem,
@@ -67,9 +85,14 @@ export type {
   MarketAppRuntime,
   MarketSourcesPayload,
   StoredMarketSource,
+  NativeAudioFilterOptions,
   NativeAudioTrack,
   NativePlayerTick,
+  NativePlayerTrack,
+  NativeSubtitleOption,
   NetworkDiagnosticsInfo,
+  NetworkQualityInfo,
+  OpenPlayerOptions,
   RemoteCommand,
   RuntimeDepInfo,
   SpeedTestResult,
@@ -137,8 +160,12 @@ const folderListeners = new Set<FolderListener>();
 const fallbackListeners = new Set<FallbackListener>();
 const aiEventListeners = new Set<AIEventListener>();
 let uiRpcHandler: UIRpcHandler | null = null;
+let lastVolumePassthrough = false;
 
 const emitRemote = (cmd: RemoteCommand) => {
+  if (cmd.type === "volume_hud" && typeof cmd.passthrough === "boolean") {
+    lastVolumePassthrough = cmd.passthrough;
+  }
   if (cmd.type === "ui_sound") {
     const rawKind = String((cmd as unknown as { kind?: string }).kind || "focus");
     const kind: TVSoundKind =
@@ -157,7 +184,29 @@ const emitRemote = (cmd: RemoteCommand) => {
   }
   for (const fn of remoteListeners) fn(cmd);
 };
+let latestPlayerTick: NativePlayerTick = {
+  isActive: false,
+  isPlaying: false,
+  paused: true,
+  isBuffering: false,
+  buffering: false,
+  currentTime: 0,
+  position: 0,
+  duration: 0,
+  playbackRate: 1,
+  rate: 1,
+  isBoosting2x: false,
+  audioTracks: [],
+  selectedAudioTrack: 0,
+  tracks: [],
+  subtitleTracks: [],
+  selectedSubtitleTrack: "no",
+  subDelay: 0,
+  audioFilter: { nightMode: false, dialogueEnhance: false }
+};
+
 const emitTick = (tick: NativePlayerTick) => {
+  latestPlayerTick = tick;
   for (const fn of tickListeners) fn(tick);
 };
 const emitDrmTick = (tick: DrmKernelTick) => {
@@ -238,6 +287,20 @@ export interface RemoteSyncParams {
 
 const videoOpenListeners = new Set<() => void>();
 
+function postPlayerCommand(action: string, payload: Record<string, unknown> = {}) {
+  if (isNativeHost()) {
+    postNative(`nativePlayer.${action}`, payload);
+    return;
+  }
+  if (typeof fetch === "function") {
+    void fetch("/api/player/command", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action, ...payload })
+    }).catch(() => {});
+  }
+}
+
 export const NativeBridge = {
   sound(kind: TVSoundKind = "focus", opts?: PlayTvSoundOptions) {
     if (!isUiSoundEnabled()) return;
@@ -276,7 +339,7 @@ export const NativeBridge = {
 
   /** 底层 mpv / ffmpeg 硬解播放器 */
   player: {
-    open(url: string, authHeader?: string, startSeconds = 0) {
+    open(urlOrOptions: string | OpenPlayerOptions, authHeader?: string, startSeconds = 0) {
       for (const fn of videoOpenListeners) {
         try {
           fn();
@@ -284,7 +347,27 @@ export const NativeBridge = {
           /* ignore */
         }
       }
-      postNative("nativePlayer.open", { url, authHeader: authHeader || "", startSeconds });
+      const opts: OpenPlayerOptions =
+        typeof urlOrOptions === "string"
+          ? { url: urlOrOptions, authHeader: authHeader || undefined, startSeconds }
+          : {
+              ...urlOrOptions,
+              startSeconds:
+                typeof urlOrOptions.startSeconds === "number" ? urlOrOptions.startSeconds : startSeconds
+            };
+      if (isNativeHost()) {
+        postNative("nativePlayer.open", {
+          ...opts,
+          authHeader: opts.authHeader || "",
+          startSeconds: opts.startSeconds ?? 0
+        });
+      } else if (typeof fetch === "function") {
+        void fetch("/api/player/open", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(opts)
+        }).catch(() => {});
+      }
     },
     onOpen(fn: () => void): () => void {
       videoOpenListeners.add(fn);
@@ -293,25 +376,79 @@ export const NativeBridge = {
       };
     },
     togglePlay() {
-      postNative("nativePlayer.togglePlay");
+      postPlayerCommand("togglePlay");
     },
     seek(time: number) {
-      postNative("nativePlayer.seek", { time });
+      postPlayerCommand("seek", { time });
     },
     seekDelta(delta: number) {
-      postNative("nativePlayer.seekDelta", { delta });
+      postPlayerCommand("seekDelta", { delta });
     },
     setRate(rate: number) {
-      postNative("nativePlayer.setRate", { rate });
+      postPlayerCommand("setRate", { rate });
     },
     setHold2x(active: boolean) {
-      postNative("nativePlayer.setHold2x", { active });
+      postPlayerCommand("setHold2x", { active });
     },
     selectAudio(index: number) {
-      postNative("nativePlayer.selectAudio", { index });
+      postPlayerCommand("selectAudio", { index });
+    },
+    addSubtitle(sub: NativeSubtitleOption) {
+      if (isNativeHost()) {
+        postNative("nativePlayer.addSubtitle", { ...sub });
+      } else if (typeof fetch === "function") {
+        void fetch("/api/player/command", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "addSubtitle", sub })
+        }).catch(() => {});
+      }
+    },
+    setSubtitleTrack(trackId: number | "no") {
+      postPlayerCommand("setSubtitleTrack", { trackId });
+    },
+    setSubtitleDelay(seconds: number) {
+      postPlayerCommand("setSubtitleDelay", { seconds });
+    },
+    setAudioFilter(filter: NativeAudioFilterOptions) {
+      postPlayerCommand("setAudioFilter", {
+        filter,
+        nightMode: Boolean(filter?.nightMode),
+        dialogueEnhance: Boolean(filter?.dialogueEnhance)
+      });
     },
     stop() {
-      postNative("nativePlayer.stop");
+      postPlayerCommand("stop");
+    },
+    async getStatus(): Promise<NativePlayerTick> {
+      if (isNativeHost()) {
+        try {
+          const res = await window.coraHost?.invokeChannelRpc?.({ action: "player.getStatus" });
+          const status = res?.status as NativePlayerTick | undefined;
+          if (status && typeof status === "object") {
+            latestPlayerTick = status;
+            return status;
+          }
+        } catch {
+          /* fallback to cached tick */
+        }
+        return latestPlayerTick;
+      }
+      if (typeof fetch === "function") {
+        try {
+          const res = await fetch("/api/player/status");
+          if (res.ok) {
+            const data = (await res.json()) as Record<string, unknown>;
+            if (data && typeof data === "object" && typeof data.isActive === "boolean") {
+              latestPlayerTick = data as unknown as NativePlayerTick;
+              return latestPlayerTick;
+            }
+          }
+        } catch {
+          /* fallback to cached tick */
+        }
+      }
+      return latestPlayerTick;
     }
   },
 
@@ -673,8 +810,8 @@ export const NativeBridge = {
 
   /** 跨平台 / Linux TVOS 系统硬件控制 */
   system: {
-    async getStatus(): Promise<SystemStatusSnapshot> {
-      const res = await fetch("/api/system/status");
+    async getStatus(refreshAudio = false): Promise<SystemStatusSnapshot> {
+      const res = await fetch(refreshAudio ? "/api/system/status?refreshAudio=1" : "/api/system/status");
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       return res.json();
     },
@@ -741,13 +878,29 @@ export const NativeBridge = {
       volume?: number;
       delta?: number;
       toggleMute?: boolean;
-    }): Promise<{ ok: boolean; volume: number; isMuted: boolean }> {
+    }): Promise<{ ok: boolean; volume: number; isMuted: boolean; passthrough?: boolean }> {
       const res = await fetch("/api/system/volume", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(spec)
       });
-      return res.json();
+      const data = (await res.json()) as {
+        ok: boolean;
+        volume: number;
+        isMuted: boolean;
+        passthrough?: boolean;
+      };
+      if (res.ok && data?.ok && typeof data.volume === "number") {
+        if (typeof data.passthrough === "boolean" || !isNativeHost()) {
+          emitRemote({
+            type: "volume_hud",
+            volume: data.volume,
+            isMuted: Boolean(data.isMuted),
+            passthrough: typeof data.passthrough === "boolean" ? data.passthrough : lastVolumePassthrough
+          });
+        }
+      }
+      return data;
     },
     async savePrefs(prefs: Partial<TVSystemPrefs>): Promise<{ ok: boolean; prefs: TVSystemPrefs }> {
       const res = await fetch("/api/system/prefs", {
@@ -943,6 +1096,114 @@ export const NativeBridge = {
     async clearWallpaperFile(): Promise<{ ok: boolean }> {
       const res = await fetch("/api/system/wallpaper", { method: "DELETE" });
       return res.json();
+    }
+  },
+
+  /** 4K 航拍屏保与本地/NAS 视频目录缓存 */
+  screensaver: {
+    async getAerials(): Promise<AerialPlaylistResponse> {
+      try {
+        const res = await fetch("/api/screensaver/aerials");
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.json();
+      } catch {
+        return {
+          ok: false,
+          memoryTier: "standard",
+          networkOnline: typeof navigator !== "undefined" ? navigator.onLine !== false : true,
+          lowBandwidthHint: false,
+          cachingActive: false,
+          dirs: [],
+          cachedCount: 0,
+          items: [],
+          stats: {
+            cachedCount: 0,
+            cachedBytes: 0,
+            localCount: 0,
+            maxCacheBytes: 0,
+            diskFreeBytes: null
+          }
+        };
+      }
+    },
+    async refreshAerials(dirs?: string[]): Promise<AerialPlaylistResponse & { started?: boolean; skippedReason?: string }> {
+      try {
+        const res = await fetch("/api/screensaver/cache/refresh", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(dirs ? { force: true, dirs } : { force: true })
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.json();
+      } catch {
+        return {
+          ok: false,
+          started: false,
+          memoryTier: "standard",
+          networkOnline: false,
+          lowBandwidthHint: true,
+          cachingActive: false,
+          dirs: dirs ?? [],
+          cachedCount: 0,
+          items: [],
+          stats: {
+            cachedCount: 0,
+            cachedBytes: 0,
+            localCount: 0,
+            maxCacheBytes: 0,
+            diskFreeBytes: null
+          }
+        };
+      }
+    }
+  },
+
+  /** 无线投屏（DLNA MediaRenderer & UxPlay AirPlay） */
+  casting: {
+    async getStatus(): Promise<{ ok: boolean; dlna?: DlnaStatusInfo; airplay?: AirplayStatusInfo }> {
+      try {
+        const res = await fetch("/api/casting/status");
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.json();
+      } catch {
+        return { ok: false };
+      }
+    },
+    async reportDlnaState(payload: DlnaCastStatePayload): Promise<{ ok: boolean }> {
+      try {
+        const res = await fetch("/api/casting/dlna/state", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload)
+        });
+        return res.json();
+      } catch {
+        return { ok: false };
+      }
+    },
+    async stopDlna(): Promise<{ ok: boolean }> {
+      try {
+        const res = await fetch("/api/casting/dlna/stop", { method: "POST" });
+        return res.json();
+      } catch {
+        return { ok: false };
+      }
+    },
+    async toggleService(
+      service: "dlna" | "airplay",
+      enabled: boolean,
+      name?: string
+    ): Promise<{ ok: boolean; dlna?: DlnaStatusInfo; airplay?: AirplayStatusInfo }> {
+      try {
+        const res = await fetch("/api/casting/toggle", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ service, enabled, name })
+        });
+        return res.json();
+      } catch {
+        return { ok: false };
+      }
     }
   },
 

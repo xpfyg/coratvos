@@ -847,6 +847,7 @@ export function createVirtualGamepadController(): VirtualGamepadController {
       }
     }
 
+    let offHotkeyBridge: (() => void) | undefined;
     try {
       const win = iframe.contentWindow;
       const doc = iframe.contentDocument;
@@ -855,6 +856,56 @@ export function createVirtualGamepadController(): VirtualGamepadController {
       attachedDoc = doc;
 
       installPointerLockShim(win, doc);
+
+      const isSystemHotkey = (e: KeyboardEvent) =>
+        e.key === "F8" ||
+        e.key === "F9" ||
+        e.key === "F10" ||
+        e.key === "Home" ||
+        e.key === "BrowserHome" ||
+        e.key === "AudioVolumeUp" ||
+        e.key === "VolumeUp" ||
+        e.key === "AudioVolumeDown" ||
+        e.key === "VolumeDown" ||
+        e.key === "AudioVolumeMute" ||
+        e.key === "VolumeMute" ||
+        e.key === "MediaPlayPause" ||
+        e.key === "MediaTrackNext" ||
+        e.key === "MediaTrackPrevious" ||
+        ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") ||
+        ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === "c") ||
+        ((e.metaKey || e.ctrlKey) && e.key === "Escape") ||
+        (e.altKey && e.key === "Tab");
+
+      const relayHotkey = (e: KeyboardEvent) => {
+        if (!isSystemHotkey(e)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        window.dispatchEvent(
+          new KeyboardEvent(e.type, {
+            key: e.key,
+            code: e.code,
+            keyCode: e.keyCode,
+            ctrlKey: e.ctrlKey,
+            metaKey: e.metaKey,
+            shiftKey: e.shiftKey,
+            altKey: e.altKey,
+            repeat: e.repeat,
+            bubbles: true,
+            cancelable: true
+          })
+        );
+      };
+      win.addEventListener("keydown", relayHotkey, true);
+      win.addEventListener("keyup", relayHotkey, true);
+      offHotkeyBridge = () => {
+        try {
+          win.removeEventListener("keydown", relayHotkey, true);
+          win.removeEventListener("keyup", relayHotkey, true);
+        } catch {
+          /* ignore */
+        }
+      };
 
       const nav = win.navigator as Navigator & { __coraPatched?: boolean };
       if (!nav.__coraPatched) {
@@ -886,6 +937,7 @@ export function createVirtualGamepadController(): VirtualGamepadController {
     }
 
     return () => {
+      offHotkeyBridge?.();
       releaseAllActiveInputs();
       attachedWindow = null;
       attachedDoc = null;

@@ -67,7 +67,17 @@
       "device.close": "关闭",
       "device.scan": "📡 极速扫描局域网电视",
       "device.connect": "直连",
-      "gp.settingsTitle": "手柄与滑屏映射设置"
+      "gp.settingsTitle": "手柄与滑屏映射设置",
+      "oobe.openBtn": "📶 配置电视 Wi-Fi 与 AI Key",
+      "oobe.title": "开箱配网与 AI 密钥同步",
+      "oobe.wifiTitle": "1. 电视 Wi-Fi 配网",
+      "oobe.scanWifi": "扫描 Wi-Fi",
+      "oobe.ssidPlaceholder": "输入或点选 Wi-Fi 名称 (SSID)",
+      "oobe.passPlaceholder": "输入 Wi-Fi 密码（无密码留空）",
+      "oobe.connectWifi": "连接家庭 Wi-Fi",
+      "oobe.aiTitle": "2. 同步 LLM API Key",
+      "oobe.saveAi": "保存并同步到电视",
+      "oobe.testAi": "测试连通"
     },
     "zh-TW": {
       "top.connecting": "正在連線 CoraOS…",
@@ -133,7 +143,17 @@
       "device.close": "關閉",
       "device.scan": "📡 極速掃描區域網路電視",
       "device.connect": "直連",
-      "gp.settingsTitle": "手把與滑屏映射設定"
+      "gp.settingsTitle": "手把與滑屏映射設定",
+      "oobe.openBtn": "📶 設定電視 Wi-Fi 與 AI Key",
+      "oobe.title": "開箱配網與 AI 金鑰同步",
+      "oobe.wifiTitle": "1. 電視 Wi-Fi 配網",
+      "oobe.scanWifi": "掃描 Wi-Fi",
+      "oobe.ssidPlaceholder": "輸入或點選 Wi-Fi 名稱 (SSID)",
+      "oobe.passPlaceholder": "輸入 Wi-Fi 密碼（無密碼留空）",
+      "oobe.connectWifi": "連線家庭 Wi-Fi",
+      "oobe.aiTitle": "2. 同步 LLM API Key",
+      "oobe.saveAi": "儲存並同步到電視",
+      "oobe.testAi": "測試連線"
     },
     en: {
       "top.connecting": "Connecting to CoraOS…",
@@ -199,7 +219,17 @@
       "device.close": "Close",
       "device.scan": "📡 Scan LAN for CoraOS",
       "device.connect": "Connect",
-      "gp.settingsTitle": "Controller & Touch Settings"
+      "gp.settingsTitle": "Controller & Touch Settings",
+      "oobe.openBtn": "📶 Setup TV Wi-Fi & AI Key",
+      "oobe.title": "TV Onboarding: Wi-Fi & AI Key",
+      "oobe.wifiTitle": "1. TV Wi-Fi Setup",
+      "oobe.scanWifi": "Scan Wi-Fi",
+      "oobe.ssidPlaceholder": "Enter or pick Wi-Fi SSID",
+      "oobe.passPlaceholder": "Wi-Fi password (blank if open)",
+      "oobe.connectWifi": "Connect TV to Wi-Fi",
+      "oobe.aiTitle": "2. Sync LLM API Key",
+      "oobe.saveAi": "Save & Sync to TV",
+      "oobe.testAi": "Test Connection"
     },
     ja: {
       "top.connecting": "CoraOS に接続中…",
@@ -265,7 +295,17 @@
       "device.close": "閉じる",
       "device.scan": "📡 LAN 内の TV をスキャン",
       "device.connect": "接続",
-      "gp.settingsTitle": "コントローラーとタッチ設定"
+      "gp.settingsTitle": "コントローラーとタッチ設定",
+      "oobe.openBtn": "📶 TV の Wi-Fi と AI Key を設定",
+      "oobe.title": "初期設定：Wi-Fi と AI Key 同期",
+      "oobe.wifiTitle": "1. TV Wi-Fi 設定",
+      "oobe.scanWifi": "Wi-Fi スキャン",
+      "oobe.ssidPlaceholder": "Wi-Fi 名 (SSID) を入力または選択",
+      "oobe.passPlaceholder": "Wi-Fi パスワード（開放時は空欄）",
+      "oobe.connectWifi": "Wi-Fi に接続",
+      "oobe.aiTitle": "2. LLM API Key 同期",
+      "oobe.saveAi": "保存して TV に同期",
+      "oobe.testAi": "接続テスト"
     }
   };
 

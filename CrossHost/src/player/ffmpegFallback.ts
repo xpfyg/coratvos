@@ -3,10 +3,16 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { NativeAudioTrack, NativePlayerTickPayload } from "../types";
+import type {
+  NativeAudioFilterOptions,
+  NativeAudioTrack,
+  NativePlayerTickPayload,
+  NativePlayerTrack,
+  OpenPlayerOptions
+} from "../types";
 
 export interface FallbackDirective {
-  action: "open" | "togglePlay" | "seek" | "seekDelta" | "setRate" | "setHold2x" | "stop";
+  action: "open" | "togglePlay" | "play" | "pause" | "seek" | "seekDelta" | "setRate" | "setHold2x" | "stop";
   url?: string;
   startSeconds?: number;
   time?: number;
@@ -19,6 +25,25 @@ export interface FallbackDirective {
  * 兜底视频引擎：当宿主环境尚未安装 `mpv` 时，通过 `ffmpeg` 零拷贝 fMP4-HLS
  * （macOS 保留 `dvh1` + `eac3` 杜比直通标签）或直接流式地址驱动前端 `<video>` 渲染。
  */
+function safeDecodeURIComponent(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value.replace(/%[0-9A-Fa-f]{2}/g, (seq) => {
+      try {
+        return decodeURIComponent(seq);
+      } catch {
+        return seq;
+      }
+    });
+  }
+}
+
+function resolveFfmpegInputPath(url: string): string {
+  if (!url.startsWith("file://")) return url;
+  return safeDecodeURIComponent(url.replace(/^file:\/\/localhost(?=\/)/i, "").replace(/^file:\/\//i, ""));
+}
+
 export class FfmpegFallbackEngine {
   private ffmpegPath: string | null;
   private ffprobePath: string | null;
@@ -27,8 +52,13 @@ export class FfmpegFallbackEngine {
   private folderName = "";
   private currentURL = "";
   private currentAuthHeader: string | undefined;
+  private currentTitle: string | null = null;
   private selectedAudioTrack = 0;
   private audioTracks: NativeAudioTrack[] = [];
+  private subtitleTracks: NativePlayerTrack[] = [];
+  private selectedSubtitleTrack: number | "no" = "no";
+  private subDelay = 0;
+  private audioFilter: NativeAudioFilterOptions = { nightMode: false, dialogueEnhance: false };
   private remuxBaseOffset = 0;
   private isUsingRemux = false;
 
@@ -82,13 +112,29 @@ export class FfmpegFallbackEngine {
     return found && fs.existsSync(found) ? found : null;
   }
 
-  public async open(url: string, authHeader?: string, startSeconds = 0): Promise<void> {
+  public async open(
+    url: string,
+    authHeader?: string,
+    startSeconds = 0,
+    extra?: Partial<OpenPlayerOptions>
+  ): Promise<void> {
     this.killRemux();
     this.isActive = true;
     this.currentURL = url;
     this.currentAuthHeader = authHeader || undefined;
+    this.currentTitle = extra?.title?.trim() || null;
     this.selectedAudioTrack = 0;
     this.audioTracks = [];
+    this.subtitleTracks = [];
+    this.selectedSubtitleTrack = "no";
+    this.subDelay =
+      typeof extra?.subDelay === "number" && Number.isFinite(extra.subDelay)
+        ? Number(extra.subDelay.toFixed(3))
+        : 0;
+    this.audioFilter = {
+      nightMode: Boolean(extra?.audioFilter?.nightMode),
+      dialogueEnhance: Boolean(extra?.audioFilter?.dialogueEnhance)
+    };
     this.lastState = {
       isPlaying: false,
       isBuffering: true,
@@ -145,6 +191,13 @@ export class FfmpegFallbackEngine {
 
   public togglePlay() {
     this.onDirective?.({ action: "togglePlay" });
+  }
+
+  public setPaused(paused: boolean) {
+    if (!this.isActive) return;
+    this.lastState.isPlaying = !paused;
+    this.onDirective?.({ action: paused ? "pause" : "play" });
+    this.emitTick();
   }
 
   public seek(time: number) {
@@ -210,7 +263,7 @@ export class FfmpegFallbackEngine {
     if (authHeader && url.startsWith("http")) {
       args.push("-headers", `Authorization: ${authHeader}\r\n`);
     }
-    const inputPath = url.startsWith("file://") ? decodeURIComponent(url.replace(/^file:\/\//, "")) : url;
+    const inputPath = resolveFfmpegInputPath(url);
     args.push(inputPath);
     try {
       const res = spawnSync(this.ffprobePath, args, { encoding: "utf8", timeout: 8000 });
@@ -280,7 +333,7 @@ export class FfmpegFallbackEngine {
     if (authHeader && url.startsWith("http")) {
       args.push("-headers", `Authorization: ${authHeader}\r\n`);
     }
-    const inputPath = url.startsWith("file://") ? decodeURIComponent(url.replace(/^file:\/\//, "")) : url;
+    const inputPath = resolveFfmpegInputPath(url);
     args.push("-i", inputPath, "-map", "0:v:0", "-map", `0:a:${audioIndex}?`, "-c:v", "copy");
 
     const isHevc = !meta.videoCodec || meta.videoCodec.includes("hevc") || meta.videoCodec.includes("265");
@@ -377,20 +430,70 @@ export class FfmpegFallbackEngine {
     this.tempDir = null;
   }
 
-  private emitTick() {
-    this.onTick?.({
+  public setSubtitleTrack(trackId: number | "no") {
+    this.selectedSubtitleTrack = trackId === "no" ? "no" : Number(trackId);
+    this.emitTick();
+  }
+
+  public setSubtitleDelay(seconds: number) {
+    if (typeof seconds === "number" && Number.isFinite(seconds)) {
+      this.subDelay = Number(seconds.toFixed(3));
+      this.emitTick();
+    }
+  }
+
+  public setAudioFilter(filter: NativeAudioFilterOptions) {
+    this.audioFilter = {
+      nightMode: Boolean(filter?.nightMode),
+      dialogueEnhance: Boolean(filter?.dialogueEnhance)
+    };
+    this.emitTick();
+  }
+
+  public getStatus(): NativePlayerTickPayload {
+    return this.buildTickPayload();
+  }
+
+  private buildTickPayload(): NativePlayerTickPayload {
+    const audioEntries: NativePlayerTrack[] = this.audioTracks.map((a) => ({
+      id: a.id,
+      type: "audio",
+      title: a.label,
+      codec: a.codec,
+      selected: a.id === this.selectedAudioTrack
+    }));
+    const subEntries: NativePlayerTrack[] = this.subtitleTracks.map((s) => ({
+      ...s,
+      selected: typeof this.selectedSubtitleTrack === "number" && s.id === this.selectedSubtitleTrack
+    }));
+    return {
       isActive: this.isActive,
+      url: this.currentURL || undefined,
       isPlaying: this.lastState.isPlaying,
+      paused: !this.lastState.isPlaying,
       isBuffering: this.lastState.isBuffering,
+      buffering: this.lastState.isBuffering,
       currentTime: this.lastState.currentTime,
+      position: this.lastState.currentTime,
       duration: this.lastState.duration,
       playbackRate: this.lastState.playbackRate,
+      rate: this.lastState.playbackRate,
       isBoosting2x: this.lastState.isBoosting2x,
+      title: this.currentTitle,
       audioTracks: this.audioTracks,
       selectedAudioTrack: this.selectedAudioTrack,
+      tracks: [...audioEntries, ...subEntries],
+      subtitleTracks: subEntries,
+      selectedSubtitleTrack: this.selectedSubtitleTrack,
+      subDelay: this.subDelay,
+      audioFilter: { ...this.audioFilter },
       embeddedSubtitleText: null,
       error: this.lastState.error,
       engine: "fallback"
-    });
+    };
+  }
+
+  private emitTick() {
+    this.onTick?.(this.buildTickPayload());
   }
 }

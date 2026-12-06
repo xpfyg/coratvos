@@ -20,14 +20,18 @@ if command -v apt-get >/dev/null 2>&1; then
   apt-get install -y \
     gamescope labwc mpv ffmpeg \
     pipewire pipewire-audio wireplumber pipewire-pulse \
-    bluez cec-utils avahi-daemon \
+    bluez cec-utils avahi-daemon libavahi-compat-libdnssd1 \
+    gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav gstreamer1.0-vaapi \
     nodejs npm mesa-vulkan-drivers libva-drm2 vainfo curl
+  apt-get install -y uxplay gstreamer1.0-pipewire || true
 elif command -v pacman >/dev/null 2>&1; then
   pacman -Sy --noconfirm \
     gamescope labwc mpv ffmpeg \
     pipewire wireplumber pipewire-pulse \
     bluez bluez-utils libcec avahi \
+    gst-plugins-base gst-plugins-good gst-plugins-bad gst-libav gstreamer-vaapi \
     nodejs npm mesa vulkan-icd-loader libva-mesa-driver
+  pacman -Sy --noconfirm uxplay || true
 else
   echo "暂仅自动适配 Debian/Ubuntu (apt) 与 Arch Linux (pacman)。" >&2
   exit 1

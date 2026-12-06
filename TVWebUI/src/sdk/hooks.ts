@@ -1,4 +1,6 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
+
+const useSyncLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
 import { InputRouter, type RawKeyListener } from "../system/input/InputRouter";
 import { NativeBridge, type RemoteCommand, type RemoteSyncParams } from "../system/bridge/nativeBridge";
 import { AppAIRegistry, type LiveToolHandler } from "../system/ai/AppAIRegistry";
@@ -14,7 +16,7 @@ export function useBack(handler: () => boolean | void, enabled = true) {
   const active = enabled && appActive;
   const ref = useRef(handler);
   ref.current = handler;
-  useEffect(() => {
+  useSyncLayoutEffect(() => {
     if (!active) return;
     return InputRouter.pushBackHandler(() => ref.current() !== false);
   }, [active]);
@@ -26,7 +28,7 @@ export function useRemoteCommand(handler: (cmd: RemoteCommand) => boolean, enabl
   const active = enabled && appActive;
   const ref = useRef(handler);
   ref.current = handler;
-  useEffect(() => {
+  useSyncLayoutEffect(() => {
     if (!active) return;
     return InputRouter.pushCommandHandler((cmd) => ref.current(cmd));
   }, [active]);

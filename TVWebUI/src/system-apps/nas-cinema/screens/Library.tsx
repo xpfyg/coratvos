@@ -1,57 +1,125 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { FolderOpen, HardDrive, Plus, RefreshCw, Settings2 } from "lucide-react";
-import { NativeBridge, Poster, Shelf, TVButton, TVScrollView, ease, FocusGroup, useI18n } from "@cora/sdk";
-import { progressOf, resolveArtworkURL } from "../store";
-import type { NASMediaItem } from "../types";
+import { FolderOpen, HardDrive, Plus, RefreshCw, Settings } from "lucide-react";
+import {
+  FocusGroup,
+  NativeBridge,
+  PosterGrid,
+  Shelf,
+  TVButton,
+  TVScrollView,
+  ease,
+  useI18n
+} from "@cora/sdk";
+import { ArtworkImg } from "../components/ArtworkImg";
+import { NasPoster } from "../components/NasPoster";
+import { useNasI18n } from "../i18n";
+import { progressOf, sortMediaItems } from "../store";
+import type { NASMediaItem, NASSettings, NasTabId, WebDAVServerConfig } from "../types";
 
-interface Props {
+interface LibraryProps {
+  activeTab: Extract<NasTabId, "home" | "movies" | "series">;
   items: NASMediaItem[];
+  servers: WebDAVServerConfig[];
+  settings: NASSettings;
   hasServers: boolean;
   isScanning: boolean;
   scanProgress: string;
   errorText: string | null;
-  isKidsMode?: boolean;
-  overlayOpen: boolean;
-  onSelect: (it: NASMediaItem) => void;
+  scrollTopSignal: number;
+  onScrollTopChange: (scrollTop: number) => void;
+  onPlayResume: (it: NASMediaItem) => void;
+  onOpenDetail: (it: NASMediaItem) => void;
   onRescan: () => void;
-  onOpenSetup: () => void;
+  onOpenAddWebdav: () => void;
+  onOpenSettings: () => void;
 }
 
-export const Library: React.FC<Props> = ({
+export const Library: React.FC<LibraryProps> = ({
+  activeTab,
   items,
+  servers,
+  settings,
   hasServers,
   isScanning,
   scanProgress,
   errorText,
-  isKidsMode,
-  onSelect,
+  scrollTopSignal,
+  onScrollTopChange,
+  onPlayResume,
+  onOpenDetail,
   onRescan,
-  onOpenSetup
+  onOpenAddWebdav,
+  onOpenSettings
 }) => {
   const { t } = useI18n();
+  const { ta } = useNasI18n();
   const [spot, setSpot] = useState<NASMediaItem | null>(null);
-  const [logoFailedUrl, setLogoFailedUrl] = useState<string | null>(null);
+  const [logoDeadId, setLogoDeadId] = useState<string | null>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (scrollTopSignal > 0 && scrollRef.current) {
+      scrollRef.current.scrollTo({ top: 0, behavior: "smooth" });
+    }
+  }, [scrollTopSignal]);
+
+  useEffect(() => {
+    onScrollTopChange(0);
+    if (scrollRef.current) {
+      scrollRef.current.scrollTop = 0;
+    }
+  }, [activeTab, onScrollTopChange]);
 
   const rows = useMemo(() => {
     const resume = items.filter((i) => {
       const p = progressOf(i) ?? 0;
-      return p > 0.01 && p < 0.97;
+      return !i.watched && p > 0.01 && p < 0.96;
     });
-    const movies = items.filter((i) => i.kind === "movie");
-    const series = items.filter((i) => i.kind === "tvSeries");
-    const top = [...items].filter((i) => i.rating >= 7.5).sort((a, b) => b.rating - a.rating).slice(0, 20);
-    return { resume, movies, series, top };
-  }, [items]);
+    const recent = [...items]
+      .filter((i) => i.kind !== "other")
+      .sort((a, b) => (b.addedAt || 0) - (a.addedAt || 0))
+      .slice(0, 18);
+    const movies = sortMediaItems(
+      items.filter((i) => i.kind === "movie"),
+      settings.sortBy,
+      settings.sortOrder
+    );
+    const series = sortMediaItems(
+      items.filter((i) => i.kind === "tvSeries"),
+      settings.sortBy,
+      settings.sortOrder
+    );
+    const top = [...items]
+      .filter((i) => i.kind !== "other" && i.rating >= 7.5)
+      .sort((a, b) => b.rating - a.rating)
+      .slice(0, 20);
+    const other = sortMediaItems(
+      items.filter((i) => i.kind === "other"),
+      settings.sortBy,
+      settings.sortOrder
+    );
+    return { resume, recent, movies, series, top, other };
+  }, [items, settings.sortBy, settings.sortOrder]);
 
   useEffect(() => {
-    if (!spot && items.length > 0) setSpot(rows.resume[0] || items[0]);
+    if (items.length === 0) {
+      setSpot(null);
+      return;
+    }
+    if (!spot || !items.some((i) => i.id === spot.id)) {
+      setSpot(rows.resume[0] || items[0]);
+    }
   }, [items, rows.resume, spot]);
 
-  const backdrop = resolveArtworkURL(spot?.backdropURL || spot?.posterURL);
-  const spotLogo = resolveArtworkURL(spot?.logoURL);
-
-  if (!hasServers) return <Welcome onOpenSetup={onOpenSetup} />;
+  if (!hasServers) {
+    return (
+      <Welcome
+        onOpenAddWebdav={onOpenAddWebdav}
+        onOpenSettings={onOpenSettings}
+      />
+    );
+  }
 
   if (items.length === 0) {
     return (
@@ -69,10 +137,10 @@ export const Library: React.FC<Props> = ({
               {errorText || t("nas.emptyHint")}
             </div>
             <FocusGroup id="nas-empty" className="nas-center-actions">
-              <TVButton size="lg" autoFocus icon={<Settings2 />} onSelect={onOpenSetup}>
+              <TVButton size="lg" autoFocus icon={<Settings size="1em" />} onSelect={onOpenSettings}>
                 {t("nas.manageStorage")}
               </TVButton>
-              <TVButton size="lg" icon={<RefreshCw />} onSelect={onRescan}>
+              <TVButton size="lg" icon={<RefreshCw size="1em" />} onSelect={onRescan}>
                 {t("nas.rescan")}
               </TVButton>
             </FocusGroup>
@@ -82,66 +150,130 @@ export const Library: React.FC<Props> = ({
     );
   }
 
-  const posterOf = (it: NASMediaItem, aspect: "poster" | "landscape" = "poster", autoFocus = false) => (
-    <Poster
-      key={`${aspect}-${it.id}`}
-      autoFocus={autoFocus}
-      aspect={aspect}
-      image={resolveArtworkURL(aspect === "landscape" ? it.backdropURL || it.posterURL : it.posterURL)}
+  // ---------- 电影 / 剧集 网格页 ----------
+  if (activeTab === "movies" || activeTab === "series") {
+    const gridItems = activeTab === "movies" ? rows.movies : rows.series;
+    const heading = activeTab === "movies" ? ta("nav.movies", "电影") : ta("nav.series", "剧集");
+    return (
+      <div className="nas-library">
+        <TVScrollView
+          ref={scrollRef}
+          maskTop
+          className="nas-page-scroll"
+          onScroll={(e) => onScrollTopChange(e.currentTarget.scrollTop)}
+        >
+          <div className="nas-grid-head">
+            <h1 className="t-title2">{heading}</h1>
+            <span className="t-callout t-secondary">{gridItems.length}</span>
+          </div>
+          {gridItems.length === 0 ? (
+            <div className="nas-empty-sub">
+              <div className="t-headline">{ta("home.emptyFilter", "当前分类暂无内容")}</div>
+              <div className="t-caption t-secondary">{ta("home.emptyFilterSub")}</div>
+            </div>
+          ) : (
+            <PosterGrid id={`nas-grid-${activeTab}`} columns={6} className="nas-grid-pad">
+              {gridItems.map((it, idx) => (
+                <NasPoster
+                  key={it.id}
+                  autoFocus={idx === 0}
+                  aspect="poster"
+                  image={it.posterURL}
+                  fallbackImage={it.fallbackPosterURL}
+                  servers={servers}
+                  serverId={it.files[0]?.serverID}
+                  title={it.title}
+                  subtitle={[
+                    it.year,
+                    it.kind === "tvSeries"
+                      ? `${it.files.length}${t("nas.episodesSuffix")}`
+                      : it.resolutionBadge
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                  badge={it.rating > 0 ? `★ ${it.rating.toFixed(1)}` : undefined}
+                  progress={progressOf(it)}
+                  onSelect={() => onOpenDetail(it)}
+                />
+              ))}
+            </PosterGrid>
+          )}
+          <div className="nas-rows-tail" />
+        </TVScrollView>
+      </div>
+    );
+  }
+
+  // ---------- 主页（Spotlight + 多行横向货架） ----------
+  const backdropSrc = spot?.backdropURL || spot?.posterURL;
+  const fallbackBackdrop = spot?.fallbackBackdropURL || spot?.fallbackPosterURL;
+  const spotServerId = spot?.files[0]?.serverID;
+  const showLogo = Boolean(spot?.logoURL && logoDeadId !== spot.id);
+
+  const renderPoster = (
+    it: NASMediaItem,
+    opts: { aspect: "poster" | "landscape"; autoFocus?: boolean; isResume?: boolean }
+  ) => (
+    <NasPoster
+      key={`${opts.isResume ? "resume" : opts.aspect}-${it.id}`}
+      autoFocus={opts.autoFocus}
+      aspect={opts.aspect}
+      image={opts.aspect === "landscape" ? it.backdropURL || it.posterURL : it.posterURL}
+      fallbackImage={
+        opts.aspect === "landscape"
+          ? it.fallbackBackdropURL || it.fallbackPosterURL
+          : it.fallbackPosterURL
+      }
+      servers={servers}
+      serverId={it.files[0]?.serverID}
       title={it.title}
-      subtitle={[it.year, it.kind === "tvSeries" ? `${it.files.length}${t("nas.episodesSuffix")}` : it.resolutionBadge].filter(Boolean).join(" · ")}
-      badge={aspect === "poster" && it.rating > 0 ? `★ ${it.rating.toFixed(1)}` : undefined}
+      subtitle={[
+        it.year,
+        it.kind === "tvSeries" ? `${it.files.length}${t("nas.episodesSuffix")}` : it.resolutionBadge
+      ]
+        .filter(Boolean)
+        .join(" · ")}
+      badge={
+        opts.aspect === "poster" && it.rating > 0
+          ? `★ ${it.rating.toFixed(1)}`
+          : opts.isResume
+            ? ta("shelf.resumeHint", "点击续播 · 长按进详情")
+            : undefined
+      }
       progress={progressOf(it)}
       onFocus={() => setSpot(it)}
-      onSelect={() => onSelect(it)}
+      onSelect={() => (opts.isResume ? onPlayResume(it) : onOpenDetail(it))}
+      onLongPress={opts.isResume ? () => onOpenDetail(it) : undefined}
     />
   );
 
   return (
     <div className="nas-library">
-      {/* 背景：焦点条目剧照 */}
       <div className="nas-backdrop-wrap">
         <AnimatePresence initial={false}>
-          {backdrop && (
-            <motion.img
-              key={backdrop}
-              src={backdrop}
-              className={`nas-backdrop ${spot?.backdropURL ? "" : "is-poster"}`}
+          {backdropSrc && (
+            <motion.div
+              key={`${spot?.id}-${backdropSrc}`}
+              className={`nas-backdrop-motion`}
               initial={{ opacity: 0, scale: 1.04 }}
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0 }}
               transition={{ duration: 0.7, ease: ease.out }}
-              alt=""
-            />
+            >
+              <ArtworkImg
+                src={backdropSrc}
+                fallbackSrc={fallbackBackdrop}
+                servers={servers}
+                serverId={spotServerId}
+                className={`nas-backdrop ${spot?.backdropURL ? "" : "is-poster"}`}
+              />
+            </motion.div>
           )}
         </AnimatePresence>
         <div className="nas-scrim" />
       </div>
 
-      {/* 顶部：标题 + 工具 */}
-      <header className="nas-header">
-        <div className="nas-brand">
-          <span className="t-headline">{t("apps.nas-cinema.name")}</span>
-          <span className="t-footnote t-tertiary">{items.length}</span>
-          {isKidsMode && <span className="nas-kids-pill t-footnote">{t("profile.kidsName")}</span>}
-          {isScanning && (
-            <span className="nas-scan-chip t-footnote">
-              <span className="nas-spinner is-small" />
-              {scanProgress}
-            </span>
-          )}
-        </div>
-        <FocusGroup id="nas-toolbar" className="nas-toolbar">
-          <TVButton icon={<RefreshCw />} aiLabel={t("nas.rescan")} onSelect={onRescan}>
-            {t("common.refresh")}
-          </TVButton>
-          <TVButton icon={<Settings2 />} aiLabel={t("nas.manageStorage")} onSelect={onOpenSetup}>
-            {t("nas.manageStorage")}
-          </TVButton>
-        </FocusGroup>
-      </header>
-
-      {/* 焦点条目信息 */}
+      {/* 焦点条目剧照 Spotlight */}
       <section className="nas-spotlight">
         <AnimatePresence mode="wait" initial={false}>
           {spot && (
@@ -152,52 +284,119 @@ export const Library: React.FC<Props> = ({
               exit={{ opacity: 0, transition: { duration: 0.14 } }}
               transition={{ duration: 0.45, ease: ease.out }}
               className="nas-spot-inner"
+              onClick={() => {
+                if (rows.resume.some((r) => r.id === spot.id)) {
+                  onPlayResume(spot);
+                } else {
+                  onOpenDetail(spot);
+                }
+              }}
             >
               <div className="nas-meta t-caption">
-                {spot.resolutionBadge && <span className="nas-chip">{spot.resolutionBadge}</span>}
+                {(spot.badges?.length ? spot.badges.slice(0, 3) : [spot.resolutionBadge])
+                  .filter(Boolean)
+                  .map((b) => (
+                    <span key={b} className="nas-chip">
+                      {b}
+                    </span>
+                  ))}
                 {spot.rating > 0 && <span className="nas-rating">★ {spot.rating.toFixed(1)}</span>}
-                {[spot.year, spot.genres.slice(0, 3).join(" / "), spot.kind === "tvSeries" ? `${spot.files.length}${t("nas.episodesSuffix")}` : ""]
+                {[
+                  spot.year,
+                  spot.genres.slice(0, 3).join(" / "),
+                  spot.kind === "tvSeries" ? `${spot.files.length}${t("nas.episodesSuffix")}` : ""
+                ]
                   .filter(Boolean)
                   .map((s) => (
                     <span key={s}>{s}</span>
                   ))}
               </div>
-              {spotLogo && logoFailedUrl !== spotLogo ? (
-                <img
-                  src={spotLogo}
+              {showLogo ? (
+                <ArtworkImg
+                  src={spot.logoURL}
+                  fallbackSrc={spot.fallbackLogoURL}
+                  servers={servers}
+                  serverId={spotServerId}
                   alt={spot.title}
                   className="nas-spot-logo"
-                  onError={() => setLogoFailedUrl(spotLogo)}
+                  onFinalError={() => setLogoDeadId(spot.id)}
                 />
               ) : (
                 <h1 className="nas-spot-title t-title2">{spot.title}</h1>
               )}
-              {spot.overview && <p className="nas-spot-overview t-callout t-clamp2">{spot.overview.replace(/^[\s\u3000]+/, "")}</p>}
+              {spot.overview && (
+                <p className="nas-spot-overview t-callout t-clamp2">
+                  {spot.overview.replace(/^[\s\u3000]+/, "")}
+                </p>
+              )}
             </motion.div>
           )}
         </AnimatePresence>
       </section>
 
       {/* 内容行 */}
-      <TVScrollView maskTop className="nas-rows">
+      <TVScrollView
+        ref={scrollRef}
+        maskTop
+        className="nas-rows"
+        onScroll={(e) => onScrollTopChange(e.currentTarget.scrollTop)}
+      >
         {rows.resume.length > 0 && (
-          <Shelf id="nas-resume" title={t("nas.rowResume")}>
-            {rows.resume.map((it, i) => posterOf(it, "landscape", i === 0))}
+          <Shelf id="nas-resume" title={ta("shelf.resume", t("nas.rowResume"))}>
+            {rows.resume.map((it, i) =>
+              renderPoster(it, { aspect: "landscape", autoFocus: i === 0, isResume: true })
+            )}
+          </Shelf>
+        )}
+        {rows.recent.length > 0 && (
+          <Shelf id="nas-recent" title={ta("shelf.recent", "最近添加")}>
+            {rows.recent.map((it, i) =>
+              renderPoster(it, { aspect: "poster", autoFocus: rows.resume.length === 0 && i === 0 })
+            )}
           </Shelf>
         )}
         {rows.movies.length > 0 && (
-          <Shelf id="nas-movies" title={t("nas.rowMovies")}>
-            {rows.movies.map((it, i) => posterOf(it, "poster", rows.resume.length === 0 && i === 0))}
+          <Shelf id="nas-movies" title={ta("shelf.movies", t("nas.rowMovies"))}>
+            {rows.movies.map((it, i) =>
+              renderPoster(it, {
+                aspect: "poster",
+                autoFocus: rows.resume.length === 0 && rows.recent.length === 0 && i === 0
+              })
+            )}
           </Shelf>
         )}
         {rows.series.length > 0 && (
-          <Shelf id="nas-series" title={t("nas.rowSeries")}>
-            {rows.series.map((it, i) => posterOf(it, "poster", rows.resume.length === 0 && rows.movies.length === 0 && i === 0))}
+          <Shelf id="nas-series" title={ta("shelf.series", t("nas.rowSeries"))}>
+            {rows.series.map((it, i) =>
+              renderPoster(it, {
+                aspect: "poster",
+                autoFocus:
+                  rows.resume.length === 0 &&
+                  rows.recent.length === 0 &&
+                  rows.movies.length === 0 &&
+                  i === 0
+              })
+            )}
           </Shelf>
         )}
         {rows.top.length > 3 && (
-          <Shelf id="nas-top" title={t("nas.rowTop")}>
-            {rows.top.map((it) => posterOf(it, "landscape"))}
+          <Shelf id="nas-top" title={ta("shelf.top", t("nas.rowTop"))}>
+            {rows.top.map((it) => renderPoster(it, { aspect: "landscape" }))}
+          </Shelf>
+        )}
+        {rows.other.length > 0 && (
+          <Shelf id="nas-other" title={ta("shelf.other", "其他")}>
+            {rows.other.map((it, i) =>
+              renderPoster(it, {
+                aspect: "landscape",
+                autoFocus:
+                  rows.resume.length === 0 &&
+                  rows.recent.length === 0 &&
+                  rows.movies.length === 0 &&
+                  rows.series.length === 0 &&
+                  i === 0
+              })
+            )}
           </Shelf>
         )}
         <div className="nas-rows-tail" />
@@ -206,8 +405,12 @@ export const Library: React.FC<Props> = ({
   );
 };
 
-const Welcome: React.FC<{ onOpenSetup: () => void }> = ({ onOpenSetup }) => {
+const Welcome: React.FC<{ onOpenAddWebdav: () => void; onOpenSettings: () => void }> = ({
+  onOpenAddWebdav,
+  onOpenSettings
+}) => {
   const { t } = useI18n();
+  const { ta } = useNasI18n();
   return (
     <div className="nas-center nas-welcome">
       <motion.div
@@ -219,15 +422,20 @@ const Welcome: React.FC<{ onOpenSetup: () => void }> = ({ onOpenSetup }) => {
         <HardDrive strokeWidth={1.4} />
       </motion.div>
       <div className="t-title2">{t("nas.welcomeTitle")}</div>
-      <div className="t-callout t-secondary nas-center-copy">
-        {t("nas.welcomeSub")}
-      </div>
+      <div className="t-callout t-secondary nas-center-copy">{t("nas.welcomeSub")}</div>
       <FocusGroup id="nas-welcome" className="nas-center-actions">
-        <TVButton size="lg" autoFocus icon={<Plus />} onSelect={onOpenSetup}>
-          {t("nas.addStorage")}
+        <TVButton variant="solid" size="lg" autoFocus icon={<Plus size="1em" />} onSelect={onOpenAddWebdav}>
+          {ta("home.addWebdav", t("nas.addStorage"))}
         </TVButton>
-        <TVButton size="lg" icon={<FolderOpen />} onSelect={() => NativeBridge.pickLocalFolder()}>
-          {t("nas.manageStorage")}
+        <TVButton
+          size="lg"
+          icon={<FolderOpen size="1em" />}
+          onSelect={() => NativeBridge.pickLocalFolder()}
+        >
+          {ta("home.addLocal", "本机目录")}
+        </TVButton>
+        <TVButton size="lg" icon={<Settings size="1em" />} onSelect={onOpenSettings}>
+          {ta("nav.settings", "设置")}
         </TVButton>
       </FocusGroup>
     </div>

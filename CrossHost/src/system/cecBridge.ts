@@ -11,6 +11,7 @@ import { sysLog } from "./systemLogger";
 export class CecBridge {
   private proc: ChildProcess | null = null;
   private cecBinary: string | null = null;
+  private pressedAt = new Map<string, number>();
   public supported = false;
   public enabled = true;
   public onCommand?: (cmd: RemoteCommand) => void;
@@ -71,16 +72,71 @@ export class CecBridge {
     });
   }
 
-  private parseLine(line: string) {
-    if (!this.enabled || !line.includes("key pressed:")) return;
+  public parseLine(line: string, nowMs = Date.now()) {
+    if (!this.enabled) return;
     const lower = line.toLowerCase();
-    if (lower.includes("up")) this.onCommand?.({ type: "nav", key: "up" });
-    else if (lower.includes("down")) this.onCommand?.({ type: "nav", key: "down" });
-    else if (lower.includes("left")) this.onCommand?.({ type: "nav", key: "left" });
-    else if (lower.includes("right")) this.onCommand?.({ type: "nav", key: "right" });
-    else if (lower.includes("select")) this.onCommand?.({ type: "nav", key: "select" });
-    else if (lower.includes("exit") || lower.includes("return")) this.onCommand?.({ type: "nav", key: "back" });
-    else if (lower.includes("play") || lower.includes("pause")) {
+
+    if (lower.includes("key released:")) {
+      const durMatch = lower.match(/duration[:=\s]+(\d+)/) || lower.match(/\((\d+)\s*ms\)/);
+      const explicitDuration = durMatch ? Number(durMatch[1]) : null;
+      if (lower.includes("exit") || lower.includes("return")) {
+        const downAt = this.pressedAt.get("back");
+        this.pressedAt.delete("back");
+        const heldMs = explicitDuration ?? (downAt !== undefined ? nowMs - downAt : 0);
+        if (heldMs >= 500) {
+          this.onCommand?.({ type: "home", action: "force_quit" });
+        }
+        return;
+      }
+      if (lower.includes("root menu") || lower.includes("top menu") || /\bhome\b/.test(lower)) {
+        const downAt = this.pressedAt.get("home");
+        this.pressedAt.delete("home");
+        const heldMs = explicitDuration ?? (downAt !== undefined ? nowMs - downAt : 0);
+        if (heldMs >= 500) {
+          this.onCommand?.({ type: "control_center", action: "toggle" });
+        }
+        return;
+      }
+      return;
+    }
+
+    if (!lower.includes("key pressed:")) return;
+
+    if (lower.includes("volume up")) {
+      this.onCommand?.({ type: "audio", action: "volume_up" });
+    } else if (lower.includes("volume down")) {
+      this.onCommand?.({ type: "audio", action: "volume_down" });
+    } else if (/\bmute\b/.test(lower)) {
+      this.onCommand?.({ type: "audio", action: "mute" });
+    } else if (lower.includes("setup menu") || lower.includes("contents menu")) {
+      this.onCommand?.({ type: "control_center", action: "toggle" });
+    } else if (lower.includes("root menu") || lower.includes("top menu") || /\bhome\b/.test(lower)) {
+      if (!this.pressedAt.has("home")) {
+        this.pressedAt.set("home", nowMs);
+        this.onCommand?.({ type: "home" });
+      }
+    } else if (lower.includes("fast forward")) {
+      this.onCommand?.({ type: "player", action: "seekDelta", value: 15 });
+    } else if (lower.includes("rewind")) {
+      this.onCommand?.({ type: "player", action: "seekDelta", value: -15 });
+    } else if (/\bstop\b/.test(lower)) {
+      this.onCommand?.({ type: "player", action: "stop" });
+    } else if (lower.includes("up")) {
+      this.onCommand?.({ type: "nav", key: "up" });
+    } else if (lower.includes("down")) {
+      this.onCommand?.({ type: "nav", key: "down" });
+    } else if (lower.includes("left")) {
+      this.onCommand?.({ type: "nav", key: "left" });
+    } else if (lower.includes("right")) {
+      this.onCommand?.({ type: "nav", key: "right" });
+    } else if (lower.includes("select")) {
+      this.onCommand?.({ type: "nav", key: "select" });
+    } else if (lower.includes("exit") || lower.includes("return")) {
+      if (!this.pressedAt.has("back")) {
+        this.pressedAt.set("back", nowMs);
+        this.onCommand?.({ type: "nav", key: "back" });
+      }
+    } else if (/\b(play|pause)\b/.test(lower)) {
       this.onCommand?.({ type: "player", action: "togglePlay" });
     }
   }

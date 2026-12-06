@@ -22,6 +22,10 @@ export function useIsAppActive(): boolean {
   return useContext(AppActiveCtx);
 }
 
+export const AppActiveProvider: React.FC<{ value: boolean; children: React.ReactNode }> = ({ value, children }) => (
+  <AppActiveCtx.Provider value={value}>{children}</AppActiveCtx.Provider>
+);
+
 interface ErrorBoundaryState {
   error: Error | null;
   retryKey: number;

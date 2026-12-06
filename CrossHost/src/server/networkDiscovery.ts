@@ -1,8 +1,11 @@
-import { Bonjour } from "bonjour-service";
+import { Bonjour, type Browser, type Service } from "bonjour-service";
 import multicastDns, { type MdnsAnswer, type MdnsInstance } from "multicast-dns";
 import crypto from "node:crypto";
 import dgram from "node:dgram";
 import fs from "node:fs";
+import http from "node:http";
+import https from "node:https";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 
@@ -301,4 +304,413 @@ export class MdnsResponder {
       this.bonjour = null;
     }
   }
+}
+
+export interface DiscoveredWebDAVService {
+  name: string;
+  host: string;
+  port: number;
+  path: string;
+  url: string;
+  protocol: "http" | "https";
+  vendorHint?: string;
+  source: "mdns" | "probe";
+}
+
+export interface WebDAVProbeTarget {
+  host: string;
+  port: number;
+  protocol?: "http" | "https";
+  paths?: string[];
+  name?: string;
+  vendorHint?: string;
+}
+
+export interface DiscoverWebDAVOptions {
+  mdnsTimeoutMs?: number;
+  connectTimeoutMs?: number;
+  probeTimeoutMs?: number;
+  disableMdns?: boolean;
+  probeHosts?: string[];
+  probeTargets?: WebDAVProbeTarget[];
+}
+
+const WEBDAV_DEFAULT_PROBE_PORTS: Array<{ port: number; protocol: "http" | "https"; paths: string[] }> = [
+  { port: 5244, protocol: "http", paths: ["/dav"] },
+  { port: 5005, protocol: "http", paths: ["/", "/dav"] },
+  { port: 5006, protocol: "https", paths: ["/", "/dav"] }
+];
+
+function normalizeWebDavPath(rawPath: string | undefined): string {
+  const trimmed = String(rawPath || "/").trim();
+  if (!trimmed || trimmed === "/") return "/";
+  const withLead = trimmed.startsWith("/") ? trimmed : `/${trimmed}`;
+  return withLead.replace(/\/+$/, "") || "/";
+}
+
+function formatWebDavUrl(protocol: "http" | "https", host: string, port: number, normPath: string): string {
+  const hostBracket = host.includes(":") && !host.startsWith("[") ? `[${host}]` : host;
+  return `${protocol}://${hostBracket}:${port}${normPath}`;
+}
+
+function inferVendorHint(
+  rawText: string,
+  port: number
+): string | undefined {
+  const s = rawText.toLowerCase();
+  if (s.includes("openlist")) return "OpenList";
+  if (s.includes("alist")) return "AList";
+  if (s.includes("synology") || s.includes("diskstation") || s.includes("dsm")) return "Synology";
+  if (s.includes("fnos") || s.includes("feiniu") || s.includes("trim")) return "fnOS";
+  if (s.includes("qnap") || s.includes("qts")) return "QNAP";
+  if (s.includes("ugreen") || s.includes("ugos")) return "UGREEN";
+  if (s.includes("nextcloud")) return "Nextcloud";
+  if (s.includes("owncloud")) return "ownCloud";
+  if (port === 5244) return "AList / OpenList";
+  if (port === 5005 || port === 5006) return "Synology / fnOS";
+  return undefined;
+}
+
+function resolveMdnsIPv4(service: Service): string | null {
+  const addrs = Array.isArray(service.addresses) ? service.addresses : [];
+  const privateV4 = addrs.find((a) => isPrivateLanIPv4(a));
+  if (privateV4) return privateV4;
+  const anyV4 = addrs.find((a) => /^\d{1,3}(?:\.\d{1,3}){3}$/.test(a) && !a.startsWith("127."));
+  if (anyV4) return anyV4;
+  const ref = service.referer?.address;
+  if (ref && /^\d{1,3}(?:\.\d{1,3}){3}$/.test(ref) && !ref.startsWith("127.")) return ref;
+  const h = String(service.host || "").replace(/\.$/, "").trim();
+  return h || null;
+}
+
+async function runConcurrent<T>(
+  items: T[],
+  concurrency: number,
+  worker: (item: T) => Promise<void>
+): Promise<void> {
+  if (items.length === 0) return;
+  let index = 0;
+  const count = Math.min(Math.max(1, concurrency), items.length);
+  const runners = Array.from({ length: count }, async () => {
+    while (index < items.length) {
+      const item = items[index++];
+      await worker(item);
+    }
+  });
+  await Promise.all(runners);
+}
+
+function checkTcpPort(host: string, port: number, timeoutMs: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    let settled = false;
+    const sock = new net.Socket();
+    const finish = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      sock.destroy();
+      resolve(ok);
+    };
+    sock.setTimeout(timeoutMs);
+    sock.once("connect", () => finish(true));
+    sock.once("timeout", () => finish(false));
+    sock.once("error", () => finish(false));
+    try {
+      sock.connect(port, host);
+    } catch {
+      finish(false);
+    }
+  });
+}
+
+function sendHttpRequest(
+  protocol: "http" | "https",
+  host: string,
+  port: number,
+  reqPath: string,
+  method: "PROPFIND" | "OPTIONS",
+  timeoutMs: number
+): Promise<{ status: number; headers: http.IncomingHttpHeaders; body: string } | null> {
+  return new Promise((resolve) => {
+    let settled = false;
+    const done = (val: { status: number; headers: http.IncomingHttpHeaders; body: string } | null) => {
+      if (settled) return;
+      settled = true;
+      resolve(val);
+    };
+    const transport = protocol === "https" ? https : http;
+    const reqOpts: https.RequestOptions = {
+      hostname: host,
+      port,
+      path: reqPath,
+      method,
+      timeout: timeoutMs,
+      headers: {
+        "User-Agent": "CoraOS/3.1.6",
+        Accept: "*/*",
+        ...(method === "PROPFIND" ? { Depth: "0" } : {})
+      },
+      ...(protocol === "https" ? { rejectUnauthorized: false } : {})
+    };
+    const req = transport.request(reqOpts, (res) => {
+      const chunks: Buffer[] = [];
+      let total = 0;
+      res.on("data", (c: Buffer) => {
+        if (total < 4096) {
+          chunks.push(c);
+          total += c.length;
+        }
+      });
+      res.on("end", () => {
+        done({
+          status: res.statusCode || 0,
+          headers: res.headers,
+          body: Buffer.concat(chunks).toString("utf8")
+        });
+      });
+      res.on("error", () => done(null));
+    });
+    req.on("timeout", () => {
+      req.destroy();
+      done(null);
+    });
+    req.on("error", () => done(null));
+    req.end();
+  });
+}
+
+async function probeWebDavEndpoint(
+  protocol: "http" | "https",
+  host: string,
+  port: number,
+  rawPath: string,
+  timeoutMs: number
+): Promise<{ path: string; vendorHint?: string } | null> {
+  const normPath = normalizeWebDavPath(rawPath);
+  const propRes = await sendHttpRequest(protocol, host, port, normPath, "PROPFIND", timeoutMs);
+  if (!propRes) return null;
+
+  const davHeader = String(propRes.headers["dav"] || "");
+  const wwwAuth = String(propRes.headers["www-authenticate"] || "");
+  const serverHeader = String(propRes.headers["server"] || "");
+  let confirmed = false;
+  let extraHeaderText = "";
+
+  if (propRes.status === 207) {
+    confirmed = true;
+  } else if (propRes.status === 200) {
+    if (davHeader || /<[^>]*multistatus/i.test(propRes.body) || /xmlns[^=]*=\s*["']DAV:/i.test(propRes.body)) {
+      confirmed = true;
+    }
+  } else if (propRes.status === 401) {
+    if (wwwAuth || davHeader) {
+      confirmed = true;
+    } else {
+      const optRes = await sendHttpRequest(protocol, host, port, normPath, "OPTIONS", timeoutMs);
+      if (optRes) {
+        const optDav = String(optRes.headers["dav"] || "");
+        const optAllow = String(optRes.headers["allow"] || "");
+        const optServer = String(optRes.headers["server"] || "");
+        extraHeaderText = `${optDav} ${optServer}`;
+        if (optDav || /\bPROPFIND\b/i.test(optAllow)) {
+          confirmed = true;
+        }
+      }
+    }
+  }
+
+  if (!confirmed) return null;
+  const vendorHint = inferVendorHint(`${wwwAuth} ${serverHeader} ${extraHeaderText}`, port);
+  return { path: normPath, vendorHint };
+}
+
+export async function discoverWebDAVServices(opts: DiscoverWebDAVOptions = {}): Promise<DiscoveredWebDAVService[]> {
+  const mdnsTimeoutMs = Math.max(200, Math.min(5000, opts.mdnsTimeoutMs ?? 1200));
+  const connectTimeoutMs = Math.max(100, Math.min(2000, opts.connectTimeoutMs ?? 350));
+  const probeTimeoutMs = Math.max(300, Math.min(4000, opts.probeTimeoutMs ?? 1200));
+
+  const mdnsServices: DiscoveredWebDAVService[] = [];
+  const mdnsHostHints = new Map<string, { name?: string; vendorHint?: string }>();
+  const extraTargets: WebDAVProbeTarget[] = [];
+
+  if (!opts.disableMdns) {
+    let bj: Bonjour | null = null;
+    const browsers: Browser[] = [];
+    try {
+      bj = new Bonjour(undefined, () => {});
+      const recordHostHint = (ip: string, svc: Service) => {
+        if (!isPrivateLanIPv4(ip)) return;
+        const cleanName = String(svc.name || "").trim();
+        const hint = inferVendorHint(`${cleanName} ${svc.host || ""} ${JSON.stringify(svc.txt || {})}`, svc.port || 0);
+        const prev = mdnsHostHints.get(ip);
+        mdnsHostHints.set(ip, {
+          name: prev?.name || cleanName || undefined,
+          vendorHint: prev?.vendorHint || hint
+        });
+      };
+
+      for (const type of ["webdav", "webdavs", "smb", "http"] as const) {
+        const b = bj.find({ type }, (svc: Service) => {
+          const host = resolveMdnsIPv4(svc);
+          if (!host) return;
+          recordHostHint(host, svc);
+
+          if (type === "webdav" || type === "webdavs") {
+            const port = Number(svc.port) || (type === "webdavs" ? 5006 : 5005);
+            const protocol: "http" | "https" =
+              type === "webdavs" || port === 5006 || port === 443 ? "https" : "http";
+            const txtPath =
+              typeof svc.txt?.path === "string"
+                ? svc.txt.path
+                : typeof svc.txt?.u === "string"
+                  ? svc.txt.u
+                  : "/";
+            const normPath = normalizeWebDavPath(txtPath);
+            const vendorHint = inferVendorHint(`${svc.name || ""} ${svc.host || ""}`, port);
+            mdnsServices.push({
+              name: String(svc.name || vendorHint || `WebDAV (${host})`).trim(),
+              host,
+              port,
+              path: normPath,
+              url: formatWebDavUrl(protocol, host, port, normPath),
+              protocol,
+              ...(vendorHint ? { vendorHint } : {}),
+              source: "mdns"
+            });
+          } else if (type === "http" && (svc.port === 5244 || svc.port === 5005 || svc.port === 5006)) {
+            const def = WEBDAV_DEFAULT_PROBE_PORTS.find((p) => p.port === svc.port);
+            if (def) {
+              extraTargets.push({
+                host,
+                port: def.port,
+                protocol: def.protocol,
+                paths: def.paths,
+                name: String(svc.name || "").trim() || undefined
+              });
+            }
+          }
+        });
+        browsers.push(b);
+      }
+
+      await new Promise<void>((resolve) => setTimeout(resolve, mdnsTimeoutMs));
+    } catch {
+      /* mDNS browse unavailable on restricted network */
+    } finally {
+      for (const b of browsers) {
+        try {
+          b.stop();
+        } catch {
+          /* ignore */
+        }
+      }
+      try {
+        bj?.destroy();
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+
+  const probedServices: DiscoveredWebDAVService[] = [];
+  const candidateTargets: WebDAVProbeTarget[] = [];
+
+  if (Array.isArray(opts.probeTargets)) {
+    candidateTargets.push(...opts.probeTargets);
+  } else {
+    const hostSet = new Set<string>();
+    if (Array.isArray(opts.probeHosts)) {
+      for (const h of opts.probeHosts) {
+        if (h && h.trim()) hostSet.add(h.trim());
+      }
+    } else {
+      const routeIP = await probePreferredRouteIP();
+      const { lanIPs } = detectLANAddresses(routeIP);
+      for (const lanIP of lanIPs) {
+        if (!isPrivateLanIPv4(lanIP)) continue;
+        const parts = lanIP.split(".");
+        const prefix = `${parts[0]}.${parts[1]}.${parts[2]}`;
+        for (let last = 1; last <= 254; last++) {
+          hostSet.add(`${prefix}.${last}`);
+        }
+      }
+      for (const mdnsIp of mdnsHostHints.keys()) {
+        hostSet.add(mdnsIp);
+      }
+    }
+
+    for (const host of hostSet) {
+      for (const def of WEBDAV_DEFAULT_PROBE_PORTS) {
+        candidateTargets.push({
+          host,
+          port: def.port,
+          protocol: def.protocol,
+          paths: def.paths
+        });
+      }
+    }
+    for (const t of extraTargets) {
+      if (!candidateTargets.some((c) => c.host === t.host && c.port === t.port)) {
+        candidateTargets.push(t);
+      }
+    }
+  }
+
+  // Phase 1: fast concurrent TCP connect check
+  const reachableTargets: WebDAVProbeTarget[] = [];
+  await runConcurrent(candidateTargets, 64, async (target) => {
+    const open = await checkTcpPort(target.host, target.port, connectTimeoutMs);
+    if (open) reachableTargets.push(target);
+  });
+
+  // Phase 2: PROPFIND / OPTIONS WebDAV handshake on open ports
+  await runConcurrent(reachableTargets, 16, async (target) => {
+    const protocol: "http" | "https" =
+      target.protocol || (target.port === 5006 || target.port === 443 ? "https" : "http");
+    const paths = target.paths?.length
+      ? target.paths
+      : target.port === 5244
+        ? ["/dav"]
+        : ["/", "/dav"];
+    for (const candidatePath of paths) {
+      const hit = await probeWebDavEndpoint(protocol, target.host, target.port, candidatePath, probeTimeoutMs);
+      if (hit) {
+        const mdnsHint = mdnsHostHints.get(target.host);
+        const vendorHint = target.vendorHint || hit.vendorHint || mdnsHint?.vendorHint;
+        const friendlyName =
+          target.name ||
+          mdnsHint?.name ||
+          (vendorHint ? `${vendorHint} (${target.host})` : `WebDAV (${target.host}:${target.port})`);
+        probedServices.push({
+          name: friendlyName,
+          host: target.host,
+          port: target.port,
+          path: hit.path,
+          url: formatWebDavUrl(protocol, target.host, target.port, hit.path),
+          protocol,
+          ...(vendorHint ? { vendorHint } : {}),
+          source: "probe"
+        });
+        break;
+      }
+    }
+  });
+
+  // Deduplicate by normalized protocol://host:port/path (prefer mdns metadata if both found)
+  const deduped = new Map<string, DiscoveredWebDAVService>();
+  for (const svc of [...mdnsServices, ...probedServices]) {
+    const key = `${svc.protocol}://${svc.host}:${svc.port}${svc.path}`;
+    const existing = deduped.get(key);
+    if (!existing) {
+      deduped.set(key, svc);
+    } else if (!existing.vendorHint && svc.vendorHint) {
+      deduped.set(key, { ...existing, vendorHint: svc.vendorHint });
+    }
+  }
+
+  return Array.from(deduped.values()).sort((a, b) => {
+    if (a.source !== b.source) return a.source === "mdns" ? -1 : 1;
+    if (a.host !== b.host) return a.host.localeCompare(b.host);
+    if (a.port !== b.port) return a.port - b.port;
+    return a.path.localeCompare(b.path);
+  });
 }

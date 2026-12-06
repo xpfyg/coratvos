@@ -2,8 +2,8 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   Activity,
   ArrowUpCircle,
-  Baby,
   Bluetooth,
+  Cast,
   Check,
   ChevronRight,
   Clock,
@@ -36,7 +36,6 @@ import {
   Trash2,
   Tv,
   User,
-  UserPlus,
   Volume2,
   VolumeX,
   Wifi
@@ -46,7 +45,6 @@ import {
   LANGUAGE_CYCLE_ORDER,
   LOCALE_DESCRIPTORS,
   NativeBridge,
-  PinPadSheet,
   ProgressBar,
   Sheet,
   TVButton,
@@ -56,7 +54,6 @@ import {
   TVSection,
   TVTextField,
   TVToggleRow,
-  getActiveProfile,
   inferWallpaperKindFromUrl,
   isNativeHost,
   triggerScreensaverNow,
@@ -88,7 +85,6 @@ import {
   type SystemStatusSnapshot,
   type ScreensaverStyle,
   type TVSystemPrefs,
-  type TVUserProfile,
   type TranslationKey,
   type UpdateCheckResult,
   type OtaProgressSnapshot,
@@ -214,13 +210,11 @@ const SUB_SCALE_OPTIONS = [
   { value: 1.25, label: "大号 125%" }
 ];
 
-const PROFILE_COLORS = ["#0A84FF", "#30D158", "#FF9F0A", "#BF5AF2", "#FF453A", "#5AC8FA"];
-
 const FALLBACK_STATUS: SystemStatusSnapshot = {
-  platform: navigator.platform || "web",
+  platform: typeof navigator !== "undefined" ? navigator.platform || "web" : "web",
   arch: "arm64",
   hostname: "CoraOS",
-  serverURL: window.location.origin,
+  serverURL: typeof window !== "undefined" ? window.location.origin : "http://127.0.0.1:8765",
   tvosMode: false,
   connectedClients: 0,
   players: [],
@@ -236,6 +230,31 @@ const FALLBACK_STATUS: SystemStatusSnapshot = {
   bluetooth: { supported: false, devices: [] },
   cecSupported: false
 };
+
+function normalizeSystemStatus(raw: Partial<SystemStatusSnapshot> | null | undefined): SystemStatusSnapshot {
+  const s = raw && typeof raw === "object" ? raw : {};
+  const rawWifi = s.wifi && typeof s.wifi === "object" ? s.wifi : undefined;
+  const rawBluetooth = s.bluetooth && typeof s.bluetooth === "object" ? s.bluetooth : undefined;
+  return {
+    ...FALLBACK_STATUS,
+    ...s,
+    hostname: typeof s.hostname === "string" && s.hostname ? s.hostname : FALLBACK_STATUS.hostname,
+    serverURL: typeof s.serverURL === "string" && s.serverURL ? s.serverURL : FALLBACK_STATUS.serverURL,
+    connectedClients: typeof s.connectedClients === "number" ? s.connectedClients : FALLBACK_STATUS.connectedClients,
+    players: Array.isArray(s.players) ? s.players : FALLBACK_STATUS.players,
+    audioDevices: Array.isArray(s.audioDevices) ? s.audioDevices : FALLBACK_STATUS.audioDevices,
+    wifi: {
+      ...FALLBACK_STATUS.wifi,
+      ...rawWifi,
+      networks: Array.isArray(rawWifi?.networks) ? rawWifi.networks : FALLBACK_STATUS.wifi.networks
+    },
+    bluetooth: {
+      ...FALLBACK_STATUS.bluetooth,
+      ...rawBluetooth,
+      devices: Array.isArray(rawBluetooth?.devices) ? rawBluetooth.devices : FALLBACK_STATUS.bluetooth.devices
+    }
+  };
+}
 
 function formatBytes(bytes?: number | null): string {
   if (bytes === null || bytes === undefined || !Number.isFinite(bytes) || bytes < 0) return "未知";
@@ -260,7 +279,7 @@ function formatUptime(seconds?: number | null): string {
 export const TVSettingsApp: React.FC<AppProps> = ({ launch }) => {
   const { toast, externalCatalog, isExternalInstalled, resetAppOrder } = useSystem();
   const [prefs, setPrefs] = useSystemPrefs();
-  const { locale, languageSetting, localeInfo, setLanguage, t, localizeProfile } = useI18n();
+  const { locale, languageSetting, localeInfo, setLanguage, t } = useI18n();
   const ent = useCommercialEntitlement();
   const initialTab: TabId =
     typeof launch.params?.tab === "string" &&
@@ -298,6 +317,14 @@ export const TVSettingsApp: React.FC<AppProps> = ({ launch }) => {
   const [proxyDraft, setProxyDraft] = useState(prefs.proxyURL);
   const [wallpaperUrlDraft, setWallpaperUrlDraft] = useState(prefs.customWallpaperUrl || "");
   const wallpaperFileInputRef = useRef<HTMLInputElement>(null);
+  const [aerialDirDraft, setAerialDirDraft] = useState("");
+  const [aerialSummary, setAerialSummary] = useState<{
+    cachedCount: number;
+    localCount: number;
+    memoryTier: string;
+  } | null>(null);
+  const pickingAerialDirRef = useRef(false);
+  const [castingNameDraft, setCastingNameDraft] = useState(prefs.castingName || "");
   const [confirmPower, setConfirmPower] = useState<"reboot" | "poweroff" | null>(null);
   const [smbOpen, setSmbOpen] = useState(false);
   const [smbUrl, setSmbUrl] = useState("smb://192.168.1.10/Media");
@@ -328,16 +355,6 @@ export const TVSettingsApp: React.FC<AppProps> = ({ launch }) => {
   const [cloudBusy, setCloudBusy] = useState(false);
   const [cloudErr, setCloudErr] = useState<string | null>(null);
 
-  // Profiles & PIN modal
-  const [addProfileOpen, setAddProfileOpen] = useState(false);
-  const [newProfileName, setNewProfileName] = useState("");
-  const [newProfileKids, setNewProfileKids] = useState(false);
-  const [pinModal, setPinModal] = useState<
-    | { mode: "set"; target: "set_new" }
-    | { mode: "verify"; target: "clear_pin" | { switchTo: TVUserProfile } }
-    | null
-  >(null);
-
   useRemoteProfile({ scene: "settings", activeAppName: "系统设置" });
 
   useEffect(() => {
@@ -348,22 +365,55 @@ export const TVSettingsApp: React.FC<AppProps> = ({ launch }) => {
     setWallpaperUrlDraft(prefs.customWallpaperUrl || "");
   }, [prefs.customWallpaperUrl]);
 
+  useEffect(() => {
+    setCastingNameDraft(prefs.castingName || "");
+  }, [prefs.castingName]);
+
+  useEffect(() => {
+    return NativeBridge.onLocalFolderPicked((folder) => {
+      if (!pickingAerialDirRef.current) return;
+      pickingAerialDirRef.current = false;
+      const clean = folder?.path?.trim();
+      if (!clean) return;
+      const existing = Array.isArray(prefs.aerialVideoDirs) ? prefs.aerialVideoDirs : [];
+      const next = Array.from(new Set([...existing, clean]));
+      setPrefs({ aerialVideoDirs: next });
+      toast(t("settings.aerialDirAddedToast", { path: clean }));
+      void NativeBridge.screensaver.refreshAerials(next).then((res) => {
+        setAerialSummary({
+          cachedCount: res.stats?.cachedCount ?? res.cachedCount ?? 0,
+          localCount: res.stats?.localCount ?? 0,
+          memoryTier: res.memoryTier
+        });
+      });
+    });
+  }, [prefs.aerialVideoDirs, setPrefs, t, toast]);
+
   const refreshStatus = useCallback(async () => {
     try {
-      const [nextStatus, modes, driveList, depList] = await Promise.all([
+      const [nextStatus, modes, driveList, depList, aerialRes] = await Promise.all([
         NativeBridge.system.getStatus(),
         NativeBridge.system.listDisplayModes().catch(() => []),
         NativeBridge.system.listDrives().catch(() => []),
-        NativeBridge.system.listDeps().catch(() => [])
+        NativeBridge.system.listDeps().catch(() => []),
+        NativeBridge.screensaver.getAerials().catch(() => null)
       ]);
-      setStatus(nextStatus);
-      if (nextStatus.osAdmin) {
-        setIpv4ModeDraft(nextStatus.osAdmin.ipv4Method);
-        setStaticIpDraft((prev) => prev || nextStatus.osAdmin?.ipAddress || "");
-        setPrefixDraft(String(nextStatus.osAdmin.prefixLength || 24));
-        setGatewayDraft((prev) => prev || nextStatus.osAdmin?.gateway || "");
-        setDnsDraft(nextStatus.osAdmin.customDns.join(", "));
-        setHostnameDraft((prev) => prev || nextStatus.osAdmin?.hostname || nextStatus.hostname || "coraos");
+      const normalizedStatus = normalizeSystemStatus(nextStatus);
+      setStatus(normalizedStatus);
+      if (aerialRes) {
+        setAerialSummary({
+          cachedCount: aerialRes.stats?.cachedCount ?? aerialRes.cachedCount ?? 0,
+          localCount: aerialRes.stats?.localCount ?? 0,
+          memoryTier: aerialRes.memoryTier
+        });
+      }
+      if (normalizedStatus.osAdmin) {
+        setIpv4ModeDraft(normalizedStatus.osAdmin.ipv4Method);
+        setStaticIpDraft((prev) => prev || normalizedStatus.osAdmin?.ipAddress || "");
+        setPrefixDraft(String(normalizedStatus.osAdmin.prefixLength || 24));
+        setGatewayDraft((prev) => prev || normalizedStatus.osAdmin?.gateway || "");
+        setDnsDraft(Array.isArray(normalizedStatus.osAdmin.customDns) ? normalizedStatus.osAdmin.customDns.join(", ") : "");
+        setHostnameDraft((prev) => prev || normalizedStatus.osAdmin?.hostname || normalizedStatus.hostname || "coraos");
       }
       setDisplayModes(modes);
       setDrives(driveList);
@@ -475,7 +525,7 @@ export const TVSettingsApp: React.FC<AppProps> = ({ launch }) => {
     hostname: status.hostname,
     audioPassthrough: status.audioPassthrough,
     volume: status.volume,
-    wifiSsid: status.wifi.connectedSsid
+    wifiSsid: status.wifi?.connectedSsid ?? null
   });
 
   useAIAction("open_tab", (args) => {
@@ -537,8 +587,6 @@ export const TVSettingsApp: React.FC<AppProps> = ({ launch }) => {
     }
   };
 
-  const activeProfile = getActiveProfile(prefs);
-
   const togglePassthrough = async () => {
     const next = !status.audioPassthrough;
     try {
@@ -588,7 +636,7 @@ export const TVSettingsApp: React.FC<AppProps> = ({ launch }) => {
     setBusy(true);
     try {
       const wifi = await NativeBridge.system.scanWifi();
-      setStatus((s) => ({ ...s, wifi }));
+      setStatus((s) => normalizeSystemStatus({ ...s, wifi }));
       toast("无线网络列表已更新");
     } finally {
       setBusy(false);
@@ -617,8 +665,8 @@ export const TVSettingsApp: React.FC<AppProps> = ({ launch }) => {
     setBusy(true);
     try {
       const bluetooth = await NativeBridge.system.scanBluetooth();
-      setStatus((s) => ({ ...s, bluetooth }));
-      toast(`已更新蓝牙列表（共发现 ${bluetooth.devices.length} 台设备）`);
+      setStatus((s) => normalizeSystemStatus({ ...s, bluetooth }));
+      toast(`已更新蓝牙列表（共发现 ${bluetooth?.devices?.length ?? 0} 台设备）`);
     } finally {
       setBusy(false);
     }
@@ -739,29 +787,6 @@ export const TVSettingsApp: React.FC<AppProps> = ({ launch }) => {
     } catch {
       toast("系统指令未能执行");
     }
-  };
-
-  const handleSwitchProfile = (target: TVUserProfile) => {
-    if (target.id === activeProfile.id) return;
-    if (activeProfile.isKids && !target.isKids && prefs.pinCode) {
-      setPinModal({ mode: "verify", target: { switchTo: target } });
-      return;
-    }
-    setPrefs({ activeProfileId: target.id });
-    toast(`已切换至「${target.name}」`);
-  };
-
-  const handleCreateProfile = () => {
-    const clean = newProfileName.trim();
-    if (!clean) return;
-    const id = `profile-${Date.now().toString(36)}`;
-    const color = PROFILE_COLORS[prefs.profiles.length % PROFILE_COLORS.length];
-    const next: TVUserProfile = { id, name: clean.slice(0, 14), color, isKids: newProfileKids };
-    setPrefs({ profiles: [...prefs.profiles, next], activeProfileId: id });
-    setNewProfileName("");
-    setNewProfileKids(false);
-    setAddProfileOpen(false);
-    toast(`已创建成员「${next.name}」`);
   };
 
   const handleOpenLogs = async () => {
@@ -1071,8 +1096,8 @@ export const TVSettingsApp: React.FC<AppProps> = ({ launch }) => {
     AI_PRESETS.find((p) => p.baseURL === aiBaseURL.trim());
 
   const currentSysVersion = status.systemVersion || updateInfo?.currentVersion || "3.1.2";
-  const btConnectedCount = status.bluetooth.devices.filter((d) => d.connected).length;
-  const totalConnectedPeripherals = status.connectedClients + btConnectedCount;
+  const btConnectedCount = (status.bluetooth?.devices ?? []).filter((d) => d.connected).length;
+  const totalConnectedPeripherals = (status.connectedClients ?? 0) + btConnectedCount;
 
   const tabs: Array<{
     id: TabId;
@@ -1091,7 +1116,7 @@ export const TVSettingsApp: React.FC<AppProps> = ({ launch }) => {
     {
       id: "network",
       label: t("settings.tab.network"),
-      sub: status.wifi.connectedSsid || status.networkInfo?.interfaces?.[0]?.address || t("settings.tab.networkSubFallback"),
+      sub: status.wifi?.connectedSsid || status.networkInfo?.interfaces?.[0]?.address || t("settings.tab.networkSubFallback"),
       badgeClass: "tvos-badge-network",
       icon: <Wifi />
     },
@@ -1140,7 +1165,6 @@ export const TVSettingsApp: React.FC<AppProps> = ({ launch }) => {
   const hostRole = status.osAdmin?.hostRole ?? (isStandaloneOs ? "standalone-os" : "desktop-host");
   const isKioskSession = Boolean(isStandaloneOs || status.osAdmin?.isKioskSession);
   const isDevBuild = Boolean(import.meta.env.DEV);
-  const activeProfileDisplayName = localizeProfile(activeProfile);
   const currentLanguageDisplay =
     languageSetting === "auto"
       ? t("settings.langAutoLabel", { resolved: localeInfo.nativeName })
@@ -1184,17 +1208,15 @@ export const TVSettingsApp: React.FC<AppProps> = ({ launch }) => {
         </div>
 
         <div className="settings-sidebar-footer">
-          <div className="settings-profile-dot" style={{ background: activeProfile.color }}>
-            {activeProfile.isKids ? <Baby size="1em" /> : activeProfileDisplayName.slice(0, 1)}
+          <div className="settings-host-dot">
+            <Tv size="1em" />
           </div>
           <div className="tvos-nav-text">
             <div className="t-caption" style={{ fontWeight: 600 }}>
-              {activeProfileDisplayName}
+              {status.hostname || "CoraOS"}
             </div>
             <div className="tvos-nav-sub">
-              {activeProfile.isKids
-                ? t("settings.kidsActive")
-                : status.lanIPs?.[0] || status.osAdmin?.ipAddress || t("profile.standardBadge")}
+              {status.lanIPs?.[0] || status.osAdmin?.ipAddress || (isStandaloneOs ? "CoraOS TVOS" : "CoraOS")}
             </div>
           </div>
         </div>
@@ -1480,6 +1502,105 @@ export const TVSettingsApp: React.FC<AppProps> = ({ launch }) => {
               </TVSection>
 
               <TVSection
+                title={t("settings.aerialSectionTitle")}
+                footer={
+                  status.memoryTier === "compact"
+                    ? t("settings.aerialCompactStatus")
+                    : t("settings.aerialDirsSub", { count: (prefs.aerialVideoDirs ?? []).length })
+                }
+              >
+                <TVListRow
+                  icon={<Film />}
+                  title={t("settings.aerialRefreshCache")}
+                  subtitle={
+                    status.memoryTier === "compact"
+                      ? t("settings.aerialCompactStatus")
+                      : t("settings.aerialCacheStatus", {
+                          cached: aerialSummary?.cachedCount ?? status.aerialCache?.cachedCount ?? 0,
+                          local: aerialSummary?.localCount ?? status.aerialCache?.localCount ?? 0
+                        })
+                  }
+                  value={t("common.refresh")}
+                  onSelect={async () => {
+                    const res = await NativeBridge.screensaver.refreshAerials(prefs.aerialVideoDirs ?? []);
+                    setAerialSummary({
+                      cachedCount: res.stats?.cachedCount ?? res.cachedCount ?? 0,
+                      localCount: res.stats?.localCount ?? 0,
+                      memoryTier: res.memoryTier
+                    });
+                    toast(t("settings.aerialRefreshToast"));
+                  }}
+                />
+                {!isStandaloneOs && (
+                  <TVListRow
+                    icon={<FolderOpen />}
+                    title={t("settings.aerialAddFolder")}
+                    chevron
+                    onSelect={() => {
+                      pickingAerialDirRef.current = true;
+                      NativeBridge.pickLocalFolder();
+                    }}
+                  />
+                )}
+                <TVTextField
+                  layout="inline"
+                  icon={<FolderPlus />}
+                  label={t("settings.aerialAddPathLabel")}
+                  value={aerialDirDraft}
+                  onChange={setAerialDirDraft}
+                  placeholder={t("settings.aerialAddPathPlaceholder")}
+                />
+                {aerialDirDraft.trim() && (
+                  <TVListRow
+                    tone="primary"
+                    icon={<Check />}
+                    title={t("settings.aerialAddPathBtn")}
+                    value={aerialDirDraft.trim()}
+                    onSelect={() => {
+                      const clean = aerialDirDraft.trim();
+                      if (!clean) return;
+                      const existing = Array.isArray(prefs.aerialVideoDirs) ? prefs.aerialVideoDirs : [];
+                      const next = Array.from(new Set([...existing, clean]));
+                      setPrefs({ aerialVideoDirs: next });
+                      setAerialDirDraft("");
+                      toast(t("settings.aerialDirAddedToast", { path: clean }));
+                      void NativeBridge.screensaver.refreshAerials(next).then((res) => {
+                        setAerialSummary({
+                          cachedCount: res.stats?.cachedCount ?? res.cachedCount ?? 0,
+                          localCount: res.stats?.localCount ?? 0,
+                          memoryTier: res.memoryTier
+                        });
+                      });
+                    }}
+                  />
+                )}
+                {(prefs.aerialVideoDirs ?? []).length === 0 ? (
+                  <TVListRow
+                    icon={<Film />}
+                    title={t("settings.aerialDirsTitle")}
+                    subtitle={t("settings.aerialEmptyDirs")}
+                    onSelect={() => toast(t("settings.aerialEmptyDirs"))}
+                  />
+                ) : (
+                  (prefs.aerialVideoDirs ?? []).map((dir) => (
+                    <TVListRow
+                      key={dir}
+                      tone="destructive"
+                      icon={<Trash2 />}
+                      title={dir}
+                      value={t("common.remove")}
+                      onSelect={() => {
+                        const next = (prefs.aerialVideoDirs ?? []).filter((d) => d !== dir);
+                        setPrefs({ aerialVideoDirs: next });
+                        toast(t("settings.aerialDirRemovedToast", { path: dir }));
+                        void NativeBridge.screensaver.refreshAerials(next);
+                      }}
+                    />
+                  ))
+                )}
+              </TVSection>
+
+              <TVSection
                 title="主屏幕布局与动态壁纸"
                 footer="开启自定义动态壁纸后，默认采用「智能融合」模式：全局展示动态壁纸，同时将首行应用的 TopShelf 推荐转为悬浮毛玻璃卡片，互不遮挡冲突。长按主屏幕任意应用即可拖动/跨行调序。"
               >
@@ -1738,7 +1859,7 @@ export const TVSettingsApp: React.FC<AppProps> = ({ launch }) => {
                 title="物理音频输出设备"
                 footer="源码直通建议直接指定连接功放或电视的 HDMI / eARC 物理端点。"
               >
-                {status.audioDevices.length === 0 ? (
+                {(status.audioDevices ?? []).length === 0 ? (
                   <TVListRow
                     icon={<Volume2 />}
                     title="默认音频输出"
@@ -1746,7 +1867,7 @@ export const TVSettingsApp: React.FC<AppProps> = ({ launch }) => {
                     onSelect={() => toast("当前跟随操作系统默认音频端点")}
                   />
                 ) : (
-                  status.audioDevices.map((dev) => (
+                  (status.audioDevices ?? []).map((dev) => (
                     <TVListRow
                       key={dev.id}
                       icon={<Volume2 />}
@@ -1772,20 +1893,20 @@ export const TVSettingsApp: React.FC<AppProps> = ({ launch }) => {
               <div className="tvos-hero">
                 <div className="settings-qr-card" style={{ width: "100%" }}>
                   <div className="settings-qr-box">
-                    <QRCodeSVG value={status.qrURL || status.serverURL} className="settings-qr-svg" />
+                    <QRCodeSVG value={status.qrURL || status.serverURL || window.location.origin} className="settings-qr-svg" />
                   </div>
                   <div className="settings-qr-info">
                     <div className="t-headline">手机扫码秒变遥控器与无线手柄</div>
                     <div className="t-caption t-secondary">
                       扫码直连（换 Wi-Fi 自动跟随域名 {status.mdnsURL || "http://coraos.local:8765"}）
                     </div>
-                    <div className="settings-url-pill t-callout t-num">{status.serverURL}</div>
+                    <div className="settings-url-pill t-callout t-num">{status.serverURL || window.location.origin}</div>
                     <div className="settings-badge-row">
                       <span className="settings-badge">
                         <Smartphone />
-                        <span>已连接 {status.connectedClients} 台设备</span>
+                        <span>已连接 {status.connectedClients ?? 0} 台设备</span>
                       </span>
-                      {status.players.map((p) => (
+                      {(status.players ?? []).map((p) => (
                         <span key={p.clientId} className="settings-badge">
                           P{p.playerIndex + 1} · {p.label}
                         </span>
@@ -1841,45 +1962,45 @@ export const TVSettingsApp: React.FC<AppProps> = ({ launch }) => {
               <TVSection
                 title="蓝牙手柄、耳机与外设"
                 footer={
-                  status.bluetooth.supported
+                  status.bluetooth?.supported
                     ? "支持 Xbox / DualSense / Switch Pro 手柄、蓝牙耳机、音箱及键盘直连管理。"
                     : "当前设备未检测到可用蓝牙控制器。"
                 }
               >
-                {status.bluetooth.supported && (
+                {status.bluetooth?.supported && (
                   <>
                     <TVToggleRow
                       icon={<Bluetooth />}
                       title="蓝牙"
                       subtitle={
-                        status.bluetooth.controllerAddress
+                        status.bluetooth?.controllerAddress
                           ? `本机适配器 ${status.bluetooth.controllerAddress}`
                           : "无线连接游戏手柄、键盘与音频配件"
                       }
-                      checked={status.bluetooth.powered !== false}
+                      checked={status.bluetooth?.powered !== false}
                       disabled={busy}
-                      onToggle={() => void handleToggleBluetoothPower(!(status.bluetooth.powered !== false))}
+                      onToggle={() => void handleToggleBluetoothPower(!(status.bluetooth?.powered !== false))}
                     />
                     <TVListRow
                       tone="primary"
                       icon={<RefreshCw />}
                       title={busy ? "正在扫描附近蓝牙配件…" : "搜索附近蓝牙设备"}
                       value={busy ? "扫描中" : "开始扫描"}
-                      disabled={busy || status.bluetooth.powered === false}
+                      disabled={busy || status.bluetooth?.powered === false}
                       onSelect={() => void handleScanBluetooth()}
                     />
                   </>
                 )}
-                {status.bluetooth.devices.length === 0 ? (
+                {(status.bluetooth?.devices ?? []).length === 0 ? (
                   <TVListRow
                     icon={<Bluetooth />}
                     title="已配对及周边设备"
-                    value={status.bluetooth.supported ? "暂无设备" : "不可用"}
-                    onSelect={() => toast(status.bluetooth.supported ? "点击上方开始扫描附近配件" : "未检测到蓝牙控制器")}
+                    value={status.bluetooth?.supported ? "暂无设备" : "不可用"}
+                    onSelect={() => toast(status.bluetooth?.supported ? "点击上方开始扫描附近配件" : "未检测到蓝牙控制器")}
                   />
                 ) : (
                   <>
-                    {status.bluetooth.devices
+                    {(status.bluetooth?.devices ?? [])
                       .filter((d) => d.paired)
                       .map((d) => {
                         const icon =
@@ -1909,7 +2030,7 @@ export const TVSettingsApp: React.FC<AppProps> = ({ launch }) => {
                           />
                         );
                       })}
-                    {status.bluetooth.devices
+                    {(status.bluetooth?.devices ?? [])
                       .filter((d) => !d.paired)
                       .map((d) => (
                         <TVListRow
@@ -1985,7 +2106,7 @@ export const TVSettingsApp: React.FC<AppProps> = ({ launch }) => {
               <TVSection
                 title="Wi-Fi 无线网络"
                 footer={
-                  status.wifi.supported
+                  status.wifi?.supported
                     ? "点击周边 Wi-Fi 即可通过遥控器输入密码连接。"
                     : "当前网络由系统网络服务自动管理。"
                 }
@@ -1993,12 +2114,12 @@ export const TVSettingsApp: React.FC<AppProps> = ({ launch }) => {
                 <TVListRow
                   icon={<Wifi />}
                   title="当前连接"
-                  value={status.wifi.connectedSsid || (status.wifi.supported ? "未连接" : "有线 / 系统托管")}
+                  value={status.wifi?.connectedSsid || (status.wifi?.supported ? "未连接" : "有线 / 系统托管")}
                   onSelect={() => {
-                    if (status.wifi.supported) void handleScanWifi();
+                    if (status.wifi?.supported) void handleScanWifi();
                   }}
                 />
-                {status.wifi.supported && (
+                {status.wifi?.supported && (
                   <TVListRow
                     tone="primary"
                     icon={<RefreshCw />}
@@ -2007,7 +2128,7 @@ export const TVSettingsApp: React.FC<AppProps> = ({ launch }) => {
                     onSelect={() => void handleScanWifi()}
                   />
                 )}
-                {status.wifi.networks.map((net) => (
+                {(status.wifi?.networks || []).map((net) => (
                   <TVListRow
                     key={net.ssid}
                     icon={<Wifi />}
@@ -2060,6 +2181,85 @@ export const TVSettingsApp: React.FC<AppProps> = ({ launch }) => {
                     }}
                   />
                 )}
+              </TVSection>
+
+              <TVSection title={t("casting.sectionTitle")} footer={t("casting.sectionFooter")}>
+                <TVToggleRow
+                  icon={<Cast />}
+                  title={t("casting.dlnaTitle")}
+                  subtitle={
+                    status.dlna?.running
+                      ? t("casting.running", { name: status.dlna.friendlyName })
+                      : t("casting.dlnaSub")
+                  }
+                  checked={prefs.dlnaEnabled !== false}
+                  onToggle={() => {
+                    const next = prefs.dlnaEnabled === false;
+                    setPrefs({ dlnaEnabled: next });
+                    void NativeBridge.casting.toggleService("dlna", next, castingNameDraft.trim() || undefined).then(() => {
+                      void refreshStatus();
+                    });
+                  }}
+                />
+                <TVToggleRow
+                  icon={<Tv />}
+                  title={t("casting.airplayTitle")}
+                  subtitle={
+                    status.airplay?.mirroring
+                      ? t("casting.mirroring", { name: status.airplay.name })
+                      : status.airplay?.running
+                        ? t("casting.running", { name: status.airplay.name })
+                        : status.airplay && !status.airplay.available
+                          ? t("casting.unavailable")
+                          : t("casting.airplaySub")
+                  }
+                  checked={prefs.airplayEnabled !== false}
+                  onToggle={() => {
+                    const next = prefs.airplayEnabled === false;
+                    setPrefs({ airplayEnabled: next });
+                    void NativeBridge.casting.toggleService("airplay", next, castingNameDraft.trim() || undefined).then(() => {
+                      void refreshStatus();
+                    });
+                  }}
+                />
+                {!isStandaloneOs &&
+                  status.airplay &&
+                  !status.airplay.available &&
+                  deps.some((d) => d.id === "uxplay" && d.canAutoInstall) && (
+                    <TVListRow
+                      tone="primary"
+                      icon={<ArrowUpCircle />}
+                      title={t("casting.installUxplay")}
+                      value={installingDepId === "uxplay" ? "安装中…" : t("common.install")}
+                      disabled={!!installingDepId}
+                      onSelect={() => void handleInstallDep("uxplay")}
+                    />
+                  )}
+                <TVTextField
+                  layout="inline"
+                  icon={<Cast />}
+                  label={t("casting.deviceNameLabel")}
+                  value={castingNameDraft}
+                  onChange={setCastingNameDraft}
+                  placeholder={t("casting.deviceNamePlaceholder")}
+                />
+                <TVListRow
+                  tone="primary"
+                  icon={<Check />}
+                  title={t("casting.deviceNameApply")}
+                  value={prefs.castingName || status.dlna?.friendlyName || status.hostname}
+                  onSelect={() => {
+                    const nextName = castingNameDraft.trim();
+                    setPrefs({ castingName: nextName });
+                    void NativeBridge.casting
+                      .toggleService("dlna", prefs.dlnaEnabled !== false, nextName)
+                      .then(() =>
+                        NativeBridge.casting.toggleService("airplay", prefs.airplayEnabled !== false, nextName)
+                      )
+                      .then(() => refreshStatus());
+                    toast(nextName || status.hostname);
+                  }}
+                />
               </TVSection>
 
               {status.osAdmin?.isStandaloneOs && (
@@ -2554,68 +2754,6 @@ export const TVSettingsApp: React.FC<AppProps> = ({ launch }) => {
                 )}
               </TVSection>
 
-              <TVSection
-                title="用户与家庭成员"
-                footer="各成员独立记录观看进度；儿童模式自动仅展示动画、家庭、音乐与纪录内容。"
-              >
-                {prefs.profiles.map((p) => (
-                  <TVListRow
-                    key={p.id}
-                    icon={p.isKids ? <Baby /> : <User />}
-                    title={localizeProfile(p)}
-                    subtitle={p.isKids ? t("profile.kidsBadge") : t("profile.standardBadge")}
-                    checked={p.id === activeProfile.id}
-                    value={p.id === activeProfile.id ? t("common.enabled") : undefined}
-                    onSelect={() => handleSwitchProfile(p)}
-                  />
-                ))}
-                <TVListRow
-                  tone="primary"
-                  icon={<UserPlus />}
-                  title="新增家庭成员"
-                  chevron
-                  onSelect={() => setAddProfileOpen(true)}
-                />
-                {prefs.profiles.length > 2 && activeProfile.id !== "default" && activeProfile.id !== "kids" && (
-                  <TVListRow
-                    tone="destructive"
-                    icon={<Trash2 />}
-                    title={`删除当前成员「${activeProfile.name}」`}
-                    onSelect={() => {
-                      const rest = prefs.profiles.filter((p) => p.id !== activeProfile.id);
-                      setPrefs({ profiles: rest, activeProfileId: rest[0]?.id || "default" });
-                      toast(`已移除成员「${activeProfile.name}」`);
-                    }}
-                  />
-                )}
-              </TVSection>
-
-              <TVSection title="访问限制与安全锁">
-                <TVListRow
-                  icon={<Lock />}
-                  title={prefs.pinCode ? "修改 4 位安全锁密码" : "设置 4 位安全锁密码"}
-                  value={prefs.pinCode ? "已启用" : "未设置"}
-                  chevron
-                  onSelect={() => setPinModal({ mode: "set", target: "set_new" })}
-                />
-                {prefs.pinCode && (
-                  <>
-                    <TVToggleRow
-                      icon={<Lock />}
-                      title="进入系统设置需要密码"
-                      checked={prefs.pinLockSettings}
-                      onToggle={() => setPrefs({ pinLockSettings: !prefs.pinLockSettings })}
-                    />
-                    <TVListRow
-                      tone="destructive"
-                      icon={<Trash2 />}
-                      title="清除安全锁密码"
-                      onSelect={() => setPinModal({ mode: "verify", target: "clear_pin" })}
-                    />
-                  </>
-                )}
-              </TVSection>
-
               <TVSection title="启动与电源管理">
                 {!isKioskSession && (
                   <TVToggleRow
@@ -2975,35 +3113,6 @@ export const TVSettingsApp: React.FC<AppProps> = ({ launch }) => {
         </div>
       </Sheet>
 
-      {/* ==================== 新增家庭成员弹窗 ==================== */}
-      <Sheet
-        id="add-profile-sheet"
-        open={addProfileOpen}
-        onClose={() => setAddProfileOpen(false)}
-        title="新增家庭成员"
-        subtitle="每个成员可独立记录观看进度"
-      >
-        <div className="settings-wifi-form">
-          <FocusGroup id="add-profile-fields" className="settings-wifi-form">
-            <TVTextField
-              label="成员名称"
-              value={newProfileName}
-              onChange={setNewProfileName}
-              placeholder="例如：爸爸 / 妈妈 / 宝宝"
-              autoFocus
-              onSubmit={handleCreateProfile}
-            />
-          </FocusGroup>
-          <FocusGroup id="add-profile-btns" className="settings-btn-row">
-            <TVButton active={newProfileKids} icon={<Baby />} onSelect={() => setNewProfileKids((v) => !v)}>
-              儿童内容保护：{newProfileKids ? "开启" : "关闭"}
-            </TVButton>
-            <TVButton onSelect={handleCreateProfile}>创建成员</TVButton>
-            <TVButton onSelect={() => setAddProfileOpen(false)}>取消</TVButton>
-          </FocusGroup>
-        </div>
-      </Sheet>
-
       {/* ==================== 运行日志 + 手机扫码看日志弹窗 ==================== */}
       <Sheet
         id="system-logs-sheet"
@@ -3016,11 +3125,11 @@ export const TVSettingsApp: React.FC<AppProps> = ({ launch }) => {
         <div className="settings-logs-sheet">
           <div className="settings-qr-card">
             <div className="settings-qr-box is-small">
-              <QRCodeSVG value={`${status.serverURL}/api/system/logs?format=html`} className="settings-qr-svg" />
+              <QRCodeSVG value={`${status.serverURL || window.location.origin}/api/system/logs?format=html`} className="settings-qr-svg" />
             </div>
             <div className="settings-qr-info">
               <div className="t-callout">手机扫码查看完整诊断日志</div>
-              <div className="t-footnote t-secondary">{status.serverURL}/api/system/logs?format=html</div>
+              <div className="t-footnote t-secondary">{status.serverURL || window.location.origin}/api/system/logs?format=html</div>
               <FocusGroup id="logs-sheet-btns" className="settings-btn-row">
                 <TVButton
                   autoFocus
@@ -3153,31 +3262,6 @@ export const TVSettingsApp: React.FC<AppProps> = ({ launch }) => {
           </TVButton>
         </FocusGroup>
       </Sheet>
-
-      {/* ==================== 4 位 PIN 码输入 / 验证弹窗 ==================== */}
-      <PinPadSheet
-        id="settings-pin-pad"
-        open={!!pinModal}
-        mode={pinModal?.mode || "verify"}
-        expectedPin={prefs.pinCode}
-        onClose={() => setPinModal(null)}
-        onSuccess={(pin) => {
-          const cur = pinModal;
-          setPinModal(null);
-          if (!cur) return;
-          if (cur.target === "set_new") {
-            setPrefs({ pinCode: pin });
-            toast("4 位安全锁密码已更新");
-          } else if (cur.target === "clear_pin") {
-            setPrefs({ pinCode: "", pinLockSettings: false });
-            toast("安全锁密码已清除");
-          } else if (typeof cur.target === "object" && "switchTo" in cur.target) {
-            const p = cur.target.switchTo;
-            setPrefs({ activeProfileId: p.id });
-            toast(`已切换至「${p.name}」`);
-          }
-        }}
-      />
 
       {/* ==================== 系统语言选择器弹窗 ==================== */}
       <Sheet

@@ -1,7 +1,7 @@
 import React, { useCallback, useState } from "react";
 import { motion } from "motion/react";
 import { FocusScope } from "../system/focus/react";
-import { useCurrentAppId, useIsAppActive } from "../system/apps/AppHost";
+import { AppActiveProvider, useCurrentAppId, useIsAppActive } from "../system/apps/AppHost";
 import { ease } from "../system/motion/tokens";
 import { useBack } from "./hooks";
 
@@ -109,9 +109,11 @@ export function TVNavigationStack<R extends TVRouteBase>({
             }}
             aria-hidden={!isTop || undefined}
           >
-            <FocusScope id={`nav:${appId}:${index}:${route.key}`} active={isTop && appActive}>
-              {renderScreen(route, index, { isTop, pop: onPop })}
-            </FocusScope>
+            <AppActiveProvider value={isTop && appActive}>
+              <FocusScope id={`nav:${appId}:${index}:${route.key}`} active={isTop && appActive}>
+                {renderScreen(route, index, { isTop, pop: onPop })}
+              </FocusScope>
+            </AppActiveProvider>
           </motion.div>
         );
       })}

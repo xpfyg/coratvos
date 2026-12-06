@@ -1,6 +1,7 @@
 import React, { useEffect, useRef } from "react";
 import { motion } from "motion/react";
-import { Lock, X } from "lucide-react";
+import { Folder, Lock, X } from "lucide-react";
+import type { HomeFolderItem } from "../apps/appLayout";
 import type { AppManifest } from "../apps/types";
 import type { Direction } from "../focus/FocusEngine";
 import { Focusable } from "../focus/react";
@@ -157,6 +158,135 @@ const AppIconInner: React.FC<{
         <div className="specular" />
       </div>
       <div className="app-icon-label t-caption">{app.name}</div>
+    </>
+  );
+};
+
+interface FolderProps {
+  folder: HomeFolderItem;
+  apps: AppManifest[];
+  index?: number;
+  editing?: boolean;
+  dragging?: boolean;
+  onFocus?: () => void;
+  onSelect: () => void;
+  onLongPress?: () => void;
+  onNav?: (dir: Direction) => boolean;
+  onDragStartItem?: (folderId: string) => void;
+  onDragEndItem?: () => void;
+  onDropOnItem?: (targetId: string) => void;
+}
+
+/** 5:3 文件夹图标：暗场玻璃微缩宫格预览（无额外 backdrop-filter） */
+export const FolderIcon: React.FC<FolderProps> = ({
+  folder,
+  apps,
+  index = 0,
+  editing = false,
+  dragging = false,
+  onFocus,
+  onSelect,
+  onLongPress,
+  onNav,
+  onDragStartItem,
+  onDragEndItem,
+  onDropOnItem
+}) => {
+  const artRef = useRef<HTMLDivElement>(null);
+  const { t } = useI18n();
+  const previewApps = apps.slice(0, 6);
+  const dense = previewApps.length > 4;
+
+  return (
+    <motion.div
+      layout
+      transition={spring.move}
+      className={`app-icon-motion ${editing ? "is-jiggling" : ""} ${dragging ? "is-dragging" : ""}`}
+      style={{ ["--jiggle-delay" as string]: `${-(index % 5) * 0.06}s` }}
+    >
+      <div
+        draggable={editing}
+        onDragStart={(e) => {
+          if (!editing) return;
+          e.dataTransfer.effectAllowed = "move";
+          e.dataTransfer.setData("text/plain", folder.id);
+          onDragStartItem?.(folder.id);
+        }}
+        onDragEnd={() => onDragEndItem?.()}
+        onDragOver={(e) => {
+          if (!editing) return;
+          e.preventDefault();
+        }}
+        onDrop={(e) => {
+          if (!editing) return;
+          e.preventDefault();
+          onDropOnItem?.(folder.id);
+        }}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          onLongPress?.();
+        }}
+      >
+        <Focusable
+          className={`app-icon-cell ${editing ? "is-editing" : ""}`}
+          aiLabel={`${folder.name} (${t("home.folderCount", { count: apps.length })})`}
+          aiRole="folder"
+          onFocus={onFocus}
+          onSelect={onSelect}
+          onLongPress={onLongPress}
+          onNav={onNav}
+          id={`icon:${folder.id}`}
+        >
+          {({ focused }) => (
+            <FolderIconInner
+              folder={folder}
+              previewApps={previewApps}
+              dense={dense}
+              focused={focused}
+              editing={editing}
+              artRef={artRef}
+              badgeText={String(apps.length)}
+            />
+          )}
+        </Focusable>
+      </div>
+    </motion.div>
+  );
+};
+
+const FolderIconInner: React.FC<{
+  folder: HomeFolderItem;
+  previewApps: AppManifest[];
+  dense: boolean;
+  focused: boolean;
+  editing: boolean;
+  artRef: React.RefObject<HTMLDivElement>;
+  badgeText: string;
+}> = ({ folder, previewApps, dense, focused, editing, artRef, badgeText }) => {
+  useParallax(artRef, focused && !editing);
+  return (
+    <>
+      <div className="app-icon app-folder-icon" ref={artRef}>
+        <div className={`app-folder-grid ${dense ? "is-dense" : ""}`}>
+          {previewApps.map((a) => {
+            const thumb = a.icon.layers[0]?.src;
+            return (
+              <div
+                key={a.id}
+                className="app-folder-mini"
+                style={{ backgroundColor: a.tint || "#1a1a1f" }}
+              >
+                {thumb ? <img src={thumb} alt="" draggable={false} /> : null}
+              </div>
+            );
+          })}
+        </div>
+        <span className="app-folder-badge t-num" aria-hidden>
+          <Folder size="0.8em" /> {badgeText}
+        </span>
+        <div className="specular" />
+      </div>
+      <div className="app-icon-label t-caption">{folder.name}</div>
     </>
   );
 };

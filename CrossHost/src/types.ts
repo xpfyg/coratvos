@@ -150,8 +150,44 @@ export interface NativeAudioTrack {
   codec?: string;
 }
 
+export interface NativeSubtitleOption {
+  url?: string;
+  path?: string;
+  title?: string;
+  lang?: string;
+  headers?: Record<string, string>;
+}
+
+export interface NativeAudioFilterOptions {
+  nightMode?: boolean;
+  dialogueEnhance?: boolean;
+}
+
+export interface OpenPlayerOptions {
+  url: string;
+  audioUrl?: string;
+  authHeader?: string;
+  headers?: Record<string, string>;
+  startSeconds?: number;
+  title?: string;
+  subtitles?: NativeSubtitleOption[];
+  subDelay?: number;
+  audioFilter?: NativeAudioFilterOptions;
+}
+
+export interface NativePlayerTrack {
+  id: number;
+  type: "audio" | "sub" | "video";
+  title?: string;
+  lang?: string;
+  codec?: string;
+  selected: boolean;
+  external?: boolean;
+}
+
 export interface NativePlayerTickPayload {
   isActive: boolean;
+  url?: string;
   isPlaying: boolean;
   isBuffering: boolean;
   currentTime: number;
@@ -166,6 +202,16 @@ export interface NativePlayerTickPayload {
   fallbackStreamURL?: string | null;
   audioOutputMode?: "passthrough" | "exclusive-pcm" | "pcm" | null;
   audioOutputSummary?: string | null;
+  paused?: boolean;
+  position?: number;
+  rate?: number;
+  buffering?: boolean;
+  title?: string | null;
+  tracks?: NativePlayerTrack[];
+  subtitleTracks?: NativePlayerTrack[];
+  selectedSubtitleTrack?: number | "no";
+  subDelay?: number;
+  audioFilter?: NativeAudioFilterOptions;
 }
 
 export interface RemoteCommand {
@@ -190,6 +236,13 @@ export interface RemoteCommand {
   action?: string;
   value?: number;
   stringValue?: string;
+  sessionId?: string;
+  title?: string;
+  subtitle?: string;
+  posterUrl?: string;
+  headers?: Record<string, string>;
+  startSeconds?: number;
+  position?: number;
   webdav?: {
     name: string;
     baseURL: string;

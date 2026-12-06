@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { AppManifest, InstalledAppManifest, LaunchParams, ReactAppManifest, WebAppManifest } from "./types";
 import type { Rect } from "../focus/spatial";
 import { InputRouter } from "../input/InputRouter";
@@ -8,7 +8,7 @@ import { AudioSession } from "../audio/AudioSession";
 import { FocusEngine } from "../focus/FocusEngine";
 import { useSystemPrefs } from "../prefs/systemPrefs";
 import { localizeAppManifest, resolveSystemLocale } from "../i18n";
-import { applyCustomAppOrder, moveAppInOrder, type MoveDirection } from "./appLayout";
+import { applyCustomAppOrder, moveAppInOrder, pruneAppFromFolders, type MoveDirection } from "./appLayout";
 import { setDynamicMediaProxyRules } from "../../sdk/media";
 import {
   evictOldestKeepAlive,
@@ -196,14 +196,40 @@ async function loadInstalledManifest(entry: InstalledAppEntry): Promise<AppManif
   return sandboxManifest;
 }
 
-export function useSystemState(rawSystemApps: AppManifest[], rawDevExternalApps: AppManifest[] = []) {
+export function useSystemState(
+  rawSystemApps: AppManifest[],
+  rawDevExternalApps: AppManifest[] = [],
+  options: { suppressLauncherRemoteSync?: boolean; onStopCasting?: () => void } = {}
+) {
+  const suppressLauncherSyncRef = useRef(Boolean(options.suppressLauncherRemoteSync));
+  suppressLauncherSyncRef.current = Boolean(options.suppressLauncherRemoteSync);
+  const onStopCastingRef = useRef(options.onStopCasting);
+  onStopCastingRef.current = options.onStopCasting;
   const [prefs, updatePrefs] = useSystemPrefs();
   const locale = resolveSystemLocale(prefs.language);
   const [installedApps, setInstalledApps] = useState<AppManifest[]>([]);
   const [aiOpen, setAiOpenState] = useState(false);
-  const [switcherOpen, setSwitcherOpen] = useState(false);
-  const [controlCenterOpen, setControlCenterOpen] = useState(false);
-  const toggleControlCenter = useCallback(() => setControlCenterOpen((v) => !v), []);
+  const aiOpenRef = useRef(aiOpen);
+  aiOpenRef.current = aiOpen;
+  const [switcherOpen, setSwitcherOpenState] = useState(false);
+  const switcherOpenRef = useRef(switcherOpen);
+  switcherOpenRef.current = switcherOpen;
+  const [controlCenterOpen, setControlCenterOpenState] = useState(false);
+  const controlCenterOpenRef = useRef(controlCenterOpen);
+  controlCenterOpenRef.current = controlCenterOpen;
+  const setSwitcherOpen = useCallback((open: boolean) => {
+    switcherOpenRef.current = open;
+    setSwitcherOpenState(open);
+  }, []);
+  const setControlCenterOpen = useCallback((open: boolean) => {
+    controlCenterOpenRef.current = open;
+    setControlCenterOpenState(open);
+  }, []);
+  const toggleControlCenter = useCallback(() => {
+    const next = !controlCenterOpenRef.current;
+    controlCenterOpenRef.current = next;
+    setControlCenterOpenState(next);
+  }, []);
   const [recentEntries, setRecentEntries] = useState<AppLifecycleEntry[]>([]);
   const recentEntriesRef = useRef(recentEntries);
   recentEntriesRef.current = recentEntries;
@@ -295,7 +321,7 @@ export function useSystemState(rawSystemApps: AppManifest[], rawDevExternalApps:
   );
 
   const resetAppOrder = useCallback(() => {
-    updatePrefs({ homeAppOrder: [], dockAppOrder: [], externalAppOrder: [] });
+    updatePrefs({ homeAppOrder: [], homeFolders: [], dockAppOrder: [], externalAppOrder: [] });
   }, [updatePrefs]);
 
   const swapOrMoveApp = useCallback(
@@ -337,11 +363,14 @@ export function useSystemState(rawSystemApps: AppManifest[], rawDevExternalApps:
 
   // 宿主侧的边缘光 / 输入接管状态由 CoraAgentHUD 根据 open + Agent 运行阶段统一上报
   const setAiOpen = useCallback((open: boolean) => {
+    aiOpenRef.current = open;
     setAiOpenState(open);
   }, []);
 
   const toggleAi = useCallback(() => {
-    setAiOpenState((prev) => !prev);
+    const next = !aiOpenRef.current;
+    aiOpenRef.current = next;
+    setAiOpenState(next);
   }, []);
 
   const measure = useCallback((appId: string): Rect => {
@@ -355,6 +384,14 @@ export function useSystemState(rawSystemApps: AppManifest[], rawDevExternalApps:
     (appId: string, params: LaunchParams = {}) => {
       const app = appsRef.current.find((a) => a.id === appId);
       if (!app) return;
+      const wasCasting =
+        typeof document !== "undefined" && document.documentElement.dataset.coraCastingActive === "1";
+      if (wasCasting) {
+        delete document.documentElement.dataset.coraCastingActive;
+        NativeBridge.player.stop();
+        void NativeBridge.casting.stopDlna();
+        onStopCastingRef.current?.();
+      }
       const pinnedId = AudioSession.getSnapshot().currentTrack ? AudioSession.getSnapshot().ownerAppId : null;
       const cur = sessionRef.current;
       if (cur.app?.id === appId && (cur.phase === "open" || cur.phase === "launching" || cur.phase === "web")) {
@@ -447,7 +484,22 @@ export function useSystemState(rawSystemApps: AppManifest[], rawDevExternalApps:
     void NativeBridge.lifecycle.killAllChannels();
     const cur = sessionRef.current;
     const frontId = cur.app && cur.phase !== "home" && cur.phase !== "closing" ? cur.app.id : null;
-    if (!frontId) {
+    const wasCasting =
+      typeof document !== "undefined" && document.documentElement.dataset.coraCastingActive === "1";
+    if (wasCasting) {
+      delete document.documentElement.dataset.coraCastingActive;
+      NativeBridge.player.stop();
+      void NativeBridge.casting.stopDlna();
+      onStopCastingRef.current?.();
+      if (!frontId) {
+        NativeBridge.syncRemoteState({
+          scene: "launcher",
+          activeAppName: "CoraOS",
+          activeGameId: null,
+          player: {}
+        });
+      }
+    } else if (!frontId) {
       NativeBridge.player.stop();
     }
     const audioOwner = AudioSession.getSnapshot().ownerAppId;
@@ -587,15 +639,26 @@ export function useSystemState(rawSystemApps: AppManifest[], rawDevExternalApps:
   }, [exit, launch, refreshApps]);
 
   // 系统级按键与遥控指令
-  useEffect(() => {
+  useLayoutEffect(() => {
+    const hasHigherBlockingModal = () =>
+      InputRouter.hasModalOverlayKind("oobe", "screensaver", "sheet");
     InputRouter.setSystemHandlers({
       home: () => exit(),
       back: () => exit(),
       command: (cmd) => {
         if (cmd.type === "control_center") {
-          if (cmd.action === "open") setControlCenterOpen(true);
-          else if (cmd.action === "close") setControlCenterOpen(false);
-          else toggleControlCenter();
+          if (cmd.action === "close") {
+            setControlCenterOpen(false);
+            return true;
+          }
+          const wantOpen = cmd.action === "open" ? true : !controlCenterOpenRef.current;
+          if (wantOpen && (hasHigherBlockingModal() || aiOpenRef.current || InputRouter.hasModalOverlayKind("ai"))) {
+            return true;
+          }
+          if (wantOpen) {
+            setSwitcherOpen(false);
+          }
+          setControlCenterOpen(wantOpen);
           return true;
         }
         if (cmd.type === "audio") {
@@ -615,12 +678,19 @@ export function useSystemState(rawSystemApps: AppManifest[], rawDevExternalApps:
           void AudioSession.togglePlay();
           return true;
         }
-        if (cmd.type === "multitask") {
-          if (cmd.action === "open") {
-            if (sessionRef.current.app && sessionRef.current.phase !== "home") exit();
-            setSwitcherOpen(true);
-            return true;
+        if (cmd.type === "player" && cmd.action === "stop") {
+          let handled = false;
+          if (AudioSession.getSnapshot().currentTrack) {
+            AudioSession.stop();
+            handled = true;
           }
+          if (sessionRef.current.app && sessionRef.current.phase !== "home") {
+            NativeBridge.player.stop();
+            handled = true;
+          }
+          return handled;
+        }
+        if (cmd.type === "multitask") {
           if (cmd.action === "close") {
             setSwitcherOpen(false);
             return true;
@@ -639,35 +709,61 @@ export function useSystemState(rawSystemApps: AppManifest[], rawDevExternalApps:
             toast("系统内存偏低，已自动释放闲置后台应用");
             return true;
           }
-          setSwitcherOpen((v) => {
-            const next = !v;
-            if (next && sessionRef.current.app && sessionRef.current.phase !== "home") {
-              exit();
-            }
-            return next;
-          });
+          const wantOpen = cmd.action === "open" ? true : !switcherOpenRef.current;
+          if (wantOpen && (hasHigherBlockingModal() || aiOpenRef.current || InputRouter.hasModalOverlayKind("ai"))) {
+            return true;
+          }
+          if (wantOpen) {
+            setControlCenterOpen(false);
+            if (sessionRef.current.app && sessionRef.current.phase !== "home") exit();
+          }
+          setSwitcherOpen(wantOpen);
           return true;
         }
         if (cmd.type === "home") {
           const cur = sessionRef.current;
+          const wasCasting =
+            typeof document !== "undefined" && document.documentElement.dataset.coraCastingActive === "1";
+          if (wasCasting) {
+            delete document.documentElement.dataset.coraCastingActive;
+            NativeBridge.player.stop();
+            void NativeBridge.casting.stopDlna();
+            onStopCastingRef.current?.();
+            if (!cur.app || cur.phase === "home" || cur.phase === "closing") {
+              NativeBridge.syncRemoteState({
+                scene: "launcher",
+                activeAppName: "CoraOS",
+                activeGameId: null,
+                player: {}
+              });
+            }
+          }
           if (cmd.action === "force_quit" || cmd.action === "force_home") {
+            lastHomeTapAtRef.current = 0;
+            setControlCenterOpen(false);
+            setSwitcherOpen(false);
+            setAiOpen(false);
             if (cur.app && cur.phase !== "home" && cur.phase !== "closing") {
               quitApp(cur.app.id);
             } else {
-              setSwitcherOpen(false);
               exit();
             }
             return true;
           }
           const now = Date.now();
           const isDoubleTap = now - lastHomeTapAtRef.current < 450;
-          lastHomeTapAtRef.current = now;
           if (isDoubleTap) {
+            lastHomeTapAtRef.current = 0;
+            setControlCenterOpen(false);
+            setAiOpen(false);
             if (cur.app && cur.phase !== "home") exit();
             setSwitcherOpen(true);
             return true;
           }
-          if (switcherOpen) {
+          lastHomeTapAtRef.current = now;
+          setControlCenterOpen(false);
+          setAiOpen(false);
+          if (switcherOpenRef.current) {
             setSwitcherOpen(false);
             return true;
           }
@@ -677,13 +773,29 @@ export function useSystemState(rawSystemApps: AppManifest[], rawDevExternalApps:
         if (cmd.type === "ai") {
           if (cmd.action === "voice") {
             // 手机语音输入：开始时唤起边缘光，取消时收起；实时文字由 CoraAgentHUD 自行订阅
-            if (cmd.stringValue === "start") setAiOpen(true);
-            else if (cmd.stringValue === "cancel") setAiOpen(false);
+            if (cmd.stringValue === "cancel") {
+              setAiOpen(false);
+            } else if (cmd.stringValue === "start") {
+              if (hasHigherBlockingModal()) return true;
+              setControlCenterOpen(false);
+              setSwitcherOpen(false);
+              setAiOpen(true);
+            }
             return true;
           }
-          if (cmd.action === "open") setAiOpen(true);
-          else if (cmd.action === "close") setAiOpen(false);
-          else toggleAi();
+          if (cmd.action === "close") {
+            setAiOpen(false);
+            return true;
+          }
+          const wantOpen = cmd.action === "open" ? true : !aiOpenRef.current;
+          if (wantOpen && hasHigherBlockingModal()) {
+            return true;
+          }
+          if (wantOpen) {
+            setControlCenterOpen(false);
+            setSwitcherOpen(false);
+          }
+          setAiOpen(wantOpen);
           return true;
         }
         if (cmd.type === "open_channel" && cmd.channelId) {
@@ -700,14 +812,24 @@ export function useSystemState(rawSystemApps: AppManifest[], rawDevExternalApps:
         return false;
       }
     });
-  }, [evictUnderMemoryPressure, exit, launch, quitApp, setAiOpen, switcherOpen, toast, toggleAi]);
+  }, [evictUnderMemoryPressure, exit, launch, quitApp, setAiOpen, setControlCenterOpen, setSwitcherOpen, toast]);
 
-  // 回到首页时同步遥控器为桌面布局
+  // 回到首页时同步遥控器为桌面布局（投屏叠加层激活时禁止覆盖 nas.play 状态）
+  const suppressLauncherSync = Boolean(options.suppressLauncherRemoteSync);
   useEffect(() => {
-    if (session.phase === "home") {
-      NativeBridge.syncRemoteState({ scene: "launcher", activeAppName: "CoraOS" });
+    if (
+      session.phase === "home" &&
+      !suppressLauncherSync &&
+      (typeof document === "undefined" || document.documentElement.dataset.coraCastingActive !== "1")
+    ) {
+      NativeBridge.syncRemoteState({
+        scene: "launcher",
+        activeAppName: "CoraOS",
+        activeGameId: null,
+        player: {}
+      });
     }
-  }, [session.phase]);
+  }, [session.phase, suppressLauncherSync]);
 
   const deleteExternalApp = useCallback(
     async (appId: string, opts?: { removePackage?: boolean }) => {
@@ -728,22 +850,26 @@ export function useSystemState(rawSystemApps: AppManifest[], rawDevExternalApps:
         if (cur.app.kind === "react") NativeBridge.player.stop();
         setSession((s) => ({ ...s, phase: "closing", origin: s.origin ?? (s.app ? measure(s.app.id) : null) }));
       }
+      const pruned = pruneAppFromFolders(prefs.homeFolders ?? [], prefs.homeAppOrder ?? [], appId);
       if (opts?.removePackage) {
         const res = await NativeBridge.apps.uninstallPackage(appId);
         if (res.ok) {
           const curUninstalled = prefs.uninstalledExternalAppIds ?? [];
-          if (curUninstalled.includes(appId)) {
-            updatePrefs({ uninstalledExternalAppIds: curUninstalled.filter((id) => id !== appId) });
-          }
+          updatePrefs({
+            uninstalledExternalAppIds: curUninstalled.filter((id) => id !== appId),
+            homeFolders: pruned.nextFolders,
+            homeAppOrder: pruned.nextOrder
+          });
           await refreshApps();
           toast(`已彻底卸载安装包「${target?.name || appId}」`);
           return;
         }
       }
+      updatePrefs({ homeFolders: pruned.nextFolders, homeAppOrder: pruned.nextOrder });
       uninstallExternalApp(appId);
       toast(`已从主屏幕卸载「${target?.name || appId}」`);
     },
-    [measure, prefs.uninstalledExternalAppIds, refreshApps, systemIdSet, toast, uninstallExternalApp, updatePrefs]
+    [measure, prefs.homeAppOrder, prefs.homeFolders, prefs.uninstalledExternalAppIds, refreshApps, systemIdSet, toast, uninstallExternalApp, updatePrefs]
   );
 
   const api: SystemApi = {

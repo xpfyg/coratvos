@@ -28,6 +28,9 @@ export CORA_TVOS=1
 export LANG="${LANG:-zh_CN.UTF-8}"
 export XDG_SESSION_TYPE=wayland
 export ELECTRON_OZONE_PLATFORM_HINT=wayland
+export GST_VAAPI_ALL_DRIVERS="${GST_VAAPI_ALL_DRIVERS:-1}"
+export CORA_UXPLAY_VS="${CORA_UXPLAY_VS:-waylandsink}"
+export CORA_UXPLAY_AS="${CORA_UXPLAY_AS:-pulsesink}"
 
 # TVOS kiosk: install a 1x1 fully transparent XCursor theme so composite USB keyboard/remote dongles
 # never leave a white mouse pointer sitting in the center of the TV (override with CORA_SHOW_CURSOR=1)

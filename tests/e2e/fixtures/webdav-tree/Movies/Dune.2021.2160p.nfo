@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes" ?>
+<movie>
+  <title>沙丘</title>
+  <originaltitle>Dune</originaltitle>
+  <year>2021</year>
+  <rating>8.0</rating>
+  <plot>保罗·厄崔迪与家族前往沙丘星球厄拉科斯。</plot>
+  <genre>科幻</genre>
+  <genre>冒险</genre>
+  <uniqueid type="tmdb" default="true">438631</uniqueid>
+</movie>

@@ -177,15 +177,15 @@
   gap: calc(14 * var(--u));
 }
 
-.settings-profile-dot {
+.settings-host-dot {
   width: calc(36 * var(--u));
   height: calc(36 * var(--u));
   border-radius: 50%;
   display: grid;
   place-items: center;
-  color: #ffffff;
+  background: rgba(255, 255, 255, 0.09);
+  color: rgba(255, 255, 255, 0.88);
   font-size: calc(18 * var(--u));
-  font-weight: 700;
   flex-shrink: 0;
 }
 

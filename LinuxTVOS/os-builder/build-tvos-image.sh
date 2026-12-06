@@ -259,7 +259,11 @@ apt-get install -y --no-install-recommends \
   pipewire pipewire-audio wireplumber pipewire-pulse pipewire-alsa pulseaudio-utils libspa-0.2-bluetooth \
   alsa-utils alsa-ucm-conf \
   network-manager wpasupplicant dnsmasq-base iproute2 nftables iptables openssh-server iw rfkill bluez cec-utils avahi-daemon libnss-mdns \
+  libavahi-compat-libdnssd1 gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav gstreamer1.0-vaapi \
   systemd-zram-generator earlyoom
+
+# AirPlay Receiver (UxPlay + PipeWire GStreamer sink)
+apt-get install -y --no-install-recommends uxplay gstreamer1.0-pipewire || true
 
 # Optional Web Terminal (ttyd) for browser-based remote debugging (http://coraos.local:7681)
 apt-get install -y --no-install-recommends ttyd || true

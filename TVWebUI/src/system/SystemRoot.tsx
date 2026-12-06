@@ -1,21 +1,23 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion, useMotionValue, useTransform } from "motion/react";
 import type { AppManifest, LaunchParams } from "./apps/types";
 import { SystemProvider, useSystemState } from "./apps/AppManager";
 import { AppHost } from "./apps/AppHost";
 import { AppSwitcher } from "./apps/AppSwitcher";
 import { TopEdgeSystemBar } from "./apps/TopEdgeSystemBar";
+import { CastingPlayerOverlay } from "./casting/CastingPlayerOverlay";
 import { ControlCenter } from "./control-center/ControlCenter";
 import { FocusScope } from "./focus/react";
 import { installKeyboard } from "./input/InputRouter";
 import { installTextInputBridge } from "./input/textInputBridge";
-import { TVOnScreenKeyboard } from "./input/TVOnScreenKeyboard";
+import { TVInputHintPill } from "./input/TVOnScreenKeyboard";
 import { HomeScreen } from "./home/HomeScreen";
 import { FallbackVideoSurface } from "./player/FallbackVideoSurface";
 import { hydrateSystemPrefsFromHost } from "./prefs/systemPrefs";
 import { ScreensaverOverlay } from "./screensaver/ScreensaverOverlay";
 import { CoraAgentHUD } from "./ai/CoraAgentHUD";
 import { CoraSpirit } from "./ai/CoraSpirit";
+import { VolumeHUD } from "./hud/VolumeHUD";
 import { OobeSetupOverlay } from "./oobe/OobeSetupOverlay";
 import { spring } from "./motion/tokens";
 
@@ -31,10 +33,22 @@ export const SystemRoot: React.FC<{ systemApps: AppManifest[]; devExternalApps?:
   systemApps,
   devExternalApps = []
 }) => {
-  const { api, session, toasts, onLaunchSettled, onCloseSettled } = useSystemState(systemApps, devExternalApps);
+  const [screensaverActive, setScreensaverActive] = useState(false);
+  const [castingActive, setCastingActive] = useState(false);
+  const [castStopSeq, setCastStopSeq] = useState(0);
 
-  useEffect(() => installKeyboard(), []);
-  useEffect(() => installTextInputBridge(), []);
+  const handleStopCastingForLaunch = useCallback(() => {
+    setCastingActive(false);
+    setCastStopSeq((n) => n + 1);
+  }, []);
+
+  const { api, session, toasts, onLaunchSettled, onCloseSettled } = useSystemState(systemApps, devExternalApps, {
+    suppressLauncherRemoteSync: castingActive,
+    onStopCasting: handleStopCastingForLaunch
+  });
+
+  useLayoutEffect(() => installKeyboard(), []);
+  useLayoutEffect(() => installTextInputBridge(), []);
   useEffect(() => {
     void hydrateSystemPrefsFromHost();
   }, []);
@@ -76,10 +90,23 @@ export const SystemRoot: React.FC<{ systemApps: AppManifest[]; devExternalApps?:
     };
   }, []);
 
-  const [screensaverActive, setScreensaverActive] = useState(false);
-
   const phase = session.phase;
-  const homeHidden = phase === "open" || phase === "web" || screensaverActive;
+  const phaseRef = useRef(phase);
+  phaseRef.current = phase;
+  const apiRef = useRef(api);
+  apiRef.current = api;
+
+  const handleCastStart = useCallback(() => {
+    setScreensaverActive(false);
+    apiRef.current.setControlCenterOpen(false);
+    apiRef.current.setSwitcherOpen(false);
+    apiRef.current.setAiOpen(false);
+    if (phaseRef.current !== "home") {
+      apiRef.current.exit();
+    }
+  }, []);
+
+  const homeHidden = phase === "open" || phase === "web" || screensaverActive || castingActive;
   const homeTransitioning = phase === "launching" || phase === "closing";
 
   const progress = useMotionValue(0);
@@ -153,7 +180,13 @@ export const SystemRoot: React.FC<{ systemApps: AppManifest[]; devExternalApps?:
         )}
 
         <TopEdgeSystemBar />
-        <ControlCenter />
+        <CastingPlayerOverlay
+          phase={phase}
+          stopSignal={castStopSeq}
+          onCastStart={handleCastStart}
+          onCastActiveChange={setCastingActive}
+        />
+        <ControlCenter castingActive={castingActive} />
         <AppSwitcher />
 
         <div className="toast-layer">
@@ -174,11 +207,16 @@ export const SystemRoot: React.FC<{ systemApps: AppManifest[]; devExternalApps?:
             ))}
           </AnimatePresence>
         </div>
-        <CoraSpirit suppressed={screensaverActive} />
+        <CoraSpirit suppressed={screensaverActive || castingActive} />
         <CoraAgentHUD open={api.aiOpen} onClose={() => api.setAiOpen(false)} />
-        <TVOnScreenKeyboard />
+        <TVInputHintPill />
+        <VolumeHUD />
         <OobeSetupOverlay />
-        <ScreensaverOverlay phase={phase} onActiveChange={setScreensaverActive} />
+        <ScreensaverOverlay
+          phase={phase}
+          suppressed={castingActive}
+          onActiveChange={setScreensaverActive}
+        />
       </div>
     </SystemProvider>
   );

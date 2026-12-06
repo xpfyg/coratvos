@@ -1,12 +1,15 @@
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useLayoutEffect, useRef } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { Check, ChevronRight } from "lucide-react";
 import { Focusable, FocusGroup, FocusScope, useFocusable, type TVScrollMode } from "../system/focus/react";
+import { InputRouter } from "../system/input/InputRouter";
 import { useParallax } from "../system/motion/useParallax";
 import { ease, spring } from "../system/motion/tokens";
 import { NativeBridge } from "../system/bridge/nativeBridge";
 import { useBack } from "./hooks";
 import "./components.css";
+
+const useSyncLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
 
 // ---------------- TVScrollView ----------------
 interface TVScrollViewProps extends React.HTMLAttributes<HTMLDivElement> {
@@ -296,7 +299,6 @@ export const TVTextField: React.FC<TVTextFieldProps> = ({
     onSelect: () => {
       const inp = inputRef.current;
       if (!inp) return;
-      inp.setAttribute("data-cora-open-osk", "1");
       inp.focus();
     }
   });
@@ -306,6 +308,10 @@ export const TVTextField: React.FC<TVTextFieldProps> = ({
       <label
         ref={ref}
         className={`focusable tv-row tv-input-row ${focused ? "is-focused" : ""} ${className || ""}`}
+        onClick={() => {
+          focusSelf();
+          inputRef.current?.focus();
+        }}
         onMouseMove={() => !focused && focusSelf()}
       >
         <span className="tv-row-left">
@@ -341,6 +347,10 @@ export const TVTextField: React.FC<TVTextFieldProps> = ({
     <label
       ref={ref}
       className={`focusable tv-field ${wide ? "is-wide" : ""} ${focused ? "is-focused" : ""} ${className || ""}`}
+      onClick={() => {
+        focusSelf();
+        inputRef.current?.focus();
+      }}
       onMouseMove={() => !focused && focusSelf()}
     >
       {label && <span className="tv-field-label t-footnote">{label}</span>}
@@ -567,15 +577,22 @@ interface SheetProps {
   size?: "auto" | "tall";
 }
 
-export const Sheet: React.FC<SheetProps> = ({ id, open, onClose, title, subtitle, children, size = "auto" }) => (
-  <AnimatePresence>
-    {open && (
-      <SheetBody key={id} id={id} onClose={onClose} title={title} subtitle={subtitle} size={size}>
-        {children}
-      </SheetBody>
-    )}
-  </AnimatePresence>
-);
+export const Sheet: React.FC<SheetProps> = ({ id, open, onClose, title, subtitle, children, size = "auto" }) => {
+  useSyncLayoutEffect(() => {
+    if (!open) return;
+    return InputRouter.pushModalOverlay("sheet");
+  }, [open]);
+
+  return (
+    <AnimatePresence>
+      {open && (
+        <SheetBody key={id} id={id} onClose={onClose} title={title} subtitle={subtitle} size={size}>
+          {children}
+        </SheetBody>
+      )}
+    </AnimatePresence>
+  );
+};
 
 const SheetBody: React.FC<Omit<SheetProps, "open">> = ({ id, onClose, title, subtitle, children, size }) => {
   useBack(() => {

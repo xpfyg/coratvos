@@ -27,7 +27,10 @@ export type RawKeyListener = (ev: RawKeyEventPayload) => void;
 const commandStack: CommandHandler[] = [];
 const backStack: BackHandler[] = [];
 const rawKeyListeners = new Set<RawKeyListener>();
+const modalOverlays = new Map<symbol, string>();
+const modalOverlayListeners = new Set<() => void>();
 let passthroughMode = false;
+let screensaverHandler: CommandHandler | null = null;
 
 let systemHandlers: { home: () => void; back: () => void; command: (cmd: RemoteCommand) => boolean } = {
   home: () => {},
@@ -36,6 +39,10 @@ let systemHandlers: { home: () => void; back: () => void; command: (cmd: RemoteC
 };
 
 const DIRS = new Set(["up", "down", "left", "right"]);
+
+function notifyModalOverlayListeners() {
+  for (const fn of modalOverlayListeners) fn();
+}
 
 export const InputRouter = {
   setPassthroughMode(active: boolean) {
@@ -49,7 +56,58 @@ export const InputRouter = {
   },
 
   isPassthroughMode() {
-    return passthroughMode;
+    return passthroughMode && modalOverlays.size === 0;
+  },
+
+  pushModalOverlay(kind = "generic") {
+    const token = Symbol("modal-overlay");
+    const wasEmpty = modalOverlays.size === 0;
+    modalOverlays.set(token, kind);
+    if (wasEmpty) {
+      if (longPressTimer) {
+        window.clearTimeout(longPressTimer);
+        longPressTimer = null;
+      }
+      selectDownAt = 0;
+      longPressFired = false;
+      if (typeof document !== "undefined") {
+        const ae = document.activeElement as HTMLElement | null;
+        if (ae && ae.tagName === "IFRAME") {
+          ae.blur?.();
+        }
+      }
+      if (typeof window !== "undefined" && typeof window.focus === "function") {
+        window.focus();
+      }
+      notifyModalOverlayListeners();
+    }
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      modalOverlays.delete(token);
+      if (modalOverlays.size === 0) {
+        notifyModalOverlayListeners();
+      }
+    };
+  },
+
+  isModalOverlayActive() {
+    return modalOverlays.size > 0;
+  },
+
+  hasModalOverlayKind(...kinds: string[]) {
+    for (const kind of modalOverlays.values()) {
+      if (kinds.includes(kind)) return true;
+    }
+    return false;
+  },
+
+  subscribeModalOverlay(fn: () => void) {
+    modalOverlayListeners.add(fn);
+    return () => {
+      modalOverlayListeners.delete(fn);
+    };
   },
 
   onRawKey(fn: RawKeyListener) {
@@ -79,6 +137,10 @@ export const InputRouter = {
     systemHandlers = h;
   },
 
+  setScreensaverHandler(fn: CommandHandler | null) {
+    screensaverHandler = fn;
+  },
+
   back() {
     FocusEngine.markInput();
     for (let i = backStack.length - 1; i >= 0; i--) {
@@ -95,10 +157,17 @@ export const InputRouter = {
       FocusEngine.setTilt(cmd.dx ?? 0, cmd.dy ?? 0, cmd.action !== "end");
       return;
     }
-    for (let i = commandStack.length - 1; i >= 0; i--) {
-      if (commandStack[i](cmd)) {
-        if (cmd.type !== "gamepad") FocusEngine.markInput();
-        return;
+    if (screensaverHandler && screensaverHandler(cmd)) {
+      FocusEngine.markInput();
+      return;
+    }
+    const skipNavCommandHandlers = modalOverlays.size > 0 && cmd.type === "nav";
+    if (!skipNavCommandHandlers) {
+      for (let i = commandStack.length - 1; i >= 0; i--) {
+        if (commandStack[i](cmd)) {
+          if (cmd.type !== "gamepad") FocusEngine.markInput();
+          return;
+        }
       }
     }
     if (cmd.type === "gamepad" || cmd.type === "game") return;
@@ -127,6 +196,7 @@ const KEYMAP: Record<string, string> = {
   ArrowLeft: "left",
   ArrowRight: "right",
   Escape: "back",
+  BrowserBack: "back",
   Backspace: "back"
 };
 
@@ -138,6 +208,10 @@ let escapeDownAt = 0;
 let escapeLongTimer: number | null = null;
 let escapeLongFired = false;
 
+let homeDownAt = 0;
+let homeLongTimer: number | null = null;
+let homeLongFired = false;
+
 function isTextInput(t: EventTarget | null) {
   const el = t as HTMLElement | null;
   return !!el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable);
@@ -145,6 +219,36 @@ function isTextInput(t: EventTarget | null) {
 
 export function installKeyboard() {
   const onKeyDown = (e: KeyboardEvent) => {
+    if (
+      e.key === "AudioVolumeUp" ||
+      e.key === "VolumeUp" ||
+      e.key === "AudioVolumeDown" ||
+      e.key === "VolumeDown" ||
+      e.key === "AudioVolumeMute" ||
+      e.key === "VolumeMute"
+    ) {
+      e.preventDefault();
+      if (e.key === "AudioVolumeUp" || e.key === "VolumeUp") {
+        void NativeBridge.system.setVolume({ delta: 6 }).catch(() => {});
+      } else if (e.key === "AudioVolumeDown" || e.key === "VolumeDown") {
+        void NativeBridge.system.setVolume({ delta: -6 }).catch(() => {});
+      } else {
+        void NativeBridge.system.setVolume({ toggleMute: true }).catch(() => {});
+      }
+      return;
+    }
+    if ((e.key === "Home" || e.key === "BrowserHome") && !isTextInput(e.target) && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      e.preventDefault();
+      if (!e.repeat && !homeDownAt) {
+        homeDownAt = performance.now();
+        homeLongFired = false;
+        homeLongTimer = window.setTimeout(() => {
+          homeLongFired = true;
+          InputRouter.dispatch({ type: "control_center", action: "toggle" });
+        }, 550);
+      }
+      return;
+    }
     if (e.key === "MediaPlayPause" || e.key === "MediaTrackNext" || e.key === "MediaTrackPrevious") {
       e.preventDefault();
       const action = e.key === "MediaPlayPause" ? "toggle" : e.key === "MediaTrackNext" ? "next" : "prev";
@@ -171,13 +275,13 @@ export function installKeyboard() {
           InputRouter.dispatch({ type: "home", action: "force_quit" });
         }, 580);
       }
-      if (passthroughMode) {
+      if (InputRouter.isPassthroughMode()) {
         e.preventDefault();
         return;
       }
     }
 
-    if (passthroughMode) {
+    if (InputRouter.isPassthroughMode()) {
       if (((e.metaKey || e.ctrlKey) && e.key === "Escape") || e.key === "F10") {
         e.preventDefault();
         InputRouter.dispatch({ type: "game", action: "menu" });
@@ -263,6 +367,17 @@ export function installKeyboard() {
     }
   };
   const onKeyUp = (e: KeyboardEvent) => {
+    if ((e.key === "Home" || e.key === "BrowserHome") && homeDownAt) {
+      homeDownAt = 0;
+      if (homeLongTimer) {
+        window.clearTimeout(homeLongTimer);
+        homeLongTimer = null;
+      }
+      if (!homeLongFired && !isTextInput(e.target)) {
+        InputRouter.dispatch({ type: "home" });
+      }
+      return;
+    }
     if (e.key === "Escape" && escapeDownAt) {
       escapeDownAt = 0;
       if (escapeLongTimer) {
@@ -270,7 +385,7 @@ export function installKeyboard() {
         escapeLongTimer = null;
       }
       if (!escapeLongFired && !isTextInput(e.target)) {
-        if (passthroughMode) {
+        if (InputRouter.isPassthroughMode()) {
           InputRouter.dispatch({ type: "game", action: "menu" });
         } else {
           InputRouter.dispatch({ type: "nav", key: "back" });
@@ -279,7 +394,7 @@ export function installKeyboard() {
       return;
     }
 
-    if (passthroughMode) {
+    if (InputRouter.isPassthroughMode()) {
       const payload: RawKeyEventPayload = {
         type: "keyup",
         key: e.key,
@@ -296,12 +411,35 @@ export function installKeyboard() {
     if (longPressTimer) window.clearTimeout(longPressTimer);
     if (!longPressFired) InputRouter.dispatch({ type: "nav", key: "select" });
   };
+  const onBlur = () => {
+    if (longPressTimer) {
+      window.clearTimeout(longPressTimer);
+      longPressTimer = null;
+    }
+    if (escapeLongTimer) {
+      window.clearTimeout(escapeLongTimer);
+      escapeLongTimer = null;
+    }
+    if (homeLongTimer) {
+      window.clearTimeout(homeLongTimer);
+      homeLongTimer = null;
+    }
+    selectDownAt = 0;
+    escapeDownAt = 0;
+    homeDownAt = 0;
+    longPressFired = false;
+    escapeLongFired = false;
+    homeLongFired = false;
+  };
   window.addEventListener("keydown", onKeyDown);
   window.addEventListener("keyup", onKeyUp);
+  window.addEventListener("blur", onBlur);
   const offRemote = NativeBridge.onRemoteCommand((cmd) => InputRouter.dispatch(cmd));
   return () => {
     window.removeEventListener("keydown", onKeyDown);
     window.removeEventListener("keyup", onKeyUp);
+    window.removeEventListener("blur", onBlur);
+    onBlur();
     offRemote();
   };
 }

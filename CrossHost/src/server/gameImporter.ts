@@ -228,14 +228,28 @@ function createImportedGameId(): string {
   return `custom-${Date.now().toString(36)}-${rand}`;
 }
 
+function safeDecodeURIComponent(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value.replace(/%[0-9A-Fa-f]{2}/g, (seq) => {
+      try {
+        return decodeURIComponent(seq);
+      } catch {
+        return seq;
+      }
+    });
+  }
+}
+
 function inferTitleFromUrl(parsedUrl: URL): string {
   const base = path.basename(parsedUrl.pathname).replace(/\.(html|htm)$/i, "");
   if (base && base.toLowerCase() !== "index") {
-    return decodeURIComponent(base).slice(0, 28);
+    return safeDecodeURIComponent(base).slice(0, 28);
   }
   const segs = parsedUrl.pathname.split("/").filter(Boolean);
   if (segs.length >= 2) {
-    return decodeURIComponent(segs[segs.length - 2]).slice(0, 28);
+    return safeDecodeURIComponent(segs[segs.length - 2]).slice(0, 28);
   }
   return parsedUrl.hostname.slice(0, 28) || "未命名游戏";
 }

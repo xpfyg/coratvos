@@ -387,6 +387,57 @@
           />
           <button type="submit" class="secondary-pill-btn">直连</button>
         </form>
+        <button type="button" class="secondary-pill-btn oobe-open-btn" id="btn-open-oobe-setup" data-i18n="oobe.openBtn">
+          📶 配置电视 Wi-Fi 与 AI Key
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: OOBE WIFI & AI KEY SETUP ==================== -->
+  <div class="sheet-backdrop hidden" id="oobe-setup-sheet">
+    <div class="bottom-sheet">
+      <div class="sheet-header">
+        <span data-i18n="oobe.title">开箱配网与 AI 密钥同步</span>
+        <button class="sheet-close" data-close="oobe-setup-sheet" data-i18n="device.close">关闭</button>
+      </div>
+      <div class="oobe-remote-body">
+        <div class="oobe-remote-card">
+          <div class="oobe-remote-head">
+            <strong data-i18n="oobe.wifiTitle">1. 电视 Wi-Fi 配网</strong>
+            <button type="button" class="chip-btn" id="btn-oobe-wifi-scan" data-i18n="oobe.scanWifi">扫描 Wi-Fi</button>
+          </div>
+          <div class="oobe-wifi-results" id="oobe-wifi-list"></div>
+          <form id="oobe-wifi-form" class="sheet-form">
+            <input type="text" id="oobe-wifi-ssid" data-i18n-placeholder="oobe.ssidPlaceholder" placeholder="输入或点选 Wi-Fi 名称 (SSID)" autocomplete="off" />
+            <input type="password" id="oobe-wifi-pass" data-i18n-placeholder="oobe.passPlaceholder" placeholder="输入 Wi-Fi 密码（无密码留空）" autocomplete="off" />
+            <div class="sheet-btn-row">
+              <button type="submit" class="primary-pill-btn" id="btn-oobe-wifi-connect" data-i18n="oobe.connectWifi">连接家庭 Wi-Fi</button>
+            </div>
+            <small class="oobe-remote-status" id="oobe-wifi-status"></small>
+          </form>
+        </div>
+
+        <div class="oobe-remote-card">
+          <div class="oobe-remote-head">
+            <strong data-i18n="oobe.aiTitle">2. 同步 LLM API Key</strong>
+          </div>
+          <div class="ai-key-grid">
+            <select id="oobe-ai-provider">
+              <option value="openai">OpenAI 兼容 (DeepSeek / Qwen / Ollama)</option>
+              <option value="anthropic">Anthropic Claude</option>
+              <option value="gemini">Google Gemini</option>
+            </select>
+            <input type="text" id="oobe-ai-baseurl" placeholder="Base URL（例如 https://api.deepseek.com/v1）" />
+            <input type="text" id="oobe-ai-model" placeholder="模型名称（例如 deepseek-chat）" />
+            <input type="password" id="oobe-ai-apikey" placeholder="粘贴 API Key" />
+            <div class="sheet-btn-row">
+              <button type="button" class="primary-pill-btn" id="btn-oobe-ai-save" data-i18n="oobe.saveAi">保存并同步到电视</button>
+              <button type="button" class="secondary-pill-btn" id="btn-oobe-ai-test" data-i18n="oobe.testAi">测试连通</button>
+            </div>
+            <small class="oobe-remote-status" id="oobe-ai-status"></small>
+          </div>
+        </div>
       </div>
     </div>
   </div>

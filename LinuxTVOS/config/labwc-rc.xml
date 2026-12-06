@@ -25,11 +25,23 @@
       <action name="SetDecorations" decorations="none" />
       <action name="Maximize" />
     </windowRule>
-    <!-- Primary transparent CoraOS shell: borderless, maximized, always above video underlays -->
+    <!-- AirPlay mirroring (UxPlay / GStreamer) surfaces: borderless & maximized when active -->
+    <windowRule identifier="uxplay*">
+      <action name="SetDecorations" decorations="none" />
+      <action name="Maximize" />
+    </windowRule>
+    <windowRule identifier="gst-launch*">
+      <action name="SetDecorations" decorations="none" />
+      <action name="Maximize" />
+    </windowRule>
+    <windowRule title="*UxPlay*">
+      <action name="SetDecorations" decorations="none" />
+      <action name="Maximize" />
+    </windowRule>
+    <!-- Primary transparent CoraOS shell: borderless & maximized (layering managed dynamically by Electron setAlwaysOnTop so AirPlay mirroring can surface cleanly) -->
     <windowRule title="CoraOS">
       <action name="SetDecorations" decorations="none" />
       <action name="Maximize" />
-      <action name="ToggleAlwaysOnTop" />
     </windowRule>
     <windowRule identifier="*">
       <action name="SetDecorations" decorations="none" />

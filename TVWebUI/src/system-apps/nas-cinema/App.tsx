@@ -1,23 +1,34 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  getActiveProfile,
   NativeBridge,
   TVNavigationStack,
+  getActiveProfile,
   useAIAction,
   useAIContext,
+  useBack,
+  useDesignUnit,
   useNavigationStack,
   useRemoteCommand,
   useRemoteProfile,
   useSystem,
   useSystemPrefs,
   type AppProps,
-  type NativePlayerTick,
+  type ExternalDriveInfo,
   type TVRouteBase
 } from "@cora/sdk";
-import { fetchAndParseSubtitles, type SubtitleCue } from "./services/subtitleParser";
-import { scrapeMediaIncremental } from "./services/tmdbScraper";
-import { buildAuthHeader, dedupeSelectedPaths, scanServerVideos } from "./services/webdavClient";
+import { CapsuleNavbar } from "./components/CapsuleNavbar";
+import { ServerEditorSheet } from "./components/ServerEditorSheet";
+import { FilesBrowser } from "./screens/FilesBrowser";
+import { Library } from "./screens/Library";
+import { MediaDetail } from "./screens/MediaDetail";
+import { NasPlayerScreen } from "./screens/NasPlayerScreen";
+import { SearchScreen } from "./screens/SearchScreen";
+import { SettingsScreen } from "./screens/SettingsScreen";
+import { extractMediaBadges, scrapeMediaIncremental } from "./services/tmdbScraper";
+import { dedupeSelectedPaths, scanServerVideos } from "./services/webdavClient";
 import {
+  DEFAULT_NAS_SETTINGS,
+  computeResumeSeconds,
   enrichWithHistory,
   filterItemsForProfile,
   getProfileWatchHistory,
@@ -28,41 +39,152 @@ import {
 import type {
   DirSnapshotMap,
   NASMediaItem,
+  NASSettings,
   NASVideoFile,
+  NasTabId,
   ScrapeCacheMap,
   WatchHistory,
   WebDAVServerConfig
 } from "./types";
-import { Library } from "./screens/Library";
-import { EpisodeSheet } from "./screens/EpisodeSheet";
-import { SetupSheet } from "./screens/SetupSheet";
-import { Player } from "./screens/Player";
 import "./nas.css";
-
-const EMPTY_TICK: NativePlayerTick = {
-  isActive: false,
-  isPlaying: false,
-  isBuffering: true,
-  currentTime: 0,
-  duration: 0,
-  playbackRate: 1,
-  isBoosting2x: false,
-  audioTracks: [],
-  selectedAudioTrack: 0
-};
 
 type NasRoute =
   | (TVRouteBase & { kind: "library" })
-  | (TVRouteBase & { kind: "player"; media: NASMediaItem; file: NASVideoFile });
+  | (TVRouteBase & { kind: "detail"; itemId: string; snapshot?: NASMediaItem });
+
+interface PlayingSession {
+  media: NASMediaItem;
+  file: NASVideoFile;
+  startSeconds: number;
+}
+
+const NavbarBackRestorer: React.FC<{
+  enabled: boolean;
+  onRestore: () => void;
+}> = ({ enabled, onRestore }) => {
+  useBack(() => {
+    onRestore();
+  }, enabled);
+  return null;
+};
+
+export function mergeScannedAndPreservedItems(
+  scrapedItems: NASMediaItem[],
+  preservedItems: NASMediaItem[]
+): NASMediaItem[] {
+  const merged: NASMediaItem[] = [];
+  const byId = new Map<string, number>();
+  const byMovieKey = new Map<string, number>();
+
+  const movieMergeKey = (it: NASMediaItem): string => {
+    if (it.kind !== "movie") return "";
+    if (it.tmdbID) return `tmdb:${it.tmdbID}`;
+    if (it.metadataSource === "nfo" && it.title) {
+      return `nfo:${it.title.toLowerCase()}|${it.year}`;
+    }
+    return "";
+  };
+
+  const insertOrMerge = (item: NASMediaItem) => {
+    const mKey = movieMergeKey(item);
+    const existingIdx = byId.get(item.id) ?? (mKey ? byMovieKey.get(mKey) : undefined);
+    if (existingIdx === undefined) {
+      const idx = merged.length;
+      merged.push(item);
+      byId.set(item.id, idx);
+      if (mKey) byMovieKey.set(mKey, idx);
+      return;
+    }
+
+    const cur = merged[existingIdx];
+    const seenFileIds = new Set(cur.files.map((f) => f.id));
+    const combinedFiles = [...cur.files];
+    for (const f of item.files) {
+      if (!seenFileIds.has(f.id)) {
+        seenFileIds.add(f.id);
+        combinedFiles.push(f);
+      }
+    }
+    if (cur.kind === "tvSeries") {
+      combinedFiles.sort((a, b) => {
+        const sa = a.seasonNumber ?? 1;
+        const sb = b.seasonNumber ?? 1;
+        if (sa !== sb) return sa - sb;
+        const ea = a.episodeNumber ?? 9999;
+        const eb = b.episodeNumber ?? 9999;
+        if (ea !== eb) return ea - eb;
+        return a.fileName.localeCompare(b.fileName, "zh-CN", { numeric: true });
+      });
+    } else if (cur.kind === "movie") {
+      combinedFiles.sort((a, b) => {
+        const ba = extractMediaBadges(a.fileName).includes("4K") ? 1 : 0;
+        const bb = extractMediaBadges(b.fileName).includes("4K") ? 1 : 0;
+        if (ba !== bb) return bb - ba;
+        return b.sizeBytes - a.sizeBytes;
+      });
+    }
+
+    const badgeSet = new Set<string>([
+      ...(cur.badges || []),
+      ...(item.badges || []),
+      ...combinedFiles.flatMap((f) => extractMediaBadges(f.fileName))
+    ]);
+
+    const lastPlayedValid =
+      cur.lastPlayedFileID && combinedFiles.some((f) => f.id === cur.lastPlayedFileID)
+        ? cur.lastPlayedFileID
+        : item.lastPlayedFileID && combinedFiles.some((f) => f.id === item.lastPlayedFileID)
+          ? item.lastPlayedFileID
+          : undefined;
+
+    merged[existingIdx] = {
+      ...cur,
+      posterURL: cur.posterURL || item.posterURL,
+      backdropURL: cur.backdropURL || item.backdropURL,
+      logoURL: cur.logoURL || item.logoURL,
+      fallbackPosterURL: cur.fallbackPosterURL || item.fallbackPosterURL,
+      fallbackBackdropURL: cur.fallbackBackdropURL || item.fallbackBackdropURL,
+      fallbackLogoURL: cur.fallbackLogoURL || item.fallbackLogoURL,
+      episodesMeta:
+        cur.episodesMeta || item.episodesMeta
+          ? { ...(item.episodesMeta || {}), ...(cur.episodesMeta || {}) }
+          : undefined,
+      badges: Array.from(badgeSet),
+      addedAt: Math.max(cur.addedAt || 0, item.addedAt || 0) || undefined,
+      lastPlayedFileID: lastPlayedValid,
+      files: combinedFiles
+    };
+  };
+
+  for (const it of scrapedItems) insertOrMerge(it);
+  for (const it of preservedItems) insertOrMerge(it);
+  return merged;
+}
+
+const VALID_NAS_TABS: ReadonlySet<NasTabId> = new Set([
+  "home",
+  "movies",
+  "series",
+  "files",
+  "search",
+  "settings"
+]);
+
+function resolveNasTabRoute(route?: string): NasTabId | null {
+  if (route && VALID_NAS_TABS.has(route as NasTabId)) {
+    return route as NasTabId;
+  }
+  return null;
+}
 
 const NASCinemaApp: React.FC<AppProps> = ({ launch }) => {
   const { toast } = useSystem();
   const [sysPrefs] = useSystemPrefs();
+  const u = useDesignUnit();
   const initial = useMemo(loadLocalStore, []);
 
   const [hydrated, setHydrated] = useState(false);
   const [tmdbKey, setTmdbKey] = useState(initial.tmdbKey);
-  const [fanartKey, setFanartKey] = useState(initial.fanartKey);
   const [servers, setServers] = useState<WebDAVServerConfig[]>(initial.servers);
   const [items, setItems] = useState<NASMediaItem[]>(initial.items);
   const [historyByProfile, setHistoryByProfile] = useState<Record<string, WatchHistory>>(
@@ -70,36 +192,42 @@ const NASCinemaApp: React.FC<AppProps> = ({ launch }) => {
   );
   const [scrapeCache, setScrapeCache] = useState<ScrapeCacheMap>(initial.scrapeCache);
   const [dirSnapshots, setDirSnapshots] = useState<DirSnapshotMap>(initial.dirSnapshots);
+  const [settings, setSettings] = useState<NASSettings>(initial.settings || DEFAULT_NAS_SETTINGS);
+
+  const [activeTab, setActiveTab] = useState<NasTabId>(() => resolveNasTabRoute(launch?.route) ?? "home");
+  const [navHidden, setNavHidden] = useState(false);
+  const [scrollTopSignal, setScrollTopSignal] = useState(0);
+  const [navFocusSignal, setNavFocusSignal] = useState(0);
+  const [filesCanGoUp, setFilesCanGoUp] = useState(false);
+
   const [isScanning, setIsScanning] = useState(false);
   const [scanProgress, setScanProgress] = useState("");
   const [errorText, setErrorText] = useState<string | null>(null);
 
-  const [episodeItem, setEpisodeItem] = useState<NASMediaItem | null>(null);
-  const [showSetup, setShowSetup] = useState(false);
+  const [editorState, setEditorState] = useState<{
+    open: boolean;
+    editing: WebDAVServerConfig | null;
+  }>({ open: false, editing: null });
 
+  const [playing, setPlaying] = useState<PlayingSession | null>(null);
   const nav = useNavigationStack<NasRoute>({ key: "library", kind: "library" });
-  const playerBackRef = useRef<(() => boolean) | null>(null);
-  const playing = nav.current.kind === "player" ? { media: nav.current.media, file: nav.current.file } : null;
-  const [tick, setTick] = useState<NativePlayerTick>(EMPTY_TICK);
-  const [subtitlesEnabled, setSubtitlesEnabled] = useState(() => sysPrefs.preferredSubLang !== "off");
-  const [cues, setCues] = useState<SubtitleCue[]>([]);
 
   const launchHandled = useRef(false);
+  const autoScanRan = useRef(false);
+  const scanSeqRef = useRef(0);
 
   // ---------- 持久化 ----------
   useEffect(() => {
     let alive = true;
     loadStore().then((s) => {
       if (!alive) return;
-      if (s.servers.length > 0 || s.items.length > 0 || Object.keys(s.scrapeCache).length > 0) {
-        setServers(s.servers);
-        setItems(s.items);
-        setTmdbKey(s.tmdbKey);
-        setFanartKey(s.fanartKey);
-        setScrapeCache(s.scrapeCache);
-        setDirSnapshots(s.dirSnapshots);
-        setHistoryByProfile((prev) => ({ ...s.watchHistoryByProfile, ...prev }));
-      }
+      setServers(s.servers);
+      setItems(s.items);
+      setTmdbKey(s.tmdbKey);
+      setScrapeCache(s.scrapeCache);
+      setDirSnapshots(s.dirSnapshots);
+      setSettings(s.settings);
+      setHistoryByProfile((prev) => ({ ...s.watchHistoryByProfile, ...prev }));
       setHydrated(true);
     });
     return () => {
@@ -111,19 +239,23 @@ const NASCinemaApp: React.FC<AppProps> = ({ launch }) => {
     if (!hydrated) return;
     saveStore({
       tmdbKey,
-      fanartKey,
       servers,
       items,
       watchHistory: historyByProfile.default || {},
       watchHistoryByProfile: historyByProfile,
       scrapeCache,
-      dirSnapshots
+      dirSnapshots,
+      settings
     });
-  }, [hydrated, tmdbKey, fanartKey, servers, items, historyByProfile, scrapeCache, dirSnapshots]);
+  }, [hydrated, tmdbKey, servers, items, historyByProfile, scrapeCache, dirSnapshots, settings]);
 
   const activeProfile = getActiveProfile(sysPrefs);
   const activeHistory = useMemo(
-    () => getProfileWatchHistory({ watchHistory: historyByProfile.default || {}, watchHistoryByProfile: historyByProfile }, activeProfile.id),
+    () =>
+      getProfileWatchHistory(
+        { watchHistory: historyByProfile.default || {}, watchHistoryByProfile: historyByProfile },
+        activeProfile.id
+      ),
     [historyByProfile, activeProfile.id]
   );
 
@@ -132,95 +264,167 @@ const NASCinemaApp: React.FC<AppProps> = ({ launch }) => {
     return filterItemsForProfile(withProgress, activeProfile.isKids);
   }, [items, activeHistory, activeProfile.isKids]);
 
-  // ---------- 扫描 + 增量刮削 ----------
+  // ---------- 扫描 + Infuse 双引擎混合刮削 ----------
   const runScan = useCallback(
     async (
       srvList: WebDAVServerConfig[],
-      tKey: string,
-      fKey: string,
-      opts: { forceFull?: boolean } = {}
+      opts: {
+        tKey?: string;
+        curSettings?: NASSettings;
+        forceFull?: boolean;
+        silent?: boolean;
+        targetServerId?: string;
+      } = {}
     ) => {
       const forceFull = !!opts.forceFull;
+      const effTmdbKey = opts.tKey ?? tmdbKey;
+      const effSettings = opts.curSettings ?? settings;
+      const targetServers = opts.targetServerId
+        ? srvList.filter((s) => s.id === opts.targetServerId)
+        : srvList;
+
       if (srvList.length === 0) {
+        scanSeqRef.current++;
         setItems([]);
+        setIsScanning(false);
         return;
       }
+      if (targetServers.length === 0) return;
+
+      const mySeq = ++scanSeqRef.current;
+      const reportProgress = (msg: string) => {
+        if (scanSeqRef.current === mySeq) setScanProgress(msg);
+      };
+
       setIsScanning(true);
       setErrorText(null);
       setScanProgress(forceFull ? "正在全量扫描影视目录…" : "正在增量检查目录变化…");
 
       const scannedFiles: NASVideoFile[] = [];
       const nextSnapshots: DirSnapshotMap = forceFull ? {} : {};
+      const scannedServerIDs = new Set<string>(targetServers.map((s) => s.id));
       const failedServerIDs = new Set<string>();
       let totalReusedDirs = 0;
       let lastErr: string | null = null;
 
-      for (const s of srvList) {
-        try {
-          const res = await scanServerVideos(s, setScanProgress, {
-            prevSnapshots: forceFull ? {} : dirSnapshots,
-            forceFullScan: forceFull
-          });
-          scannedFiles.push(...res.files);
-          Object.assign(nextSnapshots, res.snapshots);
-          totalReusedDirs += res.reusedDirs;
-        } catch (err) {
-          failedServerIDs.add(s.id);
-          lastErr = `${s.name}：${(err as Error).message}`;
-          setErrorText(lastErr);
-          // 连接失败时保留该服务器的历史目录快照
-          const prefix = `${s.id}|`;
+      try {
+        // 保留未参与本次局部扫描的服务器快照
+        if (!forceFull && opts.targetServerId) {
           for (const [k, v] of Object.entries(dirSnapshots)) {
-            if (k.startsWith(prefix)) nextSnapshots[k] = v;
+            const sid = k.split("|")[0];
+            if (!scannedServerIDs.has(sid)) nextSnapshots[k] = v;
           }
         }
+
+        for (const s of targetServers) {
+          if (scanSeqRef.current !== mySeq) return;
+          try {
+            const res = await scanServerVideos(s, reportProgress, {
+              prevSnapshots: forceFull ? {} : dirSnapshots,
+              forceFullScan: forceFull
+            });
+            if (scanSeqRef.current !== mySeq) return;
+            scannedFiles.push(...res.files);
+            Object.assign(nextSnapshots, res.snapshots);
+            totalReusedDirs += res.reusedDirs;
+          } catch (err) {
+            if (scanSeqRef.current !== mySeq) return;
+            failedServerIDs.add(s.id);
+            lastErr = `${s.name}：${(err as Error).message}`;
+            setErrorText(lastErr);
+            const prefix = `${s.id}|`;
+            for (const [k, v] of Object.entries(dirSnapshots)) {
+              if (k.startsWith(prefix)) nextSnapshots[k] = v;
+            }
+          }
+        }
+
+        if (scanSeqRef.current !== mySeq) return;
+        setDirSnapshots(nextSnapshots);
+
+        const shouldPreserveFile = (serverID: string) =>
+          failedServerIDs.has(serverID) ||
+          (Boolean(opts.targetServerId) && !scannedServerIDs.has(serverID));
+
+        const preservedItems = items.reduce<NASMediaItem[]>((acc, it) => {
+          const keptFiles = it.files.filter((f) => shouldPreserveFile(f.serverID));
+          if (keptFiles.length === 0) return acc;
+          if (keptFiles.length === it.files.length) {
+            acc.push(it);
+            return acc;
+          }
+          const lastValid =
+            it.lastPlayedFileID && keptFiles.some((f) => f.id === it.lastPlayedFileID);
+          acc.push({
+            ...it,
+            files: keptFiles,
+            lastPlayedFileID: lastValid ? it.lastPlayedFileID : keptFiles[0]?.id
+          });
+          return acc;
+        }, []);
+
+        if (scannedFiles.length > 0) {
+          reportProgress(`发现 ${scannedFiles.length} 个视频，正在匹配本地 NFO 与元数据…`);
+          const scrapeRes = await scrapeMediaIncremental(scannedFiles, {
+            tmdbKey: effTmdbKey,
+            tmdbBaseURL: effSettings.tmdbBaseURL,
+            metadataLanguage: effSettings.metadataLanguage,
+            preferLocalNfo: effSettings.preferLocalNfo,
+            servers: srvList,
+            existingItems: forceFull ? [] : items,
+            scrapeCache: forceFull ? {} : scrapeCache,
+            forceFull,
+            onProgress: reportProgress
+          });
+          if (scanSeqRef.current !== mySeq) return;
+          setScrapeCache(scrapeRes.scrapeCache);
+          const mergedItems = mergeScannedAndPreservedItems(scrapeRes.items, preservedItems);
+          setItems(mergedItems);
+
+          if (!opts.silent) {
+            const parts = [`影库已更新 · ${mergedItems.length} 部`];
+            if (scrapeRes.nfoMatchedCount > 0) parts.push(`NFO 优先 ${scrapeRes.nfoMatchedCount}`);
+            if (scrapeRes.newlyScraped > 0) parts.push(`新增 ${scrapeRes.newlyScraped}`);
+            if (totalReusedDirs > 0) parts.push(`跳过 ${totalReusedDirs} 个未变目录`);
+            toast(parts.join(" · "));
+          }
+        } else if (preservedItems.length > 0) {
+          setItems(preservedItems);
+        } else if (!lastErr) {
+          setItems([]);
+        }
+      } finally {
+        if (scanSeqRef.current === mySeq) {
+          setIsScanning(false);
+        }
       }
-
-      setDirSnapshots(nextSnapshots);
-
-      const preservedItems = items.filter((it) =>
-        it.files.some((f) => failedServerIDs.has(f.serverID))
-      );
-
-      if (scannedFiles.length > 0) {
-        setScanProgress(`发现 ${scannedFiles.length} 个视频，正在增量匹配海报与艺术字…`);
-        const scrapeRes = await scrapeMediaIncremental(scannedFiles, {
-          tmdbKey: tKey,
-          fanartKey: fKey,
-          existingItems: forceFull ? [] : items,
-          scrapeCache: forceFull ? {} : scrapeCache,
-          forceFull,
-          onProgress: setScanProgress
-        });
-        setScrapeCache(scrapeRes.scrapeCache);
-        setItems([...scrapeRes.items, ...preservedItems]);
-
-        const parts = [`影库已更新 · ${scrapeRes.items.length + preservedItems.length} 部`];
-        if (scrapeRes.newlyScraped > 0) parts.push(`新增 ${scrapeRes.newlyScraped}`);
-        if (scrapeRes.fanartBackfilled > 0) parts.push(`补充艺术字 ${scrapeRes.fanartBackfilled}`);
-        if (totalReusedDirs > 0) parts.push(`跳过 ${totalReusedDirs} 个未变目录`);
-        toast(parts.join(" · "));
-      } else if (preservedItems.length > 0) {
-        setItems(preservedItems);
-      } else if (!lastErr) {
-        setItems([]);
-      }
-      setIsScanning(false);
     },
-    [dirSnapshots, items, scrapeCache, toast]
+    [dirSnapshots, items, scrapeCache, settings, tmdbKey, toast]
   );
 
-  const addServer = useCallback(
-    (srv: WebDAVServerConfig, keys: { tmdbKey: string; fanartKey: string }) => {
-      setTmdbKey(keys.tmdbKey);
-      setFanartKey(keys.fanartKey);
-      const existing = servers.find((s) => s.baseURL === srv.baseURL);
-      const normalizedSrv: WebDAVServerConfig = existing
-        ? { ...srv, id: existing.id, selectedPaths: dedupeSelectedPaths(srv.selectedPaths) }
-        : { ...srv, selectedPaths: dedupeSelectedPaths(srv.selectedPaths) };
-      const next = [...servers.filter((s) => s.baseURL !== srv.baseURL), normalizedSrv];
+  // 启动自动静默增量扫描
+  useEffect(() => {
+    if (!hydrated || autoScanRan.current) return;
+    autoScanRan.current = true;
+    if (settings.autoScanOnLaunch && servers.length > 0) {
+      void runScan(servers, { forceFull: false, silent: true });
+    }
+  }, [hydrated, settings.autoScanOnLaunch, servers, runScan]);
+
+  const saveOrUpdateServer = useCallback(
+    (srv: WebDAVServerConfig) => {
+      const normalizedSrv: WebDAVServerConfig = {
+        ...srv,
+        selectedPaths: dedupeSelectedPaths(srv.selectedPaths),
+        scanSubdirs: srv.scanSubdirs !== false
+      };
+      const existing = servers.find(
+        (s) => s.id === normalizedSrv.id || s.baseURL === normalizedSrv.baseURL
+      );
+      const finalSrv = existing ? { ...normalizedSrv, id: existing.id } : normalizedSrv;
+      const next = [...servers.filter((s) => s.id !== finalSrv.id), finalSrv];
       setServers(next);
-      void runScan(next, keys.tmdbKey, keys.fanartKey, { forceFull: false });
+      void runScan(next, { forceFull: false, targetServerId: finalSrv.id });
     },
     [servers, runScan]
   );
@@ -230,36 +434,32 @@ const NASCinemaApp: React.FC<AppProps> = ({ launch }) => {
       const cleanPaths = dedupeSelectedPaths(selectedPaths);
       const next = servers.map((s) => (s.id === serverId ? { ...s, selectedPaths: cleanPaths } : s));
       setServers(next);
-      void runScan(next, tmdbKey, fanartKey, { forceFull: false });
-    },
-    [servers, runScan, tmdbKey, fanartKey]
-  );
-
-  const saveKeysAndBackfill = useCallback(
-    (keys: { tmdbKey: string; fanartKey: string }) => {
-      setTmdbKey(keys.tmdbKey);
-      setFanartKey(keys.fanartKey);
-      if (servers.length > 0) {
-        void runScan(servers, keys.tmdbKey, keys.fanartKey, { forceFull: false });
-      } else {
-        toast("API Key 已保存");
-      }
-    },
-    [servers, runScan, toast]
-  );
-
-  const forceRescrape = useCallback(
-    (keys: { tmdbKey: string; fanartKey: string }) => {
-      setTmdbKey(keys.tmdbKey);
-      setFanartKey(keys.fanartKey);
-      void runScan(servers, keys.tmdbKey, keys.fanartKey, { forceFull: true });
+      void runScan(next, { forceFull: false, targetServerId: serverId });
     },
     [servers, runScan]
   );
 
   const removeServer = useCallback((id: string) => {
+    scanSeqRef.current++;
     setServers((prev) => prev.filter((s) => s.id !== id));
-    setItems((prev) => prev.filter((it) => it.files[0]?.serverID !== id));
+    setItems((prev) =>
+      prev.reduce<NASMediaItem[]>((acc, it) => {
+        const nextFiles = it.files.filter((f) => f.serverID !== id);
+        if (nextFiles.length === 0) return acc;
+        if (nextFiles.length === it.files.length) {
+          acc.push(it);
+          return acc;
+        }
+        const lastPlayedValid =
+          it.lastPlayedFileID && nextFiles.some((f) => f.id === it.lastPlayedFileID);
+        acc.push({
+          ...it,
+          files: nextFiles,
+          lastPlayedFileID: lastPlayedValid ? it.lastPlayedFileID : nextFiles[0]?.id
+        });
+        return acc;
+      }, [])
+    );
     setDirSnapshots((prev) => {
       const next: DirSnapshotMap = {};
       const prefix = `${id}|`;
@@ -268,121 +468,184 @@ const NASCinemaApp: React.FC<AppProps> = ({ launch }) => {
       }
       return next;
     });
+    setIsScanning(false);
   }, []);
+
+  const addDrive = useCallback(
+    (drive: ExternalDriveInfo) => {
+      saveOrUpdateServer({
+        id: `${Date.now()}`,
+        name: drive.name,
+        baseURL: drive.path,
+        username: "",
+        password: "",
+        scanSubdirs: true
+      });
+    },
+    [saveOrUpdateServer]
+  );
 
   useEffect(() => {
     return NativeBridge.onLocalFolderPicked((folder) => {
-      addServer(
-        { id: `${Date.now()}`, name: folder.name, baseURL: folder.path, username: "", password: "" },
-        { tmdbKey, fanartKey }
-      );
+      saveOrUpdateServer({
+        id: `${Date.now()}`,
+        name: folder.name,
+        baseURL: folder.path,
+        username: "",
+        password: "",
+        scanSubdirs: true
+      });
     });
-  }, [addServer, tmdbKey, fanartKey]);
+  }, [saveOrUpdateServer]);
 
-  // ---------- 播放 ----------
+  // ---------- 播放与进度 ----------
   const startPlayback = useCallback(
-    (media: NASMediaItem, file: NASVideoFile) => {
+    (media: NASMediaItem, file: NASVideoFile, explicitStartSec?: number) => {
       NativeBridge.sound("select");
-      setEpisodeItem(null);
-      const route: NasRoute = { key: `player-${media.id}-${file.id}`, kind: "player", media, file };
-      if (nav.current.kind === "player") nav.replace(route);
-      else nav.push(route);
-      setCues([]);
-      setTick(EMPTY_TICK);
-      const srv = servers.find((s) => s.id === file.serverID);
-      const auth = srv ? buildAuthHeader(srv) : undefined;
-      const rec = activeHistory[file.id];
-      const resumeSec =
-        rec && rec.pos > 5 && (rec.dur <= 0 || (rec.pos < rec.dur - 4 && rec.pos / rec.dur < 0.94))
-          ? rec.pos
-          : 0;
-      NativeBridge.player.open(file.remoteURL, auth, resumeSec);
-      if (file.subtitleURLs.length > 0) {
-        void fetchAndParseSubtitles(file.subtitleURLs[0], auth).then((c) => c.length > 0 && setCues(c));
-      }
+      const startSeconds =
+        explicitStartSec !== undefined
+          ? explicitStartSec
+          : computeResumeSeconds(file.id, activeHistory);
+      setPlaying({ media, file, startSeconds });
     },
-    [servers, activeHistory, nav]
+    [activeHistory]
   );
 
-  const exitPlayer = useCallback(() => {
-    NativeBridge.sound("back");
-    NativeBridge.player.stop();
-    nav.reset({ key: "library", kind: "library" });
-  }, [nav]);
+  const handlePlayerProgress = useCallback(
+    (fileId: string, currentTime: number, duration: number, ended?: boolean) => {
+      const nearEnd =
+        Boolean(ended) ||
+        (duration > 0 && (currentTime >= duration - 2 || currentTime / duration >= 0.96));
+      if (!ended && (duration <= 0 || currentTime <= 3)) return;
 
-  useEffect(() => {
-    return NativeBridge.onPlayerTick((t) => {
-      setTick(t);
-      if (t.isActive && t.duration > 0 && t.currentTime > 3 && playing) {
-        const nearEnd = t.currentTime >= t.duration - 2 || t.currentTime / t.duration >= 0.96;
-        setHistoryByProfile((prev) => {
-          const cur = prev[activeProfile.id] || {};
-          return {
-            ...prev,
-            [activeProfile.id]: {
-              ...cur,
-              [playing.file.id]: { pos: nearEnd ? 0 : t.currentTime, dur: t.duration }
+      setHistoryByProfile((prev) => {
+        const cur = prev[activeProfile.id] || {};
+        const prevRec = cur[fileId];
+        return {
+          ...prev,
+          [activeProfile.id]: {
+            ...cur,
+            [fileId]: {
+              pos: nearEnd ? 0 : currentTime,
+              dur: duration || prevRec?.dur || 0,
+              watched: nearEnd ? true : false,
+              updatedAt: Date.now()
             }
+          }
+        };
+      });
+    },
+    [activeProfile.id]
+  );
+
+  const toggleWatched = useCallback(
+    (media: NASMediaItem, watched: boolean) => {
+      setHistoryByProfile((prev) => {
+        const cur = { ...(prev[activeProfile.id] || {}) };
+        const now = Date.now();
+        for (const f of media.files) {
+          const old = cur[f.id];
+          cur[f.id] = {
+            pos: watched ? old?.dur || 0 : 0,
+            dur: old?.dur || 0,
+            watched,
+            updatedAt: now
           };
-        });
-      }
-    });
-  }, [playing, activeProfile.id]);
-
-  const videoSurfaceReady = !!playing;
-
-  useEffect(() => {
-    document.documentElement.classList.toggle("native-video-playing", videoSurfaceReady);
-    return () => document.documentElement.classList.remove("native-video-playing");
-  }, [videoSurfaceReady]);
-
-  const selectMedia = useCallback(
-    (item: NASMediaItem, preferResume = false) => {
-      if (item.kind === "tvSeries" && item.files.length > 1) {
-        const resume = preferResume && item.lastPlayedFileID ? item.files.find((f) => f.id === item.lastPlayedFileID) : null;
-        if (resume) startPlayback(item, resume);
-        else {
-          NativeBridge.sound("select");
-          setEpisodeItem(item);
         }
-      } else if (item.files[0]) {
-        startPlayback(item, item.files[0]);
+        return { ...prev, [activeProfile.id]: cur };
+      });
+      toast(watched ? "已标记为已观看" : "已标记为未观看");
+    },
+    [activeProfile.id, toast]
+  );
+
+  const applyManualMatch = useCallback((updatedItem: NASMediaItem) => {
+    setItems((prev) => prev.map((it) => (it.id === updatedItem.id ? updatedItem : it)));
+    setScrapeCache((prev) => ({
+      ...prev,
+      [updatedItem.id]: {
+        status: "hit",
+        updatedAt: Date.now(),
+        kind: updatedItem.kind,
+        title: updatedItem.title,
+        originalTitle: updatedItem.originalTitle,
+        year: updatedItem.year,
+        rating: updatedItem.rating,
+        overview: updatedItem.overview,
+        genres: updatedItem.genres,
+        posterURL: updatedItem.fallbackPosterURL || updatedItem.posterURL,
+        backdropURL: updatedItem.fallbackBackdropURL || updatedItem.backdropURL,
+        logoURL: updatedItem.fallbackLogoURL || updatedItem.logoURL,
+        tmdbID: updatedItem.tmdbID,
+        imdbID: updatedItem.imdbID,
+        runtimeMin: updatedItem.runtimeMin,
+        cast: updatedItem.cast,
+        episodesMeta: updatedItem.episodesMeta,
+        similarTmdbIDs: updatedItem.similarTmdbIDs,
+        manualMatch: true
+      }
+    }));
+    toast(`已更新匹配：${updatedItem.title}`);
+  }, [toast]);
+
+  const openDetail = useCallback(
+    (item: NASMediaItem) => {
+      NativeBridge.sound("select");
+      nav.push({
+        key: `detail-${item.id}-${Date.now()}`,
+        kind: "detail",
+        itemId: item.id,
+        snapshot: item
+      });
+    },
+    [nav]
+  );
+
+  const selectMediaResume = useCallback(
+    (item: NASMediaItem) => {
+      const targetFile =
+        (item.lastPlayedFileID && item.files.find((f) => f.id === item.lastPlayedFileID)) ||
+        item.files[0];
+      if (targetFile) {
+        startPlayback(item, targetFile);
       }
     },
     [startPlayback]
   );
 
-  // ---------- 遥控指令（NAS 专属） ----------
+  // ---------- 遥控指令 ----------
   const handleNasCommand = useCallback(
     (cmd: { type: string; action?: string; webdav?: NonNullable<AppProps["launch"]["command"]>["webdav"] }) => {
       if (cmd.type !== "nas") return false;
       if (cmd.action === "save_webdav" && cmd.webdav) {
-        addServer(
-          {
-            id: `${Date.now()}`,
-            name: cmd.webdav.name || "我的 NAS",
-            baseURL: cmd.webdav.baseURL,
-            username: cmd.webdav.username,
-            password: cmd.webdav.password,
-            selectedPaths: cmd.webdav.selectedPaths
-          },
-          {
-            tmdbKey: cmd.webdav.tmdbApiKey?.trim() || tmdbKey,
-            fanartKey: cmd.webdav.fanartApiKey?.trim() || fanartKey
-          }
-        );
-        toast("已从 iPhone 添加存储");
+        const nextTmdb = cmd.webdav.tmdbApiKey?.trim() || tmdbKey;
+        setTmdbKey(nextTmdb);
+        saveOrUpdateServer({
+          id: `${Date.now()}`,
+          name: cmd.webdav.name || "我的 NAS",
+          baseURL: cmd.webdav.baseURL,
+          username: cmd.webdav.username,
+          password: cmd.webdav.password,
+          selectedPaths: cmd.webdav.selectedPaths,
+          scanSubdirs: true
+        });
+        toast("已从手机端添加存储");
       } else if (cmd.action === "rescan") {
-        void runScan(servers, tmdbKey, fanartKey, { forceFull: false });
+        void runScan(servers, { forceFull: false });
       }
       return true;
     },
-    [addServer, runScan, servers, tmdbKey, fanartKey, toast]
+    [saveOrUpdateServer, runScan, servers, tmdbKey, toast]
   );
   useRemoteCommand(handleNasCommand);
 
-  // ---------- 启动参数（深链 / 遥控指令） ----------
+  // ---------- 启动参数 ----------
   useEffect(() => {
+    const tabFromRoute = resolveNasTabRoute(launch?.route);
+    if (tabFromRoute) {
+      setActiveTab(tabFromRoute);
+      setNavHidden(false);
+    }
     if (!hydrated || launchHandled.current) return;
     launchHandled.current = true;
     if (launch.command) handleNasCommand(launch.command);
@@ -392,17 +655,23 @@ const NASCinemaApp: React.FC<AppProps> = ({ launch }) => {
       const it = itemId
         ? enriched.find((i) => i.id === itemId)
         : q
-          ? enriched.find((i) => i.title.toLowerCase().includes(q) || i.originalTitle.toLowerCase().includes(q))
+          ? enriched.find(
+              (i) => i.title.toLowerCase().includes(q) || i.originalTitle.toLowerCase().includes(q)
+            )
           : undefined;
-      if (it) selectMedia(it, true);
+      if (it) selectMediaResume(it);
     }
-  }, [hydrated, launch, enriched, selectMedia, handleNasCommand]);
+  }, [hydrated, launch, enriched, selectMediaResume, handleNasCommand]);
 
-  // ---------- Cora AI 实时上下文与工具 ----------
+  // ---------- Cora AI 上下文与工具 ----------
   useAIContext({
-    screen: playing ? "player" : episodeItem ? "episode_sheet" : showSetup ? "setup" : "library",
-    profile: activeProfile.name,
-    isKidsMode: activeProfile.isKids,
+    screen: playing
+      ? "player"
+      : nav.current.kind === "detail"
+        ? "detail"
+        : editorState.open
+          ? "server_editor"
+          : activeTab,
     serverCount: servers.length,
     mediaCount: enriched.length,
     isScanning,
@@ -410,13 +679,7 @@ const NASCinemaApp: React.FC<AppProps> = ({ launch }) => {
     playing: playing
       ? {
           title: playing.media.title,
-          fileName: playing.file.fileName,
-          currentTime: Math.round(tick.currentTime),
-          duration: Math.round(tick.duration),
-          isPlaying: tick.isPlaying,
-          audioTracks: tick.audioTracks,
-          selectedAudioTrack: tick.selectedAudioTrack,
-          subtitlesEnabled
+          fileName: playing.file.fileName
         }
       : null,
     sampleTitles: enriched.slice(0, 20).map((i) => ({ id: i.id, title: i.title, kind: i.kind, year: i.year }))
@@ -447,95 +710,196 @@ const NASCinemaApp: React.FC<AppProps> = ({ launch }) => {
       enriched.find((i) => i.id === q) ||
       enriched.find((i) => i.title.toLowerCase() === lower) ||
       enriched.find((i) => i.title.toLowerCase().includes(lower) || i.originalTitle.toLowerCase().includes(lower));
-    if (!hit) return { ok: false, error: `当前档案下未找到「${q}」` };
-    selectMedia(hit, true);
+    if (!hit) return { ok: false, error: `未找到「${q}」` };
+    selectMediaResume(hit);
     return { ok: true, playing: hit.title };
   });
 
   useAIAction("rescan_library", () => {
-    void runScan(servers, tmdbKey, fanartKey, { forceFull: false });
+    void runScan(servers, { forceFull: false });
     return { ok: true, message: "已开始增量扫描片库" };
   });
 
   useAIAction("toggle_subtitles", () => {
-    setSubtitlesEnabled((v) => !v);
-    return { ok: true, subtitlesEnabled: !subtitlesEnabled };
+    const next = !settings.preferExternalSubtitles;
+    setSettings((s) => ({ ...s, preferExternalSubtitles: next }));
+    return { ok: true, preferExternalSubtitles: next };
   });
 
-  // ---------- 遥控器布局 ----------
+  // 播放中交由 <TVPlayerViewController /> 内部上报 nas.play
   useRemoteProfile(
-    playing
-      ? {
-          scene: "nas.play",
-          activeAppName: playing.media.title,
-          player: {
-            title: playing.media.title,
-            duration: tick.duration,
-            currentTime: Math.floor(tick.currentTime / 2) * 2,
-            paused: !tick.isPlaying,
-            subtitlesEnabled
-          },
-          webdavServers: servers
-        }
-      : { scene: "nas.browse", activeAppName: "NAS 影院", webdavServers: servers }
+    playing ? null : { scene: "nas.browse", activeAppName: "NAS 影院", webdavServers: servers }
   );
 
+  const handleScrollTopChange = useCallback(
+    (scrollTop: number) => {
+      setNavHidden(scrollTop > 40 * u);
+    },
+    [u]
+  );
+
+  const restoreNavbarAndTop = useCallback(() => {
+    setNavHidden(false);
+    setScrollTopSignal((s) => s + 1);
+  }, []);
+
+  const restoreNavbarAndFocus = useCallback(() => {
+    setNavHidden(false);
+    setScrollTopSignal((s) => s + 1);
+    setNavFocusSignal((s) => s + 1);
+  }, []);
+
+  const handleTabChange = useCallback((tab: NasTabId) => {
+    setActiveTab(tab);
+    setNavHidden(false);
+    setScrollTopSignal((s) => s + 1);
+  }, []);
+
+  const updateSettings = useCallback((patch: Partial<NASSettings>) => {
+    setSettings((prev) => ({ ...prev, ...patch }));
+  }, []);
+
   return (
-    <TVNavigationStack
-      stack={nav.stack}
-      onPop={() => {
-        if (playerBackRef.current?.()) return;
-        exitPlayer();
-      }}
-      renderScreen={(route) =>
-        route.kind === "player" ? (
-          <Player
-            media={route.media}
-            file={route.file}
-            tick={tick}
-            cues={cues}
-            subtitlesEnabled={subtitlesEnabled}
-            backHandlerRef={playerBackRef}
-            onToggleSubtitles={() => setSubtitlesEnabled((v) => !v)}
-            onPlayFile={(f) => startPlayback(route.media, f)}
-            onExit={exitPlayer}
-          />
-        ) : (
-          <>
-            <Library
-              items={enriched}
-              hasServers={servers.length > 0}
-              isScanning={isScanning}
-              scanProgress={scanProgress}
-              errorText={errorText}
-              isKidsMode={activeProfile.isKids}
-              onSelect={(it) => selectMedia(it, true)}
-              onRescan={() => void runScan(servers, tmdbKey, fanartKey, { forceFull: false })}
-              onOpenSetup={() => setShowSetup(true)}
-              overlayOpen={!!episodeItem || showSetup}
-            />
-            <EpisodeSheet
-              item={episodeItem}
-              history={activeHistory}
-              onClose={() => setEpisodeItem(null)}
-              onPlay={(f) => episodeItem && startPlayback(episodeItem, f)}
-            />
-            <SetupSheet
-              open={showSetup}
-              servers={servers}
-              tmdbKey={tmdbKey}
-              fanartKey={fanartKey}
-              onClose={() => setShowSetup(false)}
-              onSave={addServer}
-              onUpdateServerPaths={updateServerPaths}
-              onSaveKeys={saveKeysAndBackfill}
-              onForceRescrape={forceRescrape}
-              onRemove={removeServer}
-            />
-          </>
-        )
-      }
-    />
+    <>
+      <TVNavigationStack
+        stack={nav.stack}
+        onPop={() => nav.pop()}
+        renderScreen={(route) => {
+          if (route.kind === "detail") {
+            const liveItem = enriched.find((i) => i.id === route.itemId) || route.snapshot;
+            if (!liveItem) return null;
+            return (
+              <MediaDetail
+                item={liveItem}
+                allItems={enriched}
+                servers={servers}
+                history={activeHistory}
+                tmdbKey={tmdbKey}
+                settings={settings}
+                onPlayFile={(m, f, sec) => startPlayback(m, f, sec)}
+                onToggleWatched={toggleWatched}
+                onApplyManualMatch={applyManualMatch}
+                onOpenSimilar={(sim) => openDetail(sim)}
+                onBack={() => nav.pop()}
+              />
+            );
+          }
+
+          return (
+            <div className="nas-shell">
+              <CapsuleNavbar
+                activeTab={activeTab}
+                hidden={navHidden}
+                focusSignal={navFocusSignal}
+                isScanning={isScanning}
+                scanProgress={scanProgress}
+                onChangeTab={handleTabChange}
+                onFocusNavbar={restoreNavbarAndTop}
+              />
+
+              <NavbarBackRestorer
+                enabled={
+                  !playing &&
+                  !editorState.open &&
+                  navHidden &&
+                  nav.current.kind === "library" &&
+                  !(activeTab === "files" && filesCanGoUp)
+                }
+                onRestore={restoreNavbarAndFocus}
+              />
+
+              {(activeTab === "home" || activeTab === "movies" || activeTab === "series") && (
+                <Library
+                  activeTab={activeTab}
+                  items={enriched}
+                  servers={servers}
+                  settings={settings}
+                  hasServers={servers.length > 0}
+                  isScanning={isScanning}
+                  scanProgress={scanProgress}
+                  errorText={errorText}
+                  scrollTopSignal={scrollTopSignal}
+                  onScrollTopChange={handleScrollTopChange}
+                  onPlayResume={selectMediaResume}
+                  onOpenDetail={openDetail}
+                  onRescan={() => void runScan(servers, { forceFull: false })}
+                  onOpenAddWebdav={() => setEditorState({ open: true, editing: null })}
+                  onOpenSettings={() => handleTabChange("settings")}
+                />
+              )}
+
+              {activeTab === "files" && (
+                <FilesBrowser
+                  servers={servers}
+                  scrollTopSignal={scrollTopSignal}
+                  onScrollTopChange={handleScrollTopChange}
+                  onCanGoUpChange={setFilesCanGoUp}
+                  onPlayRawFile={(media, file) => startPlayback(media, file)}
+                  onOpenSettings={() => handleTabChange("settings")}
+                />
+              )}
+
+              {activeTab === "search" && (
+                <SearchScreen
+                  items={enriched}
+                  servers={servers}
+                  scrollTopSignal={scrollTopSignal}
+                  onScrollTopChange={handleScrollTopChange}
+                  onOpenDetail={openDetail}
+                />
+              )}
+
+              {activeTab === "settings" && (
+                <SettingsScreen
+                  servers={servers}
+                  tmdbKey={tmdbKey}
+                  settings={settings}
+                  isScanning={isScanning}
+                  scanProgress={scanProgress}
+                  scrollTopSignal={scrollTopSignal}
+                  onScrollTopChange={handleScrollTopChange}
+                  onAddWebdav={() => setEditorState({ open: true, editing: null })}
+                  onEditServer={(srv) => setEditorState({ open: true, editing: srv })}
+                  onAddDrive={addDrive}
+                  onUpdateServerPaths={updateServerPaths}
+                  onScanServer={(sid) => void runScan(servers, { forceFull: false, targetServerId: sid })}
+                  onRemoveServer={removeServer}
+                  onScanAll={() => void runScan(servers, { forceFull: false })}
+                  onClearAndRescrape={() => {
+                    setScrapeCache({});
+                    setDirSnapshots({});
+                    void runScan(servers, { forceFull: true });
+                  }}
+                  onUpdateTmdbKey={setTmdbKey}
+                  onUpdateSettings={updateSettings}
+                />
+              )}
+
+              <ServerEditorSheet
+                open={editorState.open}
+                editingServer={editorState.editing}
+                onClose={() => setEditorState({ open: false, editing: null })}
+                onSave={saveOrUpdateServer}
+              />
+            </div>
+          );
+        }}
+      />
+
+      {playing && (
+        <NasPlayerScreen
+          media={playing.media}
+          file={playing.file}
+          servers={servers}
+          history={activeHistory}
+          settings={settings}
+          startSeconds={playing.startSeconds}
+          onProgress={handlePlayerProgress}
+          onPlayFile={(f, sec) => startPlayback(playing.media, f, sec)}
+          onExit={() => setPlaying(null)}
+        />
+      )}
+    </>
   );
 };
 

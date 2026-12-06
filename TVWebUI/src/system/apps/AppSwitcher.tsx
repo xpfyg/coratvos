@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useLayoutEffect, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { ArrowUp, Cpu, Layers, Trash2, X } from "lucide-react";
 import { FocusGroup, FocusScope, Focusable } from "../focus/react";
@@ -57,12 +57,17 @@ export const AppSwitcher: React.FC = () => {
     };
   }, [switcherOpen, evictUnderMemoryPressure]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!switcherOpen) return;
-    return InputRouter.pushBackHandler(() => {
+    const offModal = InputRouter.pushModalOverlay("app-switcher");
+    const offBack = InputRouter.pushBackHandler(() => {
       setSwitcherOpen(false);
       return true;
     });
+    return () => {
+      offBack();
+      offModal();
+    };
   }, [switcherOpen, setSwitcherOpen]);
 
   const channelMap = new Map<string, HostChannelLifecycleInfo>();

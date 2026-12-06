@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { FocusScope, useFocusable } from "../focus/react";
 import { NativeBridge, type AIConfigSnapshot, type AIStreamEvent } from "../bridge/nativeBridge";
@@ -179,13 +179,21 @@ export const CoraAgentHUD: React.FC<{ open: boolean; onClose: () => void }> = ({
     });
   }, []);
 
-  useEffect(() => {
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  useLayoutEffect(() => {
     if (!open) return;
-    return InputRouter.pushBackHandler(() => {
-      onClose();
+    const offModal = InputRouter.pushModalOverlay("ai");
+    const offBack = InputRouter.pushBackHandler(() => {
+      onCloseRef.current();
       return true;
     });
-  }, [open, onClose]);
+    return () => {
+      offBack();
+      offModal();
+    };
+  }, [open]);
 
   const busy = phase === "thinking" || phase === "acting";
   const visible = open || phase !== "idle";

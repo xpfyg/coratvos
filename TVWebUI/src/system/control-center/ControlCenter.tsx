@@ -1,9 +1,9 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import {
-  Baby,
-  Check,
+  Cast,
   Disc3,
+  Headphones,
   Layers,
   LogOut,
   Moon,
@@ -19,22 +19,20 @@ import {
   Sliders,
   Smartphone,
   Sparkles,
-  User,
+  Speaker,
   Volume2,
   VolumeX
 } from "lucide-react";
 import { AudioSession, useAudioSession } from "../audio/AudioSession";
 import { useSystem } from "../apps/AppManager";
 import { NativeBridge, type SystemStatusSnapshot } from "../bridge/nativeBridge";
-import type { TVUserProfile } from "../bridge/types";
 import { Focusable, FocusGroup, FocusScope } from "../focus/react";
 import { QRCodeSVG } from "../home/QRCodeSVG";
 import { InputRouter } from "../input/InputRouter";
 import { ease, spring } from "../motion/tokens";
-import { PinPadSheet } from "../prefs/PinPadSheet";
-import { getActiveProfile, triggerScreensaverNow, useSystemPrefs } from "../prefs/systemPrefs";
+import { triggerScreensaverNow, useSystemPrefs } from "../prefs/systemPrefs";
 import { useI18n, type TranslationKey } from "../i18n";
-import { ProgressBar, Sheet, TVButton } from "../../sdk/components";
+import { ProgressBar, Sheet, TVButton, TVListRow } from "../../sdk/components";
 import "./control-center.css";
 
 function formatSec(sec: number): string {
@@ -47,9 +45,9 @@ function formatSec(sec: number): string {
 
 /**
  * Apple tvOS 风格控制中心浮层：
- * 收纳成员档案切换、正在播放（音乐全局播控卡片）、Cora AI、多任务、手机遥控配对、系统音量、屏保与设置入口。
+ * 收纳正在播放（音乐全局播控卡片）、Cora AI、多任务、手机遥控配对、系统音量、屏保与设置入口。
  */
-export const ControlCenter: React.FC = () => {
+export const ControlCenter: React.FC<{ castingActive?: boolean }> = ({ castingActive = false }) => {
   const {
     apps,
     controlCenterOpen,
@@ -63,21 +61,20 @@ export const ControlCenter: React.FC = () => {
     recentEntries,
     toast
   } = useSystem();
-  const [prefs, setPrefs] = useSystemPrefs();
-  const { t, localizeProfile } = useI18n();
+  const [prefs] = useSystemPrefs();
+  const { t } = useI18n();
   const audio = useAudioSession();
 
   const [now, setNow] = useState(() => new Date());
-  const [pickerOpen, setPickerOpen] = useState(false);
   const [pairOpen, setPairOpen] = useState(false);
-  const [pendingProfile, setPendingProfile] = useState<TVUserProfile | null>(null);
+  const [audioSheetOpen, setAudioSheetOpen] = useState(false);
   const [netStatus, setNetStatus] = useState<SystemStatusSnapshot | null>(null);
   const [volume, setVolume] = useState(50);
   const [muted, setMuted] = useState(false);
 
-  const fetchStatus = useCallback(async () => {
+  const fetchStatus = useCallback(async (refreshAudio = false) => {
     try {
-      const s = await NativeBridge.system.getStatus();
+      const s = await NativeBridge.system.getStatus(refreshAudio);
       setNetStatus(s);
       if (typeof s.volume === "number") setVolume(s.volume);
       if (typeof s.isMuted === "boolean") setMuted(s.isMuted);
@@ -87,12 +84,53 @@ export const ControlCenter: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    if (!controlCenterOpen && !pairOpen) return;
+    if (!controlCenterOpen && !pairOpen && !audioSheetOpen) return;
     setNow(new Date());
-    void fetchStatus();
+    void fetchStatus(controlCenterOpen || audioSheetOpen);
     const t = window.setInterval(() => setNow(new Date()), 10_000);
     return () => window.clearInterval(t);
-  }, [controlCenterOpen, pairOpen, fetchStatus]);
+  }, [controlCenterOpen, pairOpen, audioSheetOpen, fetchStatus]);
+
+  useEffect(() => {
+    return NativeBridge.onRemoteCommand((cmd) => {
+      if (cmd.type === "volume_hud") {
+        if (typeof cmd.volume === "number") setVolume(cmd.volume);
+        if (typeof cmd.isMuted === "boolean") setMuted(cmd.isMuted);
+      } else if (cmd.type === "home") {
+        setAudioSheetOpen(false);
+        setPairOpen(false);
+      } else if (cmd.type === "cast" && cmd.action === "open") {
+        setAudioSheetOpen(false);
+        setPairOpen(false);
+      }
+    });
+  }, []);
+
+  const prevCastingActiveRef = useRef(castingActive);
+  useLayoutEffect(() => {
+    const wasActive = prevCastingActiveRef.current;
+    prevCastingActiveRef.current = castingActive;
+    if (!wasActive && castingActive) {
+      setAudioSheetOpen(false);
+      setPairOpen(false);
+    }
+  }, [castingActive]);
+
+  const pairOpenRef = useRef(pairOpen);
+  pairOpenRef.current = pairOpen;
+  const audioSheetOpenRef = useRef(audioSheetOpen);
+  audioSheetOpenRef.current = audioSheetOpen;
+
+  useLayoutEffect(() => {
+    if (!audioSheetOpen && !pairOpen) return;
+    return InputRouter.pushCommandHandler((cmd) => {
+      if (cmd.type === "home" || (cmd.type === "cast" && cmd.action === "open")) {
+        setAudioSheetOpen(false);
+        setPairOpen(false);
+      }
+      return false;
+    });
+  }, [audioSheetOpen, pairOpen]);
 
   useEffect(() => {
     if (!pairOpen) return;
@@ -100,17 +138,20 @@ export const ControlCenter: React.FC = () => {
     return () => window.clearInterval(id);
   }, [pairOpen, fetchStatus]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    if (!controlCenterOpen && !pairOpen && !audioSheetOpen) return;
+    return InputRouter.pushModalOverlay(controlCenterOpen ? "control-center" : "sheet");
+  }, [controlCenterOpen, pairOpen, audioSheetOpen]);
+
+  useLayoutEffect(() => {
     if (!controlCenterOpen) return;
     return InputRouter.pushBackHandler(() => {
-      if (pendingProfile || pairOpen || pickerOpen) return false;
+      if (pairOpenRef.current || audioSheetOpenRef.current) return false;
       setControlCenterOpen(false);
       return true;
     });
-  }, [controlCenterOpen, pendingProfile, pairOpen, pickerOpen, setControlCenterOpen]);
+  }, [controlCenterOpen, setControlCenterOpen]);
 
-  const activeProfile = getActiveProfile(prefs);
-  const activeProfileName = localizeProfile(activeProfile);
   const rawHour = now.getHours();
   const displayHour = prefs.clock24h ? rawHour : rawHour % 12 || 12;
   const hh = String(displayHour).padStart(2, "0");
@@ -126,21 +167,6 @@ export const ControlCenter: React.FC = () => {
   const qrTarget = netStatus?.qrURL || netStatus?.serverURL || (typeof window !== "undefined" ? window.location.origin : "");
   const mdnsTarget = netStatus?.mdnsURL || "http://coraos.local:8765";
   const serverTarget = netStatus?.serverURL || (typeof window !== "undefined" ? window.location.origin : "");
-
-  const switchProfile = (target: TVUserProfile) => {
-    if (target.id === activeProfile.id) {
-      setPickerOpen(false);
-      return;
-    }
-    if (activeProfile.isKids && !target.isKids && prefs.pinCode) {
-      setPickerOpen(false);
-      setPendingProfile(target);
-      return;
-    }
-    setPrefs({ activeProfileId: target.id });
-    setPickerOpen(false);
-    toast(t("cc.switchedProfile", { name: localizeProfile(target) }));
-  };
 
   const adjustVolume = async (delta: number) => {
     try {
@@ -180,6 +206,25 @@ export const ControlCenter: React.FC = () => {
     audio.repeatMode === "one" ? t("cc.repeatOne") : audio.repeatMode === "shuffle" ? t("cc.repeatShuffle") : t("cc.repeatAll");
 
   const pct = audio.duration > 0 ? Math.min(1, Math.max(0, audio.currentTime / audio.duration)) : 0;
+  const audioDevices = netStatus?.audioDevices ?? [];
+  const activeAudioDev = audioDevices.find((d) => d.active) || audioDevices[0] || null;
+  const activeAudioName = activeAudioDev?.name || t("cc.audioOutputAuto");
+  const isHeadphoneLike = /airpods|headphone|earphone|buds|bluetooth|bt|sony wh|bose|beats|耳机/i.test(
+    `${activeAudioDev?.id || ""} ${activeAudioName}`
+  );
+  const isDlnaActive =
+    castingActive ||
+    netStatus?.dlna?.transportState === "PLAYING" ||
+    netStatus?.dlna?.transportState === "PAUSED_PLAYBACK";
+  const isAirplayMirroring = Boolean(netStatus?.airplay?.mirroring);
+
+  const audioOutputIcon = isHeadphoneLike ? (
+    <Headphones size="1em" />
+  ) : activeAudioDev?.isHdmi ? (
+    <Speaker size="1em" />
+  ) : (
+    <Volume2 size="1em" />
+  );
 
   return (
     <>
@@ -203,30 +248,9 @@ export const ControlCenter: React.FC = () => {
                 exit={{ opacity: 0, x: 28, scale: 0.97 }}
                 transition={spring.sheet}
               >
-                {/* Header: 成员档案 & 系统时钟 */}
+                {/* Header: 系统标题 & 系统时钟 */}
                 <div className="cc-head">
-                  <Focusable
-                    as="button"
-                    autoFocus={!audio.currentTrack}
-                    aiLabel={`${t("cc.switchProfile")} (${activeProfileName})`}
-                    aiRole="button"
-                    scroll="none"
-                    className="focusable cc-profile-chip"
-                    onSelect={() => {
-                      setControlCenterOpen(false);
-                      setPickerOpen(true);
-                    }}
-                  >
-                    <span className="cc-profile-dot" style={{ background: activeProfile.color }}>
-                      {activeProfile.isKids ? <Baby size="1em" /> : activeProfileName.slice(0, 1)}
-                    </span>
-                    <span className="cc-profile-meta">
-                      <span className="cc-profile-name">{activeProfileName}</span>
-                      <span className="cc-profile-sub">
-                        {activeProfile.isKids ? `${t("profile.kidsBadge")} · ${t("cc.switchProfile")}` : t("cc.switchProfile")}
-                      </span>
-                    </span>
-                  </Focusable>
+                  <div className="cc-head-title t-headline">{t("cc.title")}</div>
 
                   <div className="cc-clock-block">
                     <div className="cc-clock-big t-num">
@@ -352,6 +376,7 @@ export const ControlCenter: React.FC = () => {
                 <FocusGroup id="cc-bento" className="cc-bento">
                   <Focusable
                     as="button"
+                    autoFocus={!audio.currentTrack}
                     scroll="none"
                     className="focusable cc-tile is-accent"
                     aiLabel={t("cc.tileCoraTitle")}
@@ -438,6 +463,24 @@ export const ControlCenter: React.FC = () => {
                   </Focusable>
 
                   <Focusable
+                    id="cc-tile-audio-output"
+                    as="button"
+                    scroll="none"
+                    className="focusable cc-tile is-wide"
+                    aiLabel={`${t("cc.tileAudioOutputTitle")}: ${activeAudioName}`}
+                    onSelect={() => {
+                      setControlCenterOpen(false);
+                      setAudioSheetOpen(true);
+                    }}
+                  >
+                    <span className="cc-tile-icon">{audioOutputIcon}</span>
+                    <span className="cc-tile-meta">
+                      <span className="cc-tile-title">{t("cc.tileAudioOutputTitle")}</span>
+                      <span className="cc-tile-sub">{activeAudioName}</span>
+                    </span>
+                  </Focusable>
+
+                  <Focusable
                     as="button"
                     scroll="none"
                     className="focusable cc-tile"
@@ -453,6 +496,38 @@ export const ControlCenter: React.FC = () => {
                     <span className="cc-tile-meta">
                       <span className="cc-tile-title">{t("cc.tileScreensaverTitle")}</span>
                       <span className="cc-tile-sub">{t("cc.tileScreensaverSub")}</span>
+                    </span>
+                  </Focusable>
+
+                  <Focusable
+                    as="button"
+                    scroll="none"
+                    className={`focusable cc-tile ${isDlnaActive ? "is-accent" : ""}`}
+                    aiLabel={isDlnaActive ? t("casting.stopCast") : t("casting.ccTileTitle")}
+                    onSelect={() => {
+                      setControlCenterOpen(false);
+                      if (isDlnaActive) {
+                        void NativeBridge.casting.stopDlna();
+                        toast(t("casting.stopCast"));
+                      } else {
+                        launch("tv-settings", { params: { tab: "network" } });
+                      }
+                    }}
+                  >
+                    <span className="cc-tile-icon">
+                      <Cast size="1em" />
+                    </span>
+                    <span className="cc-tile-meta">
+                      <span className="cc-tile-title">
+                        {isDlnaActive ? t("casting.ccActiveTitle") : t("casting.ccTileTitle")}
+                      </span>
+                      <span className="cc-tile-sub">
+                        {isDlnaActive
+                          ? t("casting.ccActiveSub", { title: netStatus?.dlna?.title || t("casting.defaultTitle") })
+                          : isAirplayMirroring
+                            ? t("casting.mirroring", { name: netStatus?.airplay?.name || "CoraOS" })
+                            : t("casting.ccTileReady")}
+                      </span>
                     </span>
                   </Focusable>
 
@@ -566,55 +641,66 @@ export const ControlCenter: React.FC = () => {
           </div>
         </div>
       </Sheet>
-
-      {/* ==================== 家庭成员切换 Sheet ==================== */}
+      {/* ==================== 音频输出设备选择 Sheet ==================== */}
       <Sheet
-        id="profile-switcher"
-        open={pickerOpen}
-        onClose={() => setPickerOpen(false)}
-        title={t("cc.pickerTitle")}
-        subtitle={t("cc.pickerSub")}
+        id="cc-audio-output-sheet"
+        open={audioSheetOpen}
+        onClose={() => setAudioSheetOpen(false)}
+        title={t("cc.audioOutputTitle")}
+        subtitle={t("cc.audioOutputSub")}
       >
-        <FocusGroup id="profile-switcher-list" className="profile-switch-list">
-          {prefs.profiles.map((p, idx) => {
-            const pName = localizeProfile(p);
-            return (
-              <Focusable
-                key={p.id}
-                as="button"
-                autoFocus={p.id === activeProfile.id || idx === 0}
-                className="focusable profile-switch-row t-callout"
-                aiLabel={pName}
-                onSelect={() => switchProfile(p)}
-              >
-                <span className="profile-switch-left">
-                  <span className="profile-switch-avatar" style={{ background: p.color }}>
-                    {p.isKids ? <Baby size="1em" /> : <User size="1em" />}
-                  </span>
-                  <span>{pName}</span>
-                  {p.isKids && <span className="profile-kids-tag t-footnote">{t("profile.kidsBadge")}</span>}
-                </span>
-                {p.id === activeProfile.id && <Check size="1em" />}
-              </Focusable>
-            );
-          })}
+        <FocusGroup id="cc-audio-devices" className="cc-audio-sheet-list">
+          {audioDevices.length === 0 ? (
+            <div className="t-body t-secondary">{t("cc.audioOutputEmpty")}</div>
+          ) : (
+            audioDevices.map((dev, idx) => {
+              const devHeadphone = /airpods|headphone|earphone|buds|bluetooth|bt|sony wh|bose|beats|耳机/i.test(
+                `${dev.id} ${dev.name}`
+              );
+              return (
+                <TVListRow
+                  key={dev.id}
+                  autoFocus={dev.active || idx === 0}
+                  icon={
+                    devHeadphone ? (
+                      <Headphones size="1em" />
+                    ) : dev.isHdmi ? (
+                      <Speaker size="1em" />
+                    ) : (
+                      <Volume2 size="1em" />
+                    )
+                  }
+                  title={dev.name}
+                  subtitle={dev.isHdmi ? t("cc.audioOutputHdmi") : dev.driver || undefined}
+                  checked={dev.active}
+                  onSelect={async () => {
+                    try {
+                      await NativeBridge.system.selectAudioDevice(dev.id);
+                      await fetchStatus(true);
+                      toast(t("cc.audioOutputSwitched", { name: dev.name }));
+                    } finally {
+                      setAudioSheetOpen(false);
+                    }
+                  }}
+                />
+              );
+            })
+          )}
+          <div className="cc-audio-sheet-actions">
+            <TVButton
+              autoFocus={audioDevices.length === 0}
+              icon={<RefreshCw size="1em" />}
+              aiLabel={t("common.refresh")}
+              onSelect={() => void fetchStatus(true)}
+            >
+              {t("common.refresh")}
+            </TVButton>
+            <TVButton aiLabel={t("common.done")} onSelect={() => setAudioSheetOpen(false)}>
+              {t("common.done")}
+            </TVButton>
+          </div>
         </FocusGroup>
       </Sheet>
-
-      <PinPadSheet
-        id="profile-exit-kids-pin"
-        open={!!pendingProfile}
-        mode="verify"
-        expectedPin={prefs.pinCode}
-        onClose={() => setPendingProfile(null)}
-        onSuccess={() => {
-          if (pendingProfile) {
-            setPrefs({ activeProfileId: pendingProfile.id });
-            toast(t("cc.switchedProfile", { name: localizeProfile(pendingProfile) }));
-          }
-          setPendingProfile(null);
-        }}
-      />
     </>
   );
 };

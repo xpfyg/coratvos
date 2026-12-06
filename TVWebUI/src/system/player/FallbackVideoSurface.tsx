@@ -35,6 +35,12 @@ export const FallbackVideoSurface: React.FC = () => {
           if (v.paused) void v.play().catch(() => {});
           else v.pause();
           break;
+        case "play":
+          if (v && v.paused) void v.play().catch(() => {});
+          break;
+        case "pause":
+          if (v && !v.paused) v.pause();
+          break;
         case "seek":
           if (v && typeof dir.time === "number") {
             v.currentTime = Math.max(0, dir.time);

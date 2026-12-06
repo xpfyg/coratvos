@@ -7,7 +7,7 @@
   display: inline-flex;
   align-items: center;
   gap: calc(14 * var(--u));
-  padding: calc(8 * var(--u)) calc(18 * var(--u)) calc(8 * var(--u)) calc(10 * var(--u));
+  padding: calc(8 * var(--u)) calc(18 * var(--u));
   border-radius: var(--r-pill);
   color: var(--c-label-1);
   box-shadow: var(--glass-edge), var(--elev-rest);
@@ -20,18 +20,6 @@
   scale: var(--focus-scale-small);
   box-shadow: var(--elev-focus);
   text-shadow: none;
-}
-
-.cc-status-avatar {
-  width: calc(34 * var(--u));
-  height: calc(34 * var(--u));
-  border-radius: 50%;
-  display: grid;
-  place-items: center;
-  color: #ffffff;
-  font-size: calc(16 * var(--u));
-  font-weight: var(--fw-bold);
-  flex-shrink: 0;
 }
 
 .cc-status-music {
@@ -130,52 +118,8 @@
   gap: calc(16 * var(--u));
 }
 
-.cc-profile-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: calc(12 * var(--u));
-  padding: calc(10 * var(--u)) calc(18 * var(--u)) calc(10 * var(--u)) calc(12 * var(--u));
-  border-radius: var(--r-pill);
-  background: rgba(255, 255, 255, 0.09);
+.cc-head-title {
   color: var(--c-label-1);
-  box-shadow: var(--glass-edge);
-  transition: scale var(--dur-focus) var(--ease-spring), background-color 160ms var(--ease-out);
-}
-
-.cc-profile-chip.is-focused {
-  background: var(--c-focus);
-  color: var(--c-on-focus);
-  scale: 1.03;
-  box-shadow: var(--elev-focus);
-}
-
-.cc-profile-dot {
-  width: calc(36 * var(--u));
-  height: calc(36 * var(--u));
-  border-radius: 50%;
-  display: grid;
-  place-items: center;
-  color: #ffffff;
-  font-size: calc(17 * var(--u));
-  font-weight: var(--fw-bold);
-}
-
-.cc-profile-meta {
-  display: flex;
-  flex-direction: column;
-  text-align: left;
-  gap: calc(1 * var(--u));
-}
-
-.cc-profile-name {
-  font-size: calc(22 * var(--u));
-  font-weight: var(--fw-semibold);
-  line-height: 1.15;
-}
-
-.cc-profile-sub {
-  font-size: calc(16 * var(--u));
-  opacity: 0.66;
 }
 
 .cc-clock-block {
@@ -341,6 +285,22 @@
   transition: scale var(--dur-focus) var(--ease-spring), background-color 160ms var(--ease-out);
 }
 
+.cc-tile.is-wide {
+  grid-column: span 2;
+  min-height: calc(104 * var(--u));
+  flex-direction: row;
+  align-items: center;
+  gap: calc(16 * var(--u));
+}
+
+.cc-tile.is-wide .cc-tile-icon {
+  flex-shrink: 0;
+}
+
+.cc-tile.is-wide .cc-tile-meta {
+  min-width: 0;
+}
+
 .cc-tile.is-focused {
   background: var(--c-focus);
   color: var(--c-on-focus);
@@ -391,6 +351,21 @@
 .cc-footer {
   display: flex;
   justify-content: flex-end;
+  gap: calc(12 * var(--u));
+}
+
+.cc-audio-sheet-list {
+  display: flex;
+  flex-direction: column;
+  gap: calc(10 * var(--u));
+  padding-bottom: calc(16 * var(--u));
+}
+
+.cc-audio-sheet-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: calc(12 * var(--u));
+  margin-top: calc(12 * var(--u));
 }
 
 /* ==================== Screensaver Now Playing Plaque ==================== */

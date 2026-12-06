@@ -4,8 +4,44 @@ export interface NativeAudioTrack {
   codec?: string;
 }
 
+export interface NativeSubtitleOption {
+  url?: string;
+  path?: string;
+  title?: string;
+  lang?: string;
+  headers?: Record<string, string>;
+}
+
+export interface NativeAudioFilterOptions {
+  nightMode?: boolean;
+  dialogueEnhance?: boolean;
+}
+
+export interface OpenPlayerOptions {
+  url: string;
+  audioUrl?: string;
+  authHeader?: string;
+  headers?: Record<string, string>;
+  startSeconds?: number;
+  title?: string;
+  subtitles?: NativeSubtitleOption[];
+  subDelay?: number;
+  audioFilter?: NativeAudioFilterOptions;
+}
+
+export interface NativePlayerTrack {
+  id: number;
+  type: "audio" | "sub" | "video";
+  title?: string;
+  lang?: string;
+  codec?: string;
+  selected: boolean;
+  external?: boolean;
+}
+
 export interface NativePlayerTick {
   isActive: boolean;
+  url?: string;
   isPlaying: boolean;
   isBuffering: boolean;
   currentTime: number;
@@ -20,6 +56,16 @@ export interface NativePlayerTick {
   fallbackStreamURL?: string | null;
   audioOutputMode?: "passthrough" | "exclusive-pcm" | "pcm" | null;
   audioOutputSummary?: string | null;
+  paused?: boolean;
+  position?: number;
+  rate?: number;
+  buffering?: boolean;
+  title?: string | null;
+  tracks?: NativePlayerTrack[];
+  subtitleTracks?: NativePlayerTrack[];
+  selectedSubtitleTrack?: number | "no";
+  subDelay?: number;
+  audioFilter?: NativeAudioFilterOptions;
 }
 
 export type GamepadButtonName =
@@ -373,6 +419,12 @@ export type DynamicWallpaperStyle = "off" | "aurora-flow" | "cyber-prism" | "dee
 export type WallpaperTopShelfMode = "smart" | "shelf_priority" | "wallpaper_only";
 export type CustomWallpaperKind = "video" | "image";
 
+export interface HomeFolderRecord {
+  id: string;
+  name: string;
+  appIds: string[];
+}
+
 export interface TVSystemPrefs {
   language?: SystemLocaleSetting;
   overscanScale: number;
@@ -406,6 +458,10 @@ export interface TVSystemPrefs {
   uninstalledExternalAppIds?: string[];
   /** 主屏幕全部应用（系统 + 外部混合）统一顺序 */
   homeAppOrder?: string[];
+  /** 主屏幕应用文件夹列表 */
+  homeFolders?: HomeFolderRecord[];
+  /** 是否已完成首次开箱向导 */
+  oobeCompleted?: boolean;
   /** @deprecated 兼容旧版分离顺序，迁移至 homeAppOrder */
   dockAppOrder?: string[];
   /** @deprecated 兼容旧版分离顺序，迁移至 homeAppOrder */
@@ -422,6 +478,99 @@ export interface TVSystemPrefs {
   wallpaperTopShelfMode?: WallpaperTopShelfMode;
   /** 视频动态壁纸是否播放环境原声 */
   wallpaperSound?: boolean;
+  /** 本地 / NAS 4K 航拍屏保视频目录 */
+  aerialVideoDirs?: string[];
+  /** 是否开启内置 DLNA/UPnP 无线投屏接收 */
+  dlnaEnabled?: boolean;
+  /** 是否开启 UxPlay AirPlay 无线镜像与音频接收 */
+  airplayEnabled?: boolean;
+  /** 无线投屏设备显示名称 */
+  castingName?: string;
+}
+
+export interface AerialSceneItem {
+  id: string;
+  kicker: string;
+  title: string;
+  subtitle: string;
+  source: "builtin-cache" | "local-dir" | "remote";
+  url: string;
+  videoUrl: string;
+  mime: string;
+  ready: boolean;
+  cached: boolean;
+  sizeBytes: number;
+  durationHintSec?: number;
+}
+
+export interface AerialCacheStats {
+  cachedCount: number;
+  cachedBytes: number;
+  localCount: number;
+  maxCacheBytes: number;
+  diskFreeBytes: number | null;
+}
+
+export interface AerialPlaylistResponse {
+  ok: boolean;
+  memoryTier: "standard" | "compact";
+  networkOnline: boolean;
+  lowBandwidthHint: boolean;
+  cachingActive: boolean;
+  dirs: string[];
+  cachedCount: number;
+  items: AerialSceneItem[];
+  stats: AerialCacheStats;
+}
+
+export interface AirplayStatusInfo {
+  available: boolean;
+  running: boolean;
+  mirroring?: boolean;
+  enabled?: boolean;
+  name: string;
+  binaryPath?: string | null;
+  lastError?: string | null;
+}
+
+export interface DlnaStatusInfo {
+  running: boolean;
+  enabled?: boolean;
+  friendlyName: string;
+  udn?: string;
+  transportState?: "STOPPED" | "PLAYING" | "PAUSED_PLAYBACK" | "TRANSITIONING" | "NO_MEDIA_PRESENT";
+  currentUri?: string;
+  title?: string;
+  artist?: string;
+  posterUrl?: string;
+  positionSec?: number;
+  durationSec?: number;
+  sessionId?: string | null;
+}
+
+export interface NetworkQualityInfo {
+  online: boolean;
+  weakNetwork: boolean;
+  rttMs: number | null;
+}
+
+export interface AerialCacheSummary {
+  enabled: boolean;
+  memoryTier: "standard" | "compact";
+  caching: boolean;
+  cachedCount: number;
+  cachedBytes: number;
+  localCount: number;
+  lowBandwidthHint: boolean;
+  networkOnline: boolean;
+}
+
+export interface DlnaCastStatePayload {
+  sessionId?: string;
+  state: "PLAYING" | "PAUSED_PLAYBACK" | "STOPPED" | "TRANSITIONING";
+  position?: number;
+  duration?: number;
+  reason?: "user_back" | "ended" | "error";
 }
 
 export interface SystemStorageInfo {
@@ -473,12 +622,15 @@ export interface SystemStatusSnapshot {
   apHotspot?: ApHotspotInfo | null;
   osAdmin?: TvosOsAdminStatus | null;
   tvosMode: boolean;
+  memoryTier?: "standard" | "compact";
   connectedClients: number;
   players: ConnectedPlayerInfo[];
   mpvAvailable: boolean;
   mpvVersion: string | null;
   ffmpegAvailable: boolean;
+  hdrSupported?: boolean;
   hdrEnabled: boolean;
+  audioPassthroughSupported?: boolean;
   audioPassthrough: boolean;
   audioDevice?: string;
   passthroughDetail?: string;
@@ -510,6 +662,10 @@ export interface SystemStatusSnapshot {
   networkInfo?: NetworkDiagnosticsInfo;
   storage?: SystemStorageInfo;
   prefs?: Partial<TVSystemPrefs>;
+  airplay?: AirplayStatusInfo;
+  dlna?: DlnaStatusInfo;
+  networkQuality?: NetworkQualityInfo;
+  aerialCache?: AerialCacheSummary;
 }
 
 export interface HostChannelLifecycleInfo {
@@ -563,7 +719,7 @@ export interface CoraCloudPairSession {
 }
 
 export interface FallbackVideoDirective {
-  action: "open" | "togglePlay" | "seek" | "seekDelta" | "setRate" | "setHold2x" | "stop";
+  action: "open" | "togglePlay" | "play" | "pause" | "seek" | "seekDelta" | "setRate" | "setHold2x" | "stop";
   url?: string;
   startSeconds?: number;
   time?: number;
@@ -623,6 +779,9 @@ export interface RemoteCommand {
   key?: string;
   action?: string;
   value?: number;
+  volume?: number;
+  isMuted?: boolean;
+  passthrough?: boolean;
   dx?: number;
   dy?: number;
   sx?: number;
@@ -640,6 +799,13 @@ export interface RemoteCommand {
   stringValue?: string;
   channelId?: string;
   text?: string;
+  sessionId?: string;
+  title?: string;
+  subtitle?: string;
+  posterUrl?: string;
+  headers?: Record<string, string>;
+  startSeconds?: number;
+  position?: number;
   webdav?: {
     name: string;
     baseURL: string;

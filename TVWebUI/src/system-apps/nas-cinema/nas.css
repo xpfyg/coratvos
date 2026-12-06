@@ -1,17 +1,62 @@
 /* ==========================================================================
-   NAS 影院
+   NAS 影院 · Cinema Noir Glass
+   零硬编码 px；同屏 backdrop-filter <= 3；无线性位移动画
    ========================================================================== */
-.nas-library {
+.nas-shell,
+.nas-library,
+.nas-detail {
   position: absolute;
   inset: 0;
   overflow: hidden;
   background: var(--c-canvas);
 }
 
+/* ---------- 顶部居中悬浮胶囊导航栏 ---------- */
+.nas-capsule-wrap {
+  position: fixed;
+  z-index: 20;
+  top: calc(32 * var(--u));
+  left: 0;
+  right: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--s-1);
+  pointer-events: none;
+}
+.nas-capsule-wrap.is-hidden,
+.nas-capsule-wrap.is-hidden .nas-capsule-nav {
+  pointer-events: none;
+}
+.nas-capsule-nav {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-1);
+  padding: calc(8 * var(--u));
+  border-radius: var(--r-pill);
+  box-shadow: var(--elev-rest), var(--glass-edge);
+}
+.nas-nav-scan-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-1);
+  max-width: calc(760 * var(--u));
+  padding: calc(4 * var(--u)) var(--s-3);
+  border-radius: var(--r-pill);
+  background: rgba(16, 16, 20, 0.72);
+}
+
+/* ---------- 背景剧照与暗场渐隐 ---------- */
 .nas-backdrop-wrap {
   position: absolute;
   inset: 0;
   overflow: hidden;
+  pointer-events: none;
+}
+.nas-backdrop-motion {
+  position: absolute;
+  inset: 0;
 }
 .nas-backdrop {
   position: absolute;
@@ -42,54 +87,24 @@ html.cora-low-fx .nas-backdrop.is-poster {
     linear-gradient(180deg, rgba(5, 5, 7, 0.45) 0%, rgba(5, 5, 7, 0) 20%, rgba(5, 5, 7, 0.55) 52%, var(--c-canvas) 78%);
 }
 
-.nas-header {
-  position: absolute;
-  z-index: 3;
-  top: var(--safe-y);
-  left: var(--safe-x);
-  right: var(--safe-x);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-.nas-brand {
-  display: flex;
-  align-items: baseline;
-  gap: var(--s-2);
-}
-.nas-kids-pill {
-  padding: calc(4 * var(--u)) calc(14 * var(--u));
-  border-radius: var(--r-pill);
-  background: rgba(48, 209, 88, 0.22);
-  color: var(--c-positive);
-  font-weight: var(--fw-semibold);
-}
-.nas-scan-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--s-1);
-  color: var(--c-label-2);
-  margin-left: var(--s-2);
-}
-.nas-toolbar {
-  display: flex;
-  gap: var(--s-2);
-}
-
+/* ---------- Spotlight 焦点详情区 ---------- */
 .nas-spotlight {
   position: absolute;
   z-index: 2;
   left: var(--safe-x);
-  top: calc(150 * var(--u));
+  top: calc(136 * var(--u));
   width: calc(980 * var(--u));
   height: calc(300 * var(--u));
   display: flex;
   align-items: flex-end;
+  pointer-events: none;
 }
 .nas-spot-inner {
   display: flex;
   flex-direction: column;
   gap: var(--s-2);
+  pointer-events: auto;
+  cursor: pointer;
 }
 .nas-meta {
   display: flex;
@@ -134,17 +149,400 @@ html.cora-low-fx .nas-backdrop.is-poster {
   z-index: 2;
   left: 0;
   right: 0;
-  top: calc(500 * var(--u));
+  top: calc(476 * var(--u));
   bottom: 0;
 }
 .nas-rows .tv-shelf + .tv-shelf {
   margin-top: calc(-8 * var(--u));
 }
 .nas-rows-tail {
-  height: calc(240 * var(--u));
+  height: calc(200 * var(--u));
 }
 
-/* ---------- 居中状态 ---------- */
+/* ---------- 独立标签全屏滚动页（电影 / 剧集 / 文件 / 搜索 / 设置） ---------- */
+.nas-page-scroll {
+  position: absolute;
+  inset: 0;
+  padding-top: calc(128 * var(--u));
+}
+.nas-grid-head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s-2);
+  padding: 0 var(--safe-x) var(--s-3);
+}
+.nas-grid-head h1 {
+  margin: 0;
+}
+.nas-grid-pad {
+  padding: var(--s-2) var(--safe-x) var(--s-6);
+}
+.nas-empty-sub {
+  padding: var(--s-10) var(--safe-x);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+}
+
+/* ---------- 全画幅沉浸详情页 (MediaDetail) ---------- */
+.nas-detail-scrim {
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(90deg, rgba(5, 5, 7, 0.94) 0%, rgba(5, 5, 7, 0.66) 46%, rgba(5, 5, 7, 0.16) 85%),
+    linear-gradient(180deg, rgba(5, 5, 7, 0.35) 0%, rgba(5, 5, 7, 0.25) 35%, rgba(5, 5, 7, 0.88) 65%, var(--c-canvas) 82%);
+}
+.nas-detail-scroll {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  padding-top: var(--safe-y);
+}
+.nas-detail-top-bar {
+  padding: 0 var(--safe-x) var(--s-4);
+}
+.nas-detail-hero {
+  padding: calc(40 * var(--u)) var(--safe-x) var(--s-6);
+  max-width: calc(1180 * var(--u));
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+}
+.nas-detail-logo {
+  display: block;
+  max-height: calc(156 * var(--u));
+  max-width: calc(640 * var(--u));
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  object-position: left bottom;
+  filter: drop-shadow(0 calc(8 * var(--u)) calc(28 * var(--u)) rgba(0, 0, 0, 0.72));
+}
+.nas-detail-title {
+  margin: 0;
+  text-shadow: 0 calc(4 * var(--u)) calc(30 * var(--u)) rgba(0, 0, 0, 0.55);
+}
+.nas-source-pill {
+  padding: calc(2 * var(--u)) calc(12 * var(--u));
+  border-radius: var(--r-pill);
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--c-label-2);
+  font-size: var(--fs-footnote);
+}
+.nas-detail-overview {
+  margin: 0;
+  color: var(--c-label-2);
+  line-height: 1.5;
+  max-width: calc(960 * var(--u));
+}
+.nas-detail-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+  padding-top: var(--s-2);
+}
+.nas-detail-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+  padding-top: var(--s-5);
+}
+.nas-detail-section > h2,
+.nas-detail-section-head {
+  padding: 0 var(--safe-x);
+}
+.nas-detail-section h2 {
+  margin: 0;
+}
+.nas-detail-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-4);
+}
+.nas-season-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+}
+
+/* 剧集 16:9 横向单集卡片 */
+.nas-ep-rail {
+  display: flex;
+  gap: var(--s-4);
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: var(--s-2) var(--safe-x) var(--s-4);
+  scroll-padding: 0 var(--safe-x);
+}
+.nas-ep-card {
+  flex: 0 0 calc(440 * var(--u));
+  width: calc(440 * var(--u));
+  overflow: hidden;
+}
+.nas-ep-thumb {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  background: #14151b;
+  overflow: hidden;
+}
+.nas-ep-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.nas-ep-thumb-fallback {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  place-items: center;
+  color: var(--c-label-2);
+}
+.nas-ep-badge {
+  position: absolute;
+  left: var(--s-2);
+  top: var(--s-2);
+  padding: calc(2 * var(--u)) calc(10 * var(--u));
+  border-radius: calc(8 * var(--u));
+  background: rgba(8, 10, 16, 0.8);
+  color: var(--c-label-1);
+  font-weight: var(--fw-semibold);
+}
+.nas-ep-watched {
+  position: absolute;
+  right: var(--s-2);
+  top: var(--s-2);
+  display: inline-flex;
+  align-items: center;
+  gap: calc(4 * var(--u));
+  padding: calc(2 * var(--u)) calc(10 * var(--u));
+  border-radius: var(--r-pill);
+  background: rgba(48, 209, 88, 0.85);
+  color: #050507;
+  font-weight: var(--fw-bold);
+}
+.nas-ep-progress {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: calc(6 * var(--u));
+  background: rgba(255, 255, 255, 0.25);
+}
+.nas-ep-progress > div {
+  height: 100%;
+  background: var(--c-focus);
+}
+.nas-ep-body {
+  padding: var(--s-2) var(--s-3) var(--s-3);
+  display: flex;
+  flex-direction: column;
+  gap: calc(6 * var(--u));
+}
+
+/* 演职员圆形头像轨 */
+.nas-cast-rail {
+  display: flex;
+  gap: var(--s-4);
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: var(--s-2) var(--safe-x) var(--s-4);
+  scroll-padding: 0 var(--safe-x);
+}
+.nas-cast-card {
+  flex: 0 0 calc(168 * var(--u));
+  width: calc(168 * var(--u));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: calc(8 * var(--u));
+  background: transparent;
+  color: var(--c-label-1);
+  border-radius: var(--r-card);
+  padding: var(--s-2) var(--s-1);
+  transition: scale var(--dur-focus) var(--ease-spring), background-color var(--dur-focus) var(--ease-out);
+}
+.nas-cast-card.is-focused {
+  background: var(--c-focus);
+  color: var(--c-on-focus);
+  scale: var(--focus-scale-small);
+  box-shadow: var(--elev-focus);
+}
+.nas-cast-card.is-focused .nas-cast-role {
+  color: rgba(11, 11, 15, 0.7);
+}
+.nas-cast-avatar {
+  width: calc(128 * var(--u));
+  height: calc(128 * var(--u));
+  border-radius: 50%;
+  overflow: hidden;
+  background: #1a1b22;
+  display: grid;
+  place-items: center;
+  box-shadow: var(--elev-rest);
+}
+.nas-cast-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.nas-cast-name,
+.nas-cast-role {
+  width: 100%;
+}
+
+/* 多版本 & 手动匹配 Sheet */
+.nas-version-list,
+.nas-match-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  padding: var(--s-3) var(--s-8) var(--s-6);
+}
+.nas-version-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-3);
+}
+.nas-version-info {
+  min-width: 0;
+  flex: 1;
+}
+.nas-match-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+}
+.nas-match-card {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+}
+.nas-match-poster {
+  width: calc(92 * var(--u));
+  height: calc(138 * var(--u));
+  border-radius: calc(10 * var(--u));
+  object-fit: cover;
+  flex-shrink: 0;
+}
+.nas-match-info {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: calc(6 * var(--u));
+}
+
+/* ---------- 文件直览 (FilesBrowser) ---------- */
+.nas-files-head {
+  padding: 0 var(--safe-x) var(--s-3);
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--s-4);
+}
+.nas-files-head h1 {
+  margin: 0;
+}
+.nas-files-bar {
+  margin: 0 var(--safe-x) var(--s-3);
+  padding: var(--s-2) var(--s-3);
+  border-radius: var(--r-card);
+  background: rgba(255, 255, 255, 0.05);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-3);
+}
+.nas-files-crumb {
+  min-width: 0;
+  flex: 1;
+}
+.nas-files-list {
+  padding: 0 var(--safe-x);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+}
+.nas-file-row {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+}
+.nas-file-icon {
+  flex-shrink: 0;
+  opacity: 0.78;
+}
+.nas-file-name {
+  flex: 1;
+  min-width: 0;
+}
+.nas-file-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: calc(4 * var(--u));
+}
+.nas-file-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+}
+.nas-sub-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(4 * var(--u));
+  color: var(--c-positive);
+}
+
+/* ---------- 搜索 (SearchScreen) ---------- */
+.nas-search-head {
+  padding: 0 var(--safe-x) var(--s-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+}
+.nas-search-input-wrap {
+  max-width: calc(960 * var(--u));
+}
+.nas-search-filters-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-3);
+}
+
+/* ---------- 设置 (SettingsScreen) ---------- */
+.nas-settings-container {
+  padding: 0 var(--safe-x);
+  max-width: calc(1440 * var(--u));
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-5);
+}
+.nas-settings-container h1 {
+  margin: 0;
+}
+.nas-settings-server-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  padding: var(--s-2);
+}
+.nas-mirror-presets {
+  display: flex;
+  gap: var(--s-2);
+  padding: var(--s-2) var(--s-3);
+}
+
+/* ---------- 居中状态与欢迎页 ---------- */
 .nas-center {
   position: absolute;
   inset: 0;
@@ -187,7 +585,7 @@ html.cora-low-fx .nas-backdrop.is-poster {
   border-radius: 50%;
   border: calc(5 * var(--u)) solid rgba(255, 255, 255, 0.18);
   border-top-color: var(--c-label-1);
-  animation: nas-spin 0.9s linear infinite;
+  animation: nas-spin 0.9s var(--ease-inout) infinite;
 }
 .nas-spinner.is-small {
   width: calc(22 * var(--u));
@@ -200,22 +598,36 @@ html.cora-low-fx .nas-backdrop.is-poster {
   }
 }
 
-/* ---------- 选集 ---------- */
-.nas-episode-grid-pad {
-  padding: var(--s-5) var(--s-8) var(--s-8);
-}
-
-/* ---------- 设置 ---------- */
+/* ---------- WebDAV 添加/编辑弹窗 & 局域网探测 ---------- */
 .nas-setup {
   display: flex;
   flex-direction: column;
-  gap: var(--s-4);
-  padding: var(--s-4) var(--s-8) var(--s-2);
+  gap: var(--s-3);
+  padding: var(--s-4) var(--s-8) var(--s-4);
 }
-.nas-server-list {
+.nas-discover-box {
   display: flex;
   flex-direction: column;
   gap: var(--s-2);
+  padding: var(--s-2) var(--s-3);
+  border-radius: var(--r-card);
+  background: rgba(255, 255, 255, 0.05);
+}
+.nas-discover-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-2);
+}
+.nas-discover-label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-1);
+}
+.nas-editor-toggle-wrap {
+  border-radius: var(--r-card);
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.05);
 }
 .nas-server-row {
   display: flex;
@@ -244,6 +656,9 @@ html.cora-low-fx .nas-backdrop.is-poster {
   padding: var(--s-2) var(--s-3);
   border-radius: var(--r-control);
   background: rgba(255, 255, 255, 0.05);
+}
+.nas-spacer {
+  flex: 1;
 }
 
 /* ---------- 目录选择器 ---------- */
@@ -293,7 +708,7 @@ html.cora-low-fx .nas-backdrop.is-poster {
   align-items: center;
   justify-content: center;
   gap: var(--s-2);
-  height: calc(280 * var(--u));
+  height: calc(220 * var(--u));
 }
 .nas-folder-list {
   display: flex;
@@ -347,162 +762,37 @@ html.cora-low-fx .nas-backdrop.is-poster {
   gap: var(--s-2);
 }
 
-/* ---------- 播放器 ---------- */
-.nas-player {
-  position: absolute;
-  inset: 0;
-  background: #000;
-}
-html.native-video-playing .nas-player {
-  background: transparent;
-}
-.player-top {
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  padding: var(--safe-y) var(--safe-x) var(--s-12);
-  background: linear-gradient(180deg, rgba(0, 0, 0, 0.6), transparent);
-  display: flex;
-  flex-direction: column;
-  gap: calc(6 * var(--u));
-}
-.player-pill {
-  position: absolute;
-  top: var(--s-5);
-  left: 50%;
-  translate: -50% 0;
-  padding: var(--s-1) var(--s-4);
-  border-radius: var(--r-pill);
-  font-weight: var(--fw-semibold);
-}
-.player-flash {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  width: calc(150 * var(--u));
-  height: calc(150 * var(--u));
-  margin: calc(-75 * var(--u)) 0 0 calc(-75 * var(--u));
-  border-radius: 50%;
-  display: grid;
-  place-items: center;
-}
-.player-flash svg {
-  width: 40%;
-  height: 40%;
-}
-.player-seek {
-  position: absolute;
-  top: 50%;
-  right: calc(240 * var(--u));
-  translate: 0 -50%;
-  font-weight: var(--fw-bold);
-  text-shadow: 0 calc(2 * var(--u)) calc(20 * var(--u)) rgba(0, 0, 0, 0.6);
-}
-.player-seek.is-back {
-  right: auto;
-  left: calc(240 * var(--u));
-}
-.player-buffering {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  margin: calc(-28 * var(--u)) 0 0 calc(-28 * var(--u));
-}
-.player-error {
-  position: absolute;
-  left: 50%;
-  top: 40%;
-  translate: -50% 0;
-  padding: var(--s-3) var(--s-5);
-  border-radius: var(--r-card);
-  color: var(--c-warning);
-}
-.player-subtitle {
+/* ---------- 播放器扩展字幕与 OpenSubtitles 面板 ---------- */
+.nas-player-sub-overlay {
   position: absolute;
   left: 10%;
   right: 10%;
-  bottom: calc(80 * var(--u));
+  bottom: calc(110 * var(--u));
   text-align: center;
+  pointer-events: none;
   font-size: calc(44 * var(--u) * var(--sub-scale, 1));
   font-weight: var(--fw-semibold);
   line-height: 1.35;
   white-space: pre-line;
+  color: var(--c-label-1);
   text-shadow:
     0 0 calc(4 * var(--u)) rgba(0, 0, 0, 0.9),
     0 calc(2 * var(--u)) calc(10 * var(--u)) rgba(0, 0, 0, 0.8);
 }
-.player-bottom {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  padding: var(--s-12) var(--safe-x) var(--s-8);
-  background: linear-gradient(0deg, rgba(0, 0, 0, 0.72), transparent);
+.nas-sub-search {
   display: flex;
   flex-direction: column;
   gap: var(--s-2);
+  padding-top: var(--s-2);
+  border-top: calc(1 * var(--u)) solid var(--c-hairline);
 }
-.player-track {
-  position: relative;
-  height: calc(10 * var(--u));
-  border-radius: var(--r-pill);
-  background: rgba(255, 255, 255, 0.25);
-  cursor: pointer;
-}
-.player-track-fill {
-  position: absolute;
-  inset: 0 auto 0 0;
-  border-radius: inherit;
-  background: var(--c-label-1);
-  transition: width 0.25s linear;
-}
-.player-track-knob {
-  position: absolute;
-  top: 50%;
-  width: calc(22 * var(--u));
-  height: calc(22 * var(--u));
-  margin: calc(-11 * var(--u)) 0 0 calc(-11 * var(--u));
-  border-radius: 50%;
-  background: #fff;
-  box-shadow: 0 calc(2 * var(--u)) calc(10 * var(--u)) rgba(0, 0, 0, 0.4);
-  transition: left 0.25s linear;
-}
-.player-times {
-  display: flex;
-  justify-content: space-between;
-  color: var(--c-label-1);
-}
-.player-hint {
-  font-size: var(--fs-footnote);
-}
-.player-panel {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  padding: var(--s-5) var(--safe-x) var(--s-6);
-  border-radius: var(--r-sheet) var(--r-sheet) 0 0;
-  display: flex;
-  flex-direction: column;
-  gap: var(--s-3);
-}
-.panel-row {
-  display: flex;
+.nas-sub-status {
+  display: inline-flex;
   align-items: center;
-  gap: var(--s-4);
+  gap: var(--s-1);
 }
-.panel-row-title {
-  width: calc(110 * var(--u));
-  flex: 0 0 auto;
-}
-.panel-row-items {
+.nas-sub-results {
   display: flex;
-  gap: var(--s-2);
-  padding: calc(6 * var(--u)) 0;
-}
-.panel-row-items.is-scroll {
-  overflow-x: auto;
-  padding: calc(10 * var(--u)) calc(12 * var(--u));
-  margin: 0 calc(-12 * var(--u));
+  flex-direction: column;
+  gap: var(--s-1);
 }

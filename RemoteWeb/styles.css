@@ -1399,3 +1399,44 @@ html, body {
   color: var(--text-muted);
   line-height: 1.5;
 }
+
+.oobe-open-btn {
+  width: 100%;
+  margin-top: 8px;
+}
+
+.oobe-remote-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  max-height: 68vh;
+  overflow-y: auto;
+}
+
+.oobe-remote-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.oobe-remote-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.oobe-wifi-results {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.oobe-remote-status {
+  color: var(--text-muted);
+  font-size: 12px;
+}

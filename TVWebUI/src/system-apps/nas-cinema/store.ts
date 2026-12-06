@@ -1,8 +1,11 @@
 import { NativeBridge } from "@cora/sdk";
-import { DEFAULT_FANART_API_KEY, DEFAULT_TMDB_API_KEY } from "./services/tmdbScraper";
+import { DEFAULT_TMDB_API_KEY, DEFAULT_TMDB_BASE_URL } from "./services/tmdbScraper";
 import type {
   DirSnapshotMap,
   NASMediaItem,
+  NASSettings,
+  NASSortBy,
+  NASSortOrder,
   ScrapeCacheMap,
   WatchHistory,
   WebDAVServerConfig
@@ -11,17 +14,33 @@ import type {
 export const STORAGE_KEY = "coraos_react_nas_store_v1";
 const LEGACY_STORAGE_KEY = "mactv_react_nas_store_v1";
 
-const ARTWORK_CACHE_HOSTS = new Set(["image.tmdb.org", "assets.fanart.tv"]);
+const ARTWORK_CACHE_HOSTS = new Set(["image.tmdb.org"]);
+
+export const DEFAULT_NAS_SETTINGS: NASSettings = {
+  autoScanOnLaunch: true,
+  preferLocalNfo: true,
+  metadataLanguage: "auto",
+  tmdbBaseURL: DEFAULT_TMDB_BASE_URL,
+  autoPlayNextEpisode: true,
+  preferExternalSubtitles: true,
+  subtitleScale: 1,
+  subtitleDelayDefaultSec: 0,
+  openSubtitlesKey: "",
+  sortBy: "recent",
+  sortOrder: "desc"
+};
 
 export interface NASStore {
   tmdbKey: string;
-  fanartKey: string;
+  /** 兼容历史数据结构字段（已废弃，不再读取或展示） */
+  fanartKey?: string;
   servers: WebDAVServerConfig[];
   items: NASMediaItem[];
   watchHistory: WatchHistory;
   watchHistoryByProfile: Record<string, WatchHistory>;
   scrapeCache: ScrapeCacheMap;
   dirSnapshots: DirSnapshotMap;
+  settings: NASSettings;
 }
 
 const KIDS_SAFE_GENRES = new Set([
@@ -35,8 +54,17 @@ function normalizeHistory(raw: unknown): WatchHistory {
   const out: WatchHistory = {};
   if (!raw || typeof raw !== "object") return out;
   for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
-    if (typeof v === "number") out[k] = { pos: v, dur: 0 };
-    else if (v && typeof v === "object" && "pos" in v) out[k] = v as { pos: number; dur: number };
+    if (typeof v === "number") {
+      out[k] = { pos: v, dur: 0 };
+    } else if (v && typeof v === "object" && "pos" in v) {
+      const obj = v as { pos: unknown; dur?: unknown; watched?: unknown; updatedAt?: unknown };
+      out[k] = {
+        pos: Number(obj.pos) || 0,
+        dur: Number(obj.dur) || 0,
+        watched: typeof obj.watched === "boolean" ? obj.watched : undefined,
+        updatedAt: typeof obj.updatedAt === "number" ? obj.updatedAt : undefined
+      };
+    }
   }
   return out;
 }
@@ -54,13 +82,63 @@ function normalizeHistoryByProfile(raw: unknown, fallbackDefault: WatchHistory):
   return out;
 }
 
+function normalizeSettings(raw: unknown): NASSettings {
+  const r = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+  const sortBy = r.sortBy === "rating" || r.sortBy === "year" || r.sortBy === "title" || r.sortBy === "recent"
+    ? r.sortBy
+    : DEFAULT_NAS_SETTINGS.sortBy;
+  const sortOrder = r.sortOrder === "asc" || r.sortOrder === "desc" ? r.sortOrder : DEFAULT_NAS_SETTINGS.sortOrder;
+  const metadataLanguage =
+    r.metadataLanguage === "auto" ||
+    r.metadataLanguage === "zh-CN" ||
+    r.metadataLanguage === "zh-TW" ||
+    r.metadataLanguage === "en-US" ||
+    r.metadataLanguage === "ja-JP"
+      ? r.metadataLanguage
+      : DEFAULT_NAS_SETTINGS.metadataLanguage;
+  const scaleNum = Number(r.subtitleScale);
+  const delayNum = Number(r.subtitleDelayDefaultSec);
+
+  return {
+    autoScanOnLaunch: typeof r.autoScanOnLaunch === "boolean" ? r.autoScanOnLaunch : DEFAULT_NAS_SETTINGS.autoScanOnLaunch,
+    preferLocalNfo: typeof r.preferLocalNfo === "boolean" ? r.preferLocalNfo : DEFAULT_NAS_SETTINGS.preferLocalNfo,
+    metadataLanguage,
+    tmdbBaseURL: typeof r.tmdbBaseURL === "string" && r.tmdbBaseURL.trim()
+      ? r.tmdbBaseURL.trim().replace(/\/+$/, "")
+      : DEFAULT_NAS_SETTINGS.tmdbBaseURL,
+    autoPlayNextEpisode:
+      typeof r.autoPlayNextEpisode === "boolean"
+        ? r.autoPlayNextEpisode
+        : DEFAULT_NAS_SETTINGS.autoPlayNextEpisode,
+    preferExternalSubtitles:
+      typeof r.preferExternalSubtitles === "boolean"
+        ? r.preferExternalSubtitles
+        : DEFAULT_NAS_SETTINGS.preferExternalSubtitles,
+    subtitleScale: Number.isFinite(scaleNum) && scaleNum >= 0.7 && scaleNum <= 1.6 ? scaleNum : DEFAULT_NAS_SETTINGS.subtitleScale,
+    subtitleDelayDefaultSec: Number.isFinite(delayNum) && Math.abs(delayNum) <= 30 ? delayNum : DEFAULT_NAS_SETTINGS.subtitleDelayDefaultSec,
+    openSubtitlesKey: typeof r.openSubtitlesKey === "string" ? r.openSubtitlesKey : DEFAULT_NAS_SETTINGS.openSubtitlesKey,
+    sortBy,
+    sortOrder
+  };
+}
+
+function normalizeServers(raw: unknown): WebDAVServerConfig[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((s): s is WebDAVServerConfig => Boolean(s && typeof s === "object" && "baseURL" in s))
+    .map((s) => ({
+      ...s,
+      scanSubdirs: s.scanSubdirs !== false
+    }));
+}
+
 function normalize(raw: Record<string, unknown> | null | undefined): NASStore {
   const r = raw || {};
   const watchHistory = normalizeHistory(r.watchHistory);
   return {
     tmdbKey: (r.tmdbKey as string) || (r.tmdbApiKey as string) || DEFAULT_TMDB_API_KEY,
-    fanartKey: (r.fanartKey as string) || (r.fanartApiKey as string) || DEFAULT_FANART_API_KEY,
-    servers: Array.isArray(r.servers) ? (r.servers as WebDAVServerConfig[]) : [],
+    fanartKey: typeof r.fanartKey === "string" ? r.fanartKey : "",
+    servers: normalizeServers(r.servers),
     items: Array.isArray(r.items) ? (r.items as NASMediaItem[]) : [],
     watchHistory,
     watchHistoryByProfile: normalizeHistoryByProfile(r.watchHistoryByProfile, watchHistory),
@@ -71,7 +149,8 @@ function normalize(raw: Record<string, unknown> | null | undefined): NASStore {
     dirSnapshots:
       r.dirSnapshots && typeof r.dirSnapshots === "object" && !Array.isArray(r.dirSnapshots)
         ? (r.dirSnapshots as DirSnapshotMap)
-        : {}
+        : {},
+    settings: normalizeSettings(r.settings)
   };
 }
 
@@ -114,7 +193,7 @@ export async function loadStore(): Promise<NASStore> {
 }
 
 export function saveStore(s: NASStore) {
-  const payload = { ...s, tmdbApiKey: s.tmdbKey, fanartApiKey: s.fanartKey };
+  const payload = { ...s, tmdbApiKey: s.tmdbKey };
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
   } catch {
@@ -128,7 +207,7 @@ export function saveStore(s: NASStore) {
   void NativeBridge.savePersistentStore(payload);
 }
 
-/** 将 TMDB / Fanart.tv 远端图片 URL 转为本地磁盘缓存代理路径 */
+/** 将 TMDB 远端图片 URL 转为本地磁盘缓存代理路径 */
 export function resolveArtworkURL(url?: string): string | undefined {
   if (!url) return undefined;
   if (url.startsWith("/api/img-cache")) return url;
@@ -143,18 +222,58 @@ export function resolveArtworkURL(url?: string): string | undefined {
   return url;
 }
 
+export function isFileWatched(fileId: string, history: WatchHistory = {}): boolean {
+  const h = history?.[fileId];
+  if (!h) return false;
+  if (h.watched) return true;
+  if (h.dur > 0 && (h.pos >= h.dur - 4 || h.pos / h.dur >= 0.94)) return true;
+  return false;
+}
+
+export function computeResumeSeconds(fileId: string, history: WatchHistory = {}): number {
+  const h = history?.[fileId];
+  if (!h || h.watched) return 0;
+  if (h.pos > 5 && (h.dur <= 0 || (h.pos < h.dur - 4 && h.pos / h.dur < 0.94))) {
+    return h.pos;
+  }
+  return 0;
+}
+
 /** 合并观看记录到条目上 */
 export function enrichWithHistory(items: NASMediaItem[], history: WatchHistory): NASMediaItem[] {
   return items.map((it) => {
-    let best: { id: string; pos: number; dur: number } | null = null;
+    let best: { id: string; pos: number; dur: number; updatedAt: number; watched: boolean } | null = null;
+    let watchedCount = 0;
+
     for (const f of it.files) {
       const h = history[f.id];
-      if (h && h.pos > 10) best = { id: f.id, ...h };
+      const fWatched = isFileWatched(f.id, history);
+      if (fWatched) watchedCount++;
+      if (!h) continue;
+      if (h.pos > 10 || fWatched) {
+        const ts = h.updatedAt ?? 0;
+        if (!best || ts >= best.updatedAt) {
+          best = { id: f.id, pos: h.pos, dur: h.dur, updatedAt: ts, watched: fWatched };
+        }
+      }
     }
-    if (!best) return it;
+
+    const allWatched = it.files.length > 0 && watchedCount === it.files.length;
+    const latestFileAdded = it.addedAt ?? it.files.reduce((mx, f) => Math.max(mx, f.addedAt ?? 0), 0);
+
+    if (!best) {
+      return {
+        ...it,
+        addedAt: latestFileAdded || it.addedAt,
+        watched: allWatched || undefined
+      };
+    }
+
     return {
       ...it,
-      watchProgressSeconds: best.pos,
+      addedAt: latestFileAdded || it.addedAt,
+      watched: allWatched,
+      watchProgressSeconds: best.watched ? best.dur : best.pos,
       watchDurationSeconds: best.dur,
       lastPlayedFileID: best.id
     };
@@ -164,6 +283,32 @@ export function enrichWithHistory(items: NASMediaItem[], history: WatchHistory):
 export function progressOf(it: NASMediaItem): number | undefined {
   if (!it.watchProgressSeconds || !it.watchDurationSeconds) return undefined;
   return Math.min(1, it.watchProgressSeconds / it.watchDurationSeconds);
+}
+
+export function sortMediaItems(
+  items: NASMediaItem[],
+  sortBy: NASSortBy,
+  sortOrder: NASSortOrder
+): NASMediaItem[] {
+  const dir = sortOrder === "asc" ? 1 : -1;
+  return [...items].sort((a, b) => {
+    if (sortBy === "rating") {
+      if (a.rating !== b.rating) return (a.rating - b.rating) * dir;
+    } else if (sortBy === "year") {
+      const ya = Number(a.year) || 0;
+      const yb = Number(b.year) || 0;
+      if (ya !== yb) return (ya - yb) * dir;
+    } else if (sortBy === "recent") {
+      const aa = a.addedAt ?? 0;
+      const ab = b.addedAt ?? 0;
+      if (aa !== ab) return (aa - ab) * dir;
+    }
+    return a.title.localeCompare(b.title, "zh-CN", { numeric: true }) * (sortBy === "title" ? dir : 1);
+  });
+}
+
+export function buildEpisodeKey(season?: number, episode?: number): string {
+  return `S${String(season ?? 1).padStart(2, "0")}E${String(episode ?? 0).padStart(2, "0")}`;
 }
 
 export function episodeLabel(f: { seasonNumber?: number; episodeNumber?: number }, idx: number) {
@@ -180,4 +325,12 @@ export function formatTime(sec: number): string {
   const s = t % 60;
   const p = (n: number) => String(n).padStart(2, "0");
   return h > 0 ? `${h}:${p(m)}:${p(s)}` : `${m}:${p(s)}`;
+}
+
+export function formatFileSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "";
+  const gb = bytes / (1024 * 1024 * 1024);
+  if (gb >= 1) return `${gb.toFixed(gb >= 10 ? 1 : 2)} GB`;
+  const mb = bytes / (1024 * 1024);
+  return `${Math.max(1, Math.round(mb))} MB`;
 }

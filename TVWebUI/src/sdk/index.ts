@@ -60,17 +60,23 @@ export type {
 } from "../system/commercial/entitlements";
 export { PinPadSheet } from "../system/prefs/PinPadSheet";
 export type {
+  AerialCacheSummary,
+  AerialPlaylistResponse,
+  AerialSceneItem,
   AIChatMessage,
   AIConfigSnapshot,
   AIConfigUpdate,
   AIProviderType,
   AIVisionMode,
   AIStreamEvent,
+  AirplayStatusInfo,
   CompanionConfigSnapshot,
   CompanionConfigUpdate,
   CompanionMood,
   CoraCloudPairSession,
   CoraCloudStatus,
+  DlnaCastStatePayload,
+  DlnaStatusInfo,
   DrmAuthStatus,
   DrmKernelTick,
   DrmMediaRequest,
@@ -86,9 +92,14 @@ export type {
   MarketAppRuntime,
   MarketSourcesPayload,
   StoredMarketSource,
+  NativeAudioFilterOptions,
   NativeAudioTrack,
   NativePlayerTick,
+  NativePlayerTrack,
+  NativeSubtitleOption,
   NetworkDiagnosticsInfo,
+  NetworkQualityInfo,
+  OpenPlayerOptions,
   RemoteCommand,
   RemoteSyncParams,
   SpeedTestResult,
@@ -160,8 +171,22 @@ export { TVNavigationStack, useNavigationStack } from "./navigation";
 export type { TVRouteBase, NavigationStackController } from "./navigation";
 export { createAppStore, useAppStore, shallowEqual } from "./storage";
 export type { AppStoreInstance, AppStoreSetter } from "./storage";
-export { TVVideoPlayer, usePlaybackProgress, createProgressTracker } from "./video";
-export type { TVVideoPlayerProps, TVVideoQualityOption, PlaybackProgressOptions } from "./video";
+export {
+  TVVideoPlayer,
+  TVPlayerViewController,
+  usePlaybackProgress,
+  createProgressTracker
+} from "./video";
+export type {
+  TVVideoPlayerProps,
+  TVVideoQualityOption,
+  PlaybackProgressOptions,
+  TVPlayerQuickAction,
+  TVPlayerExtraTab,
+  TVPlayerEpisodeItem,
+  TVPlayerSubtitleOption,
+  TVPlayerViewControllerProps
+} from "./video";
 export { useDrmAuth, acquireUnderlaySurface, releaseUnderlaySurface } from "./drm";
 export type { DrmAuthController } from "./drm";
 export { resolveCachedImageUrl, resolveProxiedMediaUrl } from "./media";

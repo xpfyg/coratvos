@@ -10,15 +10,19 @@ import { CompanionConfigStore, type TTSProvider } from "./ai/companionConfig";
 import { CompanionMemory } from "./ai/companionMemory";
 import { synthesizeSpeech } from "./ai/tts";
 import { ChannelViewManager } from "./channelViewManager";
+import { CastSessionCoordinator } from "./casting/castCoordinator";
+import { DlnaRenderer } from "./casting/dlnaRenderer";
+import { UxPlayManager } from "./casting/uxplayManager";
 import { DrmKernelEngine } from "./player/drmKernelEngine";
-import { PlayerCoordinator } from "./player/playerCoordinator";
+import { parseNativePlayerOpenOptions, PlayerCoordinator } from "./player/playerCoordinator";
 import { LocalControlServer } from "./server/controlServer";
+import { AerialCacheManager } from "./system/aerialCache";
 import { CecBridge } from "./system/cecBridge";
 import { CoraCloudClient } from "./cloud/coraCloudClient";
 import { DepsManager } from "./system/depsManager";
 import { DisplayBridge } from "./system/displayBridge";
 import { createHostSafeStorage } from "./system/hostSafeStorage";
-import { detectCoraHostRole, OSBridge } from "./system/osBridge";
+import { computeDisplayAudioCapabilities, detectCoraHostRole, OSBridge } from "./system/osBridge";
 import { applyOtaUpdate, checkOtaUpdate, getOtaProgress, readClientPackageVersion } from "./system/otaUpdater";
 import {
   detectLowPowerLinuxGpu,
@@ -33,6 +37,9 @@ import {
   createEmptyPlayerTelemetry,
   DEFAULT_CHANNELS,
   type ConnectedPlayerInfo,
+  type NativeAudioFilterOptions,
+  type NativeSubtitleOption,
+  type OpenPlayerOptions,
   type PlayerTelemetry,
   type RemoteCommand,
   type ServerStateSnapshot,
@@ -109,6 +116,12 @@ class CrossHostApp {
   private displayBridge!: DisplayBridge;
   private depsManager!: DepsManager;
   private cloudClient!: CoraCloudClient;
+  private aerialCache!: AerialCacheManager;
+  private dlnaRenderer!: DlnaRenderer;
+  private uxplayManager!: UxPlayManager;
+  private aerialIdleTimer: ReturnType<typeof setInterval> | null = null;
+  private castCoordinator!: CastSessionCoordinator;
+  private isAirplayMirroring = false;
 
   private scene: TVSceneMode = "launcher";
   private gamepadLayout: "classic" | "fps" = "classic";
@@ -140,6 +153,8 @@ class CrossHostApp {
     this.displayBridge = new DisplayBridge(path.join(userDataDir, "bin"));
     this.depsManager = new DepsManager(this.projectRoot, () => {
       this.player.refreshBinaries();
+      this.uxplayManager?.refreshBinary();
+      if (this.systemPrefs.airplayEnabled !== false) this.uxplayManager?.start();
       if (!this.cecBridge.supported) this.cecBridge.start();
     });
     this.depsManager.autoBootstrapOnFirstRun(userDataDir);
@@ -338,6 +353,7 @@ class CrossHostApp {
     };
     this.controlServer.onNetworkChanged = (info) => {
       sysLog.info("Network", `检测到局域网 IP 变化：${info.primaryIP} (${info.lanIPs.join(", ")})`);
+      this.dlnaRenderer?.refreshNetwork();
       this.pushState();
       this.mainWindow?.webContents.send("cora:remote-cmd", {
         type: "network_changed",
@@ -346,8 +362,14 @@ class CrossHostApp {
       });
     };
     this.controlServer.systemHandlers = {
-      getStatus: () => {
+      getStatus: (opts) => {
         const systemVersion = readClientPackageVersion(app.getVersion());
+        const caps = computeDisplayAudioCapabilities({
+          tvosMode: isTVOS,
+          platform: process.platform,
+          primaryColorDepth: screen.getPrimaryDisplay().colorDepth ?? 24,
+          mpvAvailable: this.player.mpv.available
+        });
         return {
           platform: process.platform,
           arch: process.arch,
@@ -360,22 +382,22 @@ class CrossHostApp {
         qrURL: this.controlServer.qrURLString,
         lanIPs: this.controlServer.lanIPs,
         tvosMode: isTVOS,
+        memoryTier: detectMemoryProfile().tier === "compact" ? "compact" : "standard",
         connectedClients: this.connectedPlayers.length,
         players: this.connectedPlayers,
         mpvAvailable: this.player.mpv.available,
         mpvVersion: this.player.mpv.version,
         ffmpegAvailable: this.player.fallback.available,
-        hdrEnabled:
-          (isTVOS && process.platform === "linux") ||
-          (screen.getPrimaryDisplay().colorDepth ?? 24) >= 30 ||
-          this.player.mpv.available,
+        hdrSupported: caps.hdrSupported,
+        hdrEnabled: caps.hdrSupported,
+        audioPassthroughSupported: caps.audioPassthroughSupported,
         audioPassthrough: this.osBridge.audioPassthrough,
         audioDevice: this.player.mpv.audioDevice,
         passthroughDetail: this.player.mpv.passthroughCapabilitySummary,
         volume: this.volume,
         isMuted: this.isMuted,
         audioDevices: this.player.mpv.available
-          ? this.player.mpv.listAudioDevices()
+          ? this.player.mpv.listAudioDevices(Boolean(opts?.refreshAudio))
           : this.osBridge.listAudioDevices(),
         wifi: this.osBridge.getWifiState(),
         bluetooth: this.osBridge.getBluetoothState(),
@@ -384,6 +406,8 @@ class CrossHostApp {
         networkInfo: this.osBridge.getNetworkDiagnostics(),
         apHotspot: this.osBridge.getApHotspotState(),
         osAdmin: this.osBridge.getTvosAdminStatus(),
+        dlna: this.dlnaRenderer?.getStatus(),
+        airplay: this.uxplayManager?.getStatus(),
         storage: this.controlServer.getStorageStats(),
         prefs: this.systemPrefs
       };
@@ -396,9 +420,14 @@ class CrossHostApp {
       },
       selectAudioDevice: async (id) => {
         const target = id || "auto";
+        const devices = this.player.mpv.available
+          ? this.player.mpv.listAudioDevices(true)
+          : this.osBridge.listAudioDevices();
+        const matched = devices.find((d) => d.id === target);
         this.player.setAudioDevice(target);
-        await this.osBridge.selectAudioDevice(target);
+        await this.osBridge.selectAudioDevice(target, matched?.name);
         this.savePersistedAudioSettings(audioSettingsFile);
+        this.pushState();
         return { ok: true };
       },
       scanWifi: () => this.osBridge.scanWifi(),
@@ -432,17 +461,27 @@ class CrossHostApp {
           } else if (typeof spec.delta === "number") {
             this.volume = Math.max(0, Math.min(100, Math.round(this.volume + spec.delta)));
           }
-          this.isMuted = false;
+          if (this.isMuted) {
+            this.isMuted = false;
+            this.osBridge.setSystemMute(false);
+          }
           this.osBridge.setSystemVolume(this.volume);
         }
+        this.emitVolumeHud();
         this.pushState();
-        return { ok: true, volume: this.volume, isMuted: this.isMuted };
+        return {
+          ok: true,
+          volume: this.volume,
+          isMuted: this.isMuted,
+          passthrough: this.player.isPassthroughBitstreamActive
+        };
       },
       savePrefs: async (patch) => {
         const prevLogin = this.systemPrefs.openAtLogin;
         this.systemPrefs = { ...this.systemPrefs, ...patch };
         this.savePersistedSystemPrefs(systemPrefsFile);
         this.applyPlaybackPrefsToPlayer();
+        this.applyCastingAndAerialPrefs();
         this.cecBridge.enabled = this.systemPrefs.cecEnabled !== false;
         if (typeof patch.openAtLogin === "boolean" && patch.openAtLogin !== prevLogin) {
           this.osBridge.setOpenAtLogin(patch.openAtLogin, app.isPackaged ? undefined : path.join(__dirname, "main.js"));
@@ -547,16 +586,100 @@ class CrossHostApp {
       void this.cloudClient.syncAccount().catch(() => {});
     }
 
+    this.controlServer.playerHandlers = {
+      getStatus: () => this.player.getStatus(),
+      open: async (opts: OpenPlayerOptions) => {
+        this.aerialCache?.pauseForActivity("player_open");
+        this.drmPlayer.stop();
+        this.osBridge.keepDisplayAwake(true);
+        if (opts.title) this.playerTelemetry.title = opts.title;
+        await this.player.open(opts, this.computePlayerBounds());
+        return { ok: true };
+      },
+      command: async (spec) => {
+        switch (spec.action) {
+          case "togglePlay":
+            this.player.togglePlay();
+            return { ok: true };
+          case "play":
+            this.player.setPaused(false);
+            return { ok: true };
+          case "pause":
+            this.player.setPaused(true);
+            return { ok: true };
+          case "seek":
+            this.player.seek(Number(spec.time ?? 0));
+            return { ok: true };
+          case "seekDelta":
+            this.player.seekDelta(Number(spec.delta ?? 0));
+            return { ok: true };
+          case "setRate":
+            this.player.setRate(Number(spec.rate ?? 1));
+            return { ok: true };
+          case "setHold2x":
+            this.player.setHold2x(Boolean(spec.active));
+            return { ok: true };
+          case "selectAudio":
+            this.player.selectAudioTrack(Number(spec.index ?? 0));
+            return { ok: true };
+          case "addSubtitle": {
+            const sub = spec.sub;
+            if (!sub || (!sub.url && !sub.path)) return { ok: false, error: "Missing subtitle url/path" };
+            const added = await this.player.addSubtitle(sub);
+            return { ok: added };
+          }
+          case "setSubtitleTrack":
+            this.player.setSubtitleTrack(spec.trackId === "no" ? "no" : Number(spec.trackId ?? 0));
+            return { ok: true };
+          case "setSubtitleDelay":
+            this.player.setSubtitleDelay(Number(spec.seconds ?? 0));
+            return { ok: true };
+          case "setAudioFilter":
+            this.player.setAudioFilter(spec.filter || {});
+            return { ok: true };
+          case "stop":
+            if (this.castCoordinator) {
+              this.castCoordinator.handleNativePlayerStop();
+            } else {
+              this.player.stop();
+              this.osBridge.keepDisplayAwake(false);
+            }
+            return { ok: true };
+          default:
+            return { ok: false, error: `Unknown player action: ${spec.action}` };
+        }
+      }
+    };
+
     const port = await this.controlServer.start(8765);
     this.player.setLocalHTTPPort(port);
 
+    this.setupAerialAndCasting(userDataDir, systemPrefsFile);
+
+    let lastWsTickActive = false;
     this.player.onTick = (tick) => {
       this.mainWindow?.webContents.send("cora:player-tick", tick);
+      if (this.castCoordinator) {
+        this.castCoordinator.syncPlayerTick({
+          isActive: tick.isActive,
+          isPlaying: tick.isPlaying,
+          currentTime: tick.currentTime,
+          duration: tick.duration
+        });
+      }
       if (tick.isActive) {
         this.playerTelemetry.currentTime = tick.currentTime;
         this.playerTelemetry.duration = tick.duration;
         this.playerTelemetry.paused = !tick.isPlaying;
         this.playerTelemetry.playbackRate = tick.playbackRate;
+        this.playerTelemetry.subtitlesEnabled = tick.selectedSubtitleTrack !== "no";
+        this.playerTelemetry.audioTracks = tick.audioTracks.map((t) => t.label);
+        const curAudio = tick.audioTracks.find((t) => t.id === tick.selectedAudioTrack);
+        if (curAudio) this.playerTelemetry.currentAudioTrack = curAudio.label;
+      }
+      if (tick.isActive || lastWsTickActive) {
+        lastWsTickActive = tick.isActive;
+        this.controlServer.broadcastPlayerTick(tick);
       }
     };
 
@@ -641,7 +764,7 @@ class CrossHostApp {
       if (!this.drmPlayer.isAuthOpen) {
         this.mainWindow.focus();
       }
-    } else if (isTVOS && process.platform === "linux") {
+    } else if (isTVOS && process.platform === "linux" && !this.isAirplayMirroring) {
       this.mainWindow.setAlwaysOnTop(true);
     } else {
       this.mainWindow.setAlwaysOnTop(false);
@@ -880,10 +1003,17 @@ class CrossHostApp {
         clearInterval(this.memoryWatchdogTimer);
         this.memoryWatchdogTimer = null;
       }
+      if (this.aerialIdleTimer) {
+        clearInterval(this.aerialIdleTimer);
+        this.aerialIdleTimer = null;
+      }
       screen.off("display-added", onDisplayTopologyChange);
       screen.off("display-removed", onDisplayTopologyChange);
       screen.off("display-metrics-changed", onDisplayTopologyChange);
       void this.displayBridge.restoreDesktopMode();
+      this.aerialCache?.pauseForActivity("window_closed");
+      this.dlnaRenderer?.stop();
+      this.uxplayManager?.stop();
       this.player.dispose();
       this.drmPlayer.dispose();
       this.cecBridge.stop();
@@ -942,12 +1072,14 @@ class CrossHostApp {
           break;
         }
         case "nativePlayer.open": {
-          const url = String(msg.url || "");
-          const authHeader = String(msg.authHeader || "");
-          const startSeconds = Number(msg.startSeconds || 0);
+          const opts = parseNativePlayerOpenOptions(msg as Record<string, unknown>);
+          if (!opts) break;
+          if (opts.title) this.playerTelemetry.title = opts.title;
+          this.aerialCache?.pauseForActivity("native_player_open");
           this.drmPlayer.stop();
           this.osBridge.keepDisplayAwake(true);
-          void this.player.open(url, authHeader || undefined, startSeconds, this.computePlayerBounds());
+          this.castCoordinator?.handleNativePlayerOpen(opts.url);
+          void this.player.open(opts, this.computePlayerBounds());
           break;
         }
         case "nativePlayer.togglePlay":
@@ -968,14 +1100,53 @@ class CrossHostApp {
         case "nativePlayer.selectAudio":
           this.player.selectAudioTrack(Number(msg.index || 0));
           break;
+        case "nativePlayer.addSubtitle": {
+          const sub: NativeSubtitleOption = {
+            url: typeof msg.url === "string" ? msg.url : undefined,
+            path: typeof msg.path === "string" ? msg.path : undefined,
+            title: typeof msg.title === "string" ? msg.title : undefined,
+            lang: typeof msg.lang === "string" ? msg.lang : undefined,
+            headers:
+              msg.headers && typeof msg.headers === "object" && !Array.isArray(msg.headers)
+                ? (msg.headers as Record<string, string>)
+                : undefined
+          };
+          void this.player.addSubtitle(sub);
+          break;
+        }
+        case "nativePlayer.setSubtitleTrack": {
+          const rawTrack = msg.trackId;
+          const trackId: number | "no" =
+            rawTrack === "no" || rawTrack === false || rawTrack === null ? "no" : Number(rawTrack ?? 0);
+          this.player.setSubtitleTrack(trackId);
+          break;
+        }
+        case "nativePlayer.setSubtitleDelay":
+          this.player.setSubtitleDelay(Number(msg.seconds || 0));
+          break;
+        case "nativePlayer.setAudioFilter": {
+          const rawFilter =
+            msg.filter && typeof msg.filter === "object" ? (msg.filter as NativeAudioFilterOptions) : undefined;
+          const filter: NativeAudioFilterOptions = rawFilter ?? {
+            nightMode: Boolean(msg.nightMode),
+            dialogueEnhance: Boolean(msg.dialogueEnhance)
+          };
+          this.player.setAudioFilter(filter);
+          break;
+        }
         case "nativePlayer.stop":
-          this.player.stop();
-          this.osBridge.keepDisplayAwake(false);
+          if (this.castCoordinator) {
+            this.castCoordinator.handleNativePlayerStop();
+          } else {
+            this.player.stop();
+            this.osBridge.keepDisplayAwake(false);
+          }
           break;
         case "drmPlayer.open": {
           const provider = String(msg.provider || "").trim();
           const mediaId = String(msg.mediaId || "").trim();
           if (!provider || !mediaId) break;
+          this.aerialCache?.pauseForActivity("drm_player_open");
           this.player.stop();
           this.osBridge.keepDisplayAwake(true);
           const bounds = this.mainWindow && !this.mainWindow.isDestroyed() ? this.mainWindow.getContentBounds() : undefined;
@@ -1139,6 +1310,16 @@ class CrossHostApp {
           return { ok: true, ...(await this.drmPlayer.logout(provider)) };
         }
 
+        if (action === "player.getStatus") {
+          return { ok: true, status: this.player.getStatus() };
+        }
+
+        if (action === "player.addSubtitle") {
+          const sub = (payload.sub && typeof payload.sub === "object" ? payload.sub : payload) as NativeSubtitleOption;
+          const added = await this.player.addSubtitle(sub);
+          return { ok: added, status: this.player.getStatus() };
+        }
+
         return { ok: false, error: `未知频道 RPC: ${action}` };
       } catch (err) {
         return { ok: false, error: err instanceof Error ? err.message : String(err) };
@@ -1255,7 +1436,13 @@ class CrossHostApp {
       else if (action === "seekDelta" && typeof value === "number") this.player.seekDelta(value);
       else if (action === "setRate" && typeof value === "number") this.player.setRate(value);
       else if (action === "selectAudioTrack" && typeof value === "number") this.player.selectAudioTrack(value);
-      else if (action === "stop") this.player.stop();
+      else if (action === "stop") {
+        if (this.castCoordinator?.activeSession) {
+          this.castCoordinator.stopFromHost();
+        } else {
+          this.player.stop();
+        }
+      }
       return { ok: true, engine: "native", action };
     }
     if (this.channelMgr?.activeChannel) {
@@ -1304,7 +1491,12 @@ class CrossHostApp {
   }
 
   private openExternalWebChannel(channel: StreamingChannel, targetUrl?: string) {
-    this.player.stop();
+    this.aerialCache?.pauseForActivity("web_channel");
+    if (this.castCoordinator?.activeSession) {
+      this.castCoordinator.stopFromHost();
+    } else {
+      this.player.stop();
+    }
     this.drmPlayer.stop();
     this.drmPlayer.closeAuth();
     this.osBridge.keepDisplayAwake(true);
@@ -1332,20 +1524,32 @@ class CrossHostApp {
   }
 
   private async returnToLauncher(opts?: { forceKill?: boolean; openSwitcher?: boolean }) {
-    this.player.stop();
+    const preserveActiveCast = Boolean(opts?.openSwitcher && this.castCoordinator?.activeSession);
+    if (this.castCoordinator?.activeSession) {
+      if (!opts?.openSwitcher) {
+        this.castCoordinator.stopFromHost();
+      }
+    } else {
+      this.player.stop();
+    }
     this.drmPlayer.stop();
     this.drmPlayer.closeAuth();
-    this.osBridge.keepDisplayAwake(false);
+    if (!preserveActiveCast) {
+      this.osBridge.keepDisplayAwake(false);
+    }
     let killedId: string | null = null;
     if (opts?.forceKill) {
       killedId = this.channelMgr?.killActive() ?? null;
     } else {
       await this.channelMgr?.suspendActive();
     }
-    this.playerTelemetry = createEmptyPlayerTelemetry();
+    const castStillActive = Boolean(preserveActiveCast && this.castCoordinator?.activeSession);
+    if (!castStillActive) {
+      this.playerTelemetry = createEmptyPlayerTelemetry();
+      this.scene = "launcher";
+      this.activeAppName = "CoraOS 桌面";
+    }
     this.textInputState = null;
-    this.scene = "launcher";
-    this.activeAppName = "CoraOS 桌面";
     this.mainWindow?.webContents.send("cora:remote-cmd", {
       type: opts?.openSwitcher ? "multitask" : "home",
       action: opts?.openSwitcher ? "open" : opts?.forceKill ? "force_quit" : "home",
@@ -1451,9 +1655,17 @@ class CrossHostApp {
           if (this.channelMgr?.activeChannel) {
             void this.returnToLauncher({ forceKill: true });
           } else {
-            this.player.stop();
+            if (this.castCoordinator?.activeSession) {
+              this.castCoordinator.stopFromHost();
+            } else {
+              this.player.stop();
+            }
+            this.playerTelemetry = createEmptyPlayerTelemetry();
+            this.scene = "launcher";
+            this.activeAppName = "CoraOS 桌面";
             this.mainWindow?.webContents.send("cora:remote-cmd", cmd);
             this.mainWindow?.focus();
+            this.pushState();
           }
           return;
         }
@@ -1462,6 +1674,17 @@ class CrossHostApp {
       case "multitask":
         if (this.channelMgr?.activeChannel) {
           void this.returnToLauncher({ openSwitcher: true });
+        } else {
+          this.mainWindow?.webContents.send("cora:remote-cmd", cmd);
+          this.mainWindow?.focus();
+        }
+        return;
+      case "control_center":
+        if (this.channelMgr?.activeChannel) {
+          void this.returnToLauncher().then(() => {
+            this.mainWindow?.webContents.send("cora:remote-cmd", cmd);
+            this.mainWindow?.focus();
+          });
         } else {
           this.mainWindow?.webContents.send("cora:remote-cmd", cmd);
           this.mainWindow?.focus();
@@ -1505,19 +1728,29 @@ class CrossHostApp {
             this.cecBridge.sendAudioKey("volume_up");
           }
           this.volume = Math.min(100, this.volume + 6);
-          this.isMuted = false;
+          if (this.isMuted) {
+            this.isMuted = false;
+            this.osBridge.setSystemMute(false);
+          }
           this.osBridge.setSystemVolume(this.volume);
+          this.emitVolumeHud();
         } else if (cmd.action === "volume_down") {
           if (this.player.isPassthroughBitstreamActive) {
             this.cecBridge.sendAudioKey("volume_down");
           }
           this.volume = Math.max(0, this.volume - 6);
+          if (this.isMuted) {
+            this.isMuted = false;
+            this.osBridge.setSystemMute(false);
+          }
           this.osBridge.setSystemVolume(this.volume);
+          this.emitVolumeHud();
         } else if (cmd.action === "mute") {
           if (this.player.isPassthroughBitstreamActive) {
             this.cecBridge.sendAudioKey("mute");
           }
           this.isMuted = this.osBridge.toggleMute();
+          this.emitVolumeHud();
         } else if (cmd.action === "play_pause") {
           if (this.channelMgr?.activeChannel) {
             void this.channelMgr.dispatchCommand({ type: "player", action: "togglePlay" });
@@ -1735,6 +1968,174 @@ class CrossHostApp {
     } catch {
       /* ignore invalid proxy strings */
     }
+  }
+
+  private setupAerialAndCasting(userDataDir: string, systemPrefsFile: string) {
+    const isActivityIdle = () =>
+      !this.player.isActive &&
+      !this.drmPlayer.isActive &&
+      !this.channelMgr?.activeChannel &&
+      !this.castCoordinator?.activeSession &&
+      !this.isAirplayMirroring;
+
+    this.aerialCache = new AerialCacheManager({
+      userDataDir,
+      isIdle: isActivityIdle,
+      dirs: Array.isArray(this.systemPrefs.aerialVideoDirs)
+        ? (this.systemPrefs.aerialVideoDirs as string[])
+        : []
+    });
+    this.controlServer.aerialCache = this.aerialCache;
+
+    this.castCoordinator = new CastSessionCoordinator({
+      getDlnaRenderer: () => this.dlnaRenderer,
+      isPlayerActive: () => this.player.isActive,
+      pausePlayer: (paused) => this.player.setPaused(paused),
+      seekPlayer: (seconds) => this.player.seek(seconds),
+      stopPlayer: () => this.player.stop(),
+      stopDrmPlayer: () => this.drmPlayer.stop(),
+      suspendChannel: () => this.channelMgr?.suspendActive(),
+      pauseAerialCache: (reason) => this.aerialCache?.pauseForActivity(reason),
+      keepDisplayAwake: (awake) => this.osBridge.keepDisplayAwake(awake),
+      sendToRenderer: (cmd) => this.mainWindow?.webContents.send("cora:remote-cmd", cmd),
+      broadcastCastState: (payload) => this.controlServer.broadcastJSON(payload)
+    });
+
+    const cleanHost = os.hostname().replace(/\.local$/i, "") || "CoraOS";
+    const castingName =
+      typeof this.systemPrefs.castingName === "string" && this.systemPrefs.castingName.trim()
+        ? this.systemPrefs.castingName.trim()
+        : `CoraOS (${cleanHost})`;
+
+    const dlnaCallbacks = {
+      onUriChange: (spec: { sessionId: string; uri: string }) => this.castCoordinator.handleDlnaUriChange(spec),
+      onPlay: (spec: Parameters<typeof this.castCoordinator.handleDlnaPlay>[0]) => this.castCoordinator.handleDlnaPlay(spec),
+      onPause: () => this.castCoordinator.handleDlnaPause(),
+      onSeek: (seconds: number) => this.castCoordinator.handleDlnaSeek(seconds),
+      onStop: () => this.castCoordinator.handleDlnaStop(),
+      onSetVolume: (vol: number) => {
+        this.volume = Math.max(0, Math.min(100, Math.round(vol)));
+        if (this.isMuted) {
+          this.isMuted = false;
+          this.osBridge.setSystemMute(false);
+        }
+        this.osBridge.setSystemVolume(this.volume);
+        this.emitVolumeHud();
+        this.pushState();
+      },
+      onSetMute: (muted: boolean) => {
+        this.isMuted = Boolean(muted);
+        this.osBridge.setSystemMute(this.isMuted);
+        this.emitVolumeHud();
+        this.pushState();
+      },
+      getVolumeState: () => ({ volume: this.volume, muted: this.isMuted })
+    };
+
+    if (this.controlServer.dlnaRenderer) {
+      this.dlnaRenderer = this.controlServer.dlnaRenderer;
+      this.dlnaRenderer.setFriendlyName(castingName);
+      this.dlnaRenderer.setCallbacks(dlnaCallbacks);
+    } else {
+      this.dlnaRenderer = new DlnaRenderer({
+        deviceId: this.controlServer.deviceId,
+        friendlyName: castingName,
+        getPrimaryIP: () => this.controlServer.primaryIP,
+        getLanIPs: () => this.controlServer.lanIPs,
+        getPort: () => this.controlServer.port,
+        callbacks: dlnaCallbacks
+      });
+      this.controlServer.dlnaRenderer = this.dlnaRenderer;
+    }
+
+    this.uxplayManager = new UxPlayManager({
+      projectRoot: this.projectRoot,
+      friendlyName: castingName,
+      isTvos: isTVOS,
+      onMirrorStateChange: (active) => {
+        this.isAirplayMirroring = active;
+        if (active) {
+          this.aerialCache?.pauseForActivity("airplay_mirror");
+          this.player.stop();
+          this.drmPlayer.stop();
+          void this.channelMgr?.suspendActive();
+          this.osBridge.keepDisplayAwake(true);
+        } else {
+          this.osBridge.keepDisplayAwake(false);
+        }
+        this.syncUnderlayWindowMode();
+        this.pushState();
+      },
+      onStatusChange: () => {
+        this.pushState();
+      }
+    });
+    this.controlServer.uxplayManager = this.uxplayManager;
+
+    this.controlServer.castingHandlers = {
+      stopDlna: () => this.castCoordinator.stopFromHost(),
+      reportDlnaState: (spec) => this.castCoordinator.reportStateFromClient(spec),
+      toggleService: async (service, enabled, name) => {
+        const patch: Record<string, unknown> =
+          service === "dlna" ? { dlnaEnabled: enabled } : { airplayEnabled: enabled };
+        if (typeof name === "string") {
+          patch.castingName = name.trim();
+        }
+        this.systemPrefs = { ...this.systemPrefs, ...patch };
+        this.savePersistedSystemPrefs(systemPrefsFile);
+        this.applyCastingAndAerialPrefs();
+        this.pushState();
+        return { ok: true };
+      }
+    };
+
+    this.applyCastingAndAerialPrefs();
+
+    const bootCacheTimer = setTimeout(() => {
+      if (isActivityIdle()) {
+        void this.aerialCache?.refreshCache();
+      }
+    }, 20_000);
+    bootCacheTimer.unref?.();
+
+    if (this.aerialIdleTimer) clearInterval(this.aerialIdleTimer);
+    this.aerialIdleTimer = setInterval(() => {
+      if (isActivityIdle()) {
+        void this.aerialCache?.refreshCache();
+      }
+    }, 120_000);
+    this.aerialIdleTimer.unref?.();
+  }
+
+  private applyCastingAndAerialPrefs() {
+    if (this.aerialCache) {
+      const dirs = Array.isArray(this.systemPrefs.aerialVideoDirs)
+        ? (this.systemPrefs.aerialVideoDirs as string[])
+        : [];
+      this.aerialCache.setDirs(dirs);
+    }
+    const cleanHost = os.hostname().replace(/\.local$/i, "") || "CoraOS";
+    const castingName =
+      typeof this.systemPrefs.castingName === "string" && this.systemPrefs.castingName.trim()
+        ? this.systemPrefs.castingName.trim()
+        : `CoraOS (${cleanHost})`;
+    if (this.dlnaRenderer) {
+      this.dlnaRenderer.setFriendlyName(castingName);
+      this.dlnaRenderer.setEnabled(this.systemPrefs.dlnaEnabled !== false);
+    }
+    if (this.uxplayManager) {
+      this.uxplayManager.setFriendlyName(castingName);
+      this.uxplayManager.setEnabled(this.systemPrefs.airplayEnabled !== false);
+    }
+  }
+
+  private emitVolumeHud() {
+    this.mainWindow?.webContents.send("cora:remote-cmd", {
+      type: "volume_hud",
+      volume: this.volume,
+      isMuted: this.isMuted,
+      passthrough: this.player.isPassthroughBitstreamActive
+    });
   }
 
   private pushState() {

@@ -535,18 +535,22 @@
     const deck = document.getElementById("context-deck");
     const p = state.player || {};
 
-    // Update live progress bar values in-place if already rendered in media.play / video mode
+    // Update live progress bar values in-place if already rendered in media.play / nas.play mode
     const existingSlider = document.getElementById("live-seek-slider");
     const existingTime = document.getElementById("live-seek-time");
     const existingTitle = document.getElementById("live-video-title");
+    const existingPlayBtn = document.getElementById("nas-play-toggle");
+    if (existingTitle && p.title) {
+      existingTitle.textContent = p.title;
+    }
+    if (existingPlayBtn) {
+      existingPlayBtn.textContent = p.paused ? "▶ 继续" : "⏸ 暂停";
+    }
     if (existingSlider && !isScrubbingSeek && p.duration > 0) {
       existingSlider.max = String(Math.floor(p.duration));
       existingSlider.value = String(Math.floor(p.currentTime || 0));
       if (existingTime) {
         existingTime.textContent = `${formatTime(p.currentTime)} / ${formatTime(p.duration)}`;
-      }
-      if (existingTitle && p.title) {
-        existingTitle.textContent = p.title;
       }
     }
 
@@ -596,6 +600,27 @@
       bindSeekSlider();
       const qBtn = document.getElementById("btn-pick-quality");
       if (qBtn) qBtn.addEventListener("click", openQualitySheet);
+    } else if (state.scene === "nas.play") {
+      deck.innerHTML = `
+        <div class="player-mini-bar">
+          <div class="player-mini-title">
+            <strong id="live-video-title">${escapeHTML(p.title || state.activeAppName || "正在播放")}</strong>
+            <span class="player-mini-time" id="live-seek-time">${formatTime(p.currentTime)} / ${formatTime(p.duration)}</span>
+          </div>
+          <input type="range" class="seek-slider" id="live-seek-slider" min="0" max="${Math.max(1, Math.floor(p.duration || 100))}" value="${Math.floor(p.currentTime || 0)}" />
+        </div>
+        <div class="deck-chips">
+          <button class="chip-btn" data-media="drawer">
+            📑 选集/设置
+          </button>
+          <button class="chip-btn" data-seek="-15">⏪ -15秒</button>
+          <button class="chip-btn" data-seek="15">⏩ +15秒</button>
+          <button class="chip-btn" id="nas-play-toggle" data-player="togglePlay">
+            ${p.paused ? "▶ 继续" : "⏸ 暂停"}
+          </button>
+        </div>
+      `;
+      bindSeekSlider();
     } else if (state.scene === "media.browse") {
       const tab = p.activeTab || "recommend";
       deck.innerHTML = `
@@ -659,6 +684,12 @@
       btn.addEventListener("click", () => {
         triggerHaptic();
         sendCmd({ type: "player", action: "seekDelta", value: Number(btn.dataset.seek) });
+      });
+    });
+    deck.querySelectorAll("[data-player]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        triggerHaptic();
+        sendCmd({ type: "player", action: btn.dataset.player });
       });
     });
   }
@@ -1018,7 +1049,7 @@
         longTimer = setTimeout(() => {
           longFired = true;
           triggerHaptic(0);
-          if (c === "home") sendCmd({ type: "multitask", action: "toggle" });
+          if (c === "home") sendCmd({ type: "control_center", action: "toggle" });
           else sendCmd({ type: "home", action: "force_quit" });
         }, 500);
       });
@@ -1816,6 +1847,137 @@
       bd.classList.add("hidden");
     });
   });
+
+  // OOBE Wi-Fi & LLM Key Companion Onboarding
+  async function scanOobeWifi() {
+    const listEl = document.getElementById("oobe-wifi-list");
+    const statusEl = document.getElementById("oobe-wifi-status");
+    if (statusEl) statusEl.textContent = "正在扫描周围 Wi-Fi…";
+    try {
+      const res = await apiFetch("/api/system/wifi/scan", { method: "POST" }).then((r) => r.json());
+      const nets = Array.isArray(res?.networks) ? res.networks : [];
+      if (listEl) {
+        listEl.innerHTML = nets
+          .slice(0, 8)
+          .map(
+            (n) =>
+              `<button type="button" class="chip-btn oobe-wifi-chip" data-ssid="${escapeHTML(n.ssid)}">${escapeHTML(n.ssid)} (${Number(n.signal || 0)}%)</button>`
+          )
+          .join("");
+        listEl.querySelectorAll("[data-ssid]").forEach((chip) => {
+          chip.addEventListener("click", () => {
+            const inp = document.getElementById("oobe-wifi-ssid");
+            if (inp) inp.value = chip.dataset.ssid || "";
+          });
+        });
+      }
+      if (statusEl) {
+        statusEl.textContent = res?.connectedSsid ? `当前已连接: ${res.connectedSsid}` : `发现 ${nets.length} 个 Wi-Fi`;
+      }
+    } catch (_) {
+      if (statusEl) statusEl.textContent = "Wi-Fi 扫描不可用";
+    }
+  }
+
+  async function openOobeSetupSheet() {
+    document.getElementById("device-sheet")?.classList.add("hidden");
+    document.getElementById("oobe-setup-sheet")?.classList.remove("hidden");
+    try {
+      const cfg = await apiFetch("/api/ai/config").then((r) => r.json());
+      if (cfg) {
+        const prov = document.getElementById("oobe-ai-provider");
+        const base = document.getElementById("oobe-ai-baseurl");
+        const model = document.getElementById("oobe-ai-model");
+        if (prov && cfg.provider) prov.value = cfg.provider;
+        if (base && cfg.baseURL) base.value = cfg.baseURL;
+        if (model && cfg.model) model.value = cfg.model;
+      }
+    } catch (_) {}
+    void scanOobeWifi();
+  }
+
+  document.getElementById("btn-open-oobe-setup")?.addEventListener("click", () => {
+    triggerHaptic();
+    void openOobeSetupSheet();
+  });
+
+  document.getElementById("btn-oobe-wifi-scan")?.addEventListener("click", () => {
+    triggerHaptic();
+    void scanOobeWifi();
+  });
+
+  document.getElementById("oobe-wifi-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    triggerHaptic();
+    const ssid = document.getElementById("oobe-wifi-ssid")?.value?.trim() || "";
+    const password = document.getElementById("oobe-wifi-pass")?.value || "";
+    const statusEl = document.getElementById("oobe-wifi-status");
+    if (!ssid) return;
+    if (statusEl) statusEl.textContent = `正在连接 ${ssid}…`;
+    try {
+      const res = await apiFetch("/api/system/wifi/connect", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ssid, password })
+      }).then((r) => r.json());
+      if (statusEl) {
+        statusEl.textContent = res.ok ? `已连接到 ${ssid}` : `连接失败: ${res.error || "请检查密码"}`;
+      }
+    } catch (_) {
+      if (statusEl) statusEl.textContent = "配网请求失败";
+    }
+  });
+
+  document.getElementById("btn-oobe-ai-save")?.addEventListener("click", async () => {
+    triggerHaptic();
+    const provider = document.getElementById("oobe-ai-provider")?.value || "openai";
+    const baseURL = document.getElementById("oobe-ai-baseurl")?.value?.trim() || "";
+    const model = document.getElementById("oobe-ai-model")?.value?.trim() || "";
+    const apiKey = document.getElementById("oobe-ai-apikey")?.value?.trim() || "";
+    const statusEl = document.getElementById("oobe-ai-status");
+    const body = { provider, baseURL, model };
+    if (apiKey) body.apiKey = apiKey;
+    try {
+      const res = await apiFetch("/api/ai/config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body)
+      }).then((r) => r.json());
+      if (statusEl) {
+        statusEl.textContent = res.ok ? "AI 密钥已同步至电视" : "保存失败";
+      }
+      if (res.ok && document.getElementById("oobe-ai-apikey")) {
+        document.getElementById("oobe-ai-apikey").value = "";
+      }
+    } catch (_) {
+      if (statusEl) statusEl.textContent = "同步请求失败";
+    }
+  });
+
+  document.getElementById("btn-oobe-ai-test")?.addEventListener("click", async () => {
+    triggerHaptic();
+    const statusEl = document.getElementById("oobe-ai-status");
+    if (statusEl) statusEl.textContent = "正在测试连通…";
+    try {
+      const res = await apiFetch("/api/ai/test", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          provider: document.getElementById("oobe-ai-provider")?.value || "openai",
+          baseURL: document.getElementById("oobe-ai-baseurl")?.value?.trim() || "",
+          model: document.getElementById("oobe-ai-model")?.value?.trim() || "",
+          apiKey: document.getElementById("oobe-ai-apikey")?.value?.trim() || undefined
+        })
+      }).then((r) => r.json());
+      if (statusEl) statusEl.textContent = res.ok ? `连通成功：${res.reply || "OK"}` : `失败：${res.error || ""}`;
+    } catch (_) {
+      if (statusEl) statusEl.textContent = "测试请求失败";
+    }
+  });
+
+  if (new URLSearchParams(window.location.search).get("oobe") === "1") {
+    void openOobeSetupSheet();
+  }
 
   function escapeHTML(str) {
     return String(str || "")

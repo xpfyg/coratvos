@@ -1,11 +1,12 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { Compass, Disc3, Film, Moon, Sparkles } from "lucide-react";
 import { useAudioSession } from "../audio/AudioSession";
 import type { SystemPhase } from "../apps/AppManager";
 import { NativeBridge } from "../bridge/nativeBridge";
-import type { ScreensaverStyle } from "../bridge/types";
+import type { AerialPlaylistResponse, ScreensaverStyle, SystemStatusSnapshot } from "../bridge/types";
 import { FocusEngine } from "../focus/FocusEngine";
+import { InputRouter } from "../input/InputRouter";
 import { ease } from "../motion/tokens";
 import { onScreensaverTrigger, useSystemPrefs } from "../prefs/systemPrefs";
 import { useCommercialEntitlement } from "../commercial/entitlements";
@@ -19,6 +20,9 @@ interface ScreensaverScene {
   title: string;
   subtitle: string;
   image: string;
+  videoUrl?: string;
+  cached?: boolean;
+  source?: "builtin-cache" | "local-dir" | "remote";
 }
 
 const ORBIT_OFFSETS: Array<[number, number]> = [
@@ -154,15 +158,49 @@ const COSMOS_SCENE_IMAGE = svgData(`<svg xmlns="http://www.w3.org/2000/svg" view
   </g>
 </svg>`);
 
-export const ScreensaverOverlay: React.FC<{ phase: SystemPhase; onActiveChange?: (active: boolean) => void }> = ({
-  phase,
-  onActiveChange
-}) => {
+function detectWeakNetworkClient(
+  aerialData: AerialPlaylistResponse | null,
+  status: SystemStatusSnapshot | null
+): boolean {
+  if (typeof navigator !== "undefined") {
+    if (navigator.onLine === false) return true;
+    const conn = (navigator as Navigator & {
+      connection?: { effectiveType?: string; saveData?: boolean };
+    }).connection;
+    if (conn) {
+      if (conn.saveData) return true;
+      if (conn.effectiveType === "slow-2g" || conn.effectiveType === "2g") return true;
+    }
+  }
+  if (aerialData) {
+    if (!aerialData.networkOnline || aerialData.lowBandwidthHint) return true;
+  }
+  if (status?.networkQuality) {
+    if (!status.networkQuality.online || status.networkQuality.weakNetwork) return true;
+  }
+  return false;
+}
+
+export const ScreensaverOverlay: React.FC<{
+  phase: SystemPhase;
+  suppressed?: boolean;
+  onActiveChange?: (active: boolean) => void;
+  initialActive?: boolean;
+  videoLoadTimeoutMs?: number;
+}> = ({ phase, suppressed = false, onActiveChange, initialActive = false, videoLoadTimeoutMs = 4500 }) => {
   const [prefs, setPrefs] = useSystemPrefs();
   const { isPro } = useCommercialEntitlement();
   const { t } = useI18n();
   const audio = useAudioSession();
-  const [active, setActive] = useState(false);
+  const [active, setActive] = useState(initialActive && !suppressed);
+  const activeRef = useRef(active);
+  activeRef.current = active;
+
+  useEffect(() => {
+    if (suppressed && active) {
+      setActive(false);
+    }
+  }, [suppressed, active]);
 
   useEffect(() => {
     onActiveChange?.(active);
@@ -170,15 +208,50 @@ export const ScreensaverOverlay: React.FC<{ phase: SystemPhase; onActiveChange?:
       if (active) onActiveChange?.(false);
     };
   }, [active, onActiveChange]);
+
   const [now, setNow] = useState(() => new Date());
   const [orbitIdx, setOrbitIdx] = useState(0);
   const [sceneIdx, setSceneIdx] = useState(0);
   const [themeBanner, setThemeBanner] = useState<string | null>(null);
+  const [sysStatus, setSysStatus] = useState<SystemStatusSnapshot | null>(null);
+  const [aerialData, setAerialData] = useState<AerialPlaylistResponse | null>(null);
+  const [failedVideoIds, setFailedVideoIds] = useState<Set<string>>(() => new Set());
+  const [loadedVideoIds, setLoadedVideoIds] = useState<Set<string>>(() => new Set());
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const rawStyle: ScreensaverStyle = prefs.screensaverStyle || "aerial";
   const style: ScreensaverStyle = rawStyle === "cosmos" && !isPro ? "aerial" : rawStyle;
 
-  const aerialScenes = useMemo<ScreensaverScene[]>(
+  useEffect(() => {
+    if (!active || style !== "aerial") return;
+    let cancelled = false;
+    void Promise.all([
+      NativeBridge.system.getStatus().catch(() => null),
+      NativeBridge.screensaver.getAerials().catch(() => null)
+    ]).then(([st, aer]) => {
+      if (cancelled || !mountedRef.current) return;
+      if (st) setSysStatus(st);
+      if (aer) setAerialData(aer);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [active, style, prefs.aerialVideoDirs]);
+
+  const isLowFx =
+    typeof document !== "undefined" && document.documentElement.classList.contains("cora-low-fx");
+  const isCompact =
+    sysStatus?.memoryTier === "compact" || aerialData?.memoryTier === "compact" || isLowFx;
+  const isWeakNetwork = detectWeakNetworkClient(aerialData, sysStatus);
+
+  const fallbackAerialScenes = useMemo<ScreensaverScene[]>(
     () => [
       { ...AERIAL_SCENES[0], title: t("screensaver.scene1.title"), subtitle: t("screensaver.scene1.sub") },
       { ...AERIAL_SCENES[1], title: t("screensaver.scene2.title"), subtitle: t("screensaver.scene2.sub") },
@@ -188,6 +261,36 @@ export const ScreensaverOverlay: React.FC<{ phase: SystemPhase; onActiveChange?:
     ],
     [t]
   );
+
+  const aerialScenes = useMemo<ScreensaverScene[]>(() => {
+    if (isCompact) {
+      return fallbackAerialScenes;
+    }
+    const items = aerialData?.items;
+    if (!items || items.length === 0) {
+      return fallbackAerialScenes;
+    }
+    const fallbackById = new Map(fallbackAerialScenes.map((s) => [s.id, s]));
+    return items.map((item, idx) => {
+      const fb = fallbackById.get(item.id) || fallbackAerialScenes[idx % fallbackAerialScenes.length];
+      const isLocallyAvailable = Boolean(item.cached || item.ready);
+      const rawUrl = item.videoUrl || item.url;
+      const allowVideo = Boolean(rawUrl) && (isLocallyAvailable || !isWeakNetwork);
+      return {
+        id: item.id,
+        kicker: item.source === "local-dir" ? t("screensaver.localAerialKicker") : item.kicker || fb.kicker,
+        title: fb && item.source !== "local-dir" && fallbackById.has(item.id) ? fb.title : item.title || fb.title,
+        subtitle:
+          fb && item.source !== "local-dir" && fallbackById.has(item.id)
+            ? fb.subtitle
+            : item.subtitle || fb.subtitle,
+        image: fb.image,
+        videoUrl: allowVideo ? rawUrl : undefined,
+        cached: isLocallyAvailable,
+        source: item.source
+      };
+    });
+  }, [aerialData?.items, fallbackAerialScenes, isCompact, isWeakNetwork, t]);
 
   const cosmosScene = useMemo<ScreensaverScene>(
     () => ({
@@ -208,15 +311,18 @@ export const ScreensaverOverlay: React.FC<{ phase: SystemPhase; onActiveChange?:
 
   useEffect(() => {
     return onScreensaverTrigger(() => {
+      if (suppressed) return;
       FocusEngine.markInput();
       setNow(new Date());
+      setFailedVideoIds(new Set());
+      setLoadedVideoIds(new Set());
       setActive(true);
     });
-  }, []);
+  }, [suppressed]);
 
   // 构建影院海报画廊列表（读取 NAS 影院已刮削高清剧照，无剧照则回退航拍库）
   const galleryScenes = useMemo<ScreensaverScene[]>(() => {
-    if (!active) return aerialScenes;
+    if (!active) return fallbackAerialScenes;
     try {
       const store = loadLocalStore();
       const hits = store.items
@@ -232,14 +338,49 @@ export const ScreensaverOverlay: React.FC<{ phase: SystemPhase; onActiveChange?:
           image: resolveArtworkURL(it.backdropURL || it.posterURL) || ""
         }))
         .filter((s) => Boolean(s.image));
-      return hits.length > 0 ? hits : aerialScenes;
+      return hits.length > 0 ? hits : fallbackAerialScenes;
     } catch {
-      return aerialScenes;
+      return fallbackAerialScenes;
     }
-  }, [active, aerialScenes, t]);
+  }, [active, fallbackAerialScenes, t]);
 
   const activeScenes = style === "cosmos" ? [cosmosScene] : style === "gallery" ? galleryScenes : aerialScenes;
-  const currentScene = activeScenes[sceneIdx % activeScenes.length] || aerialScenes[0];
+  const currentScene = activeScenes[sceneIdx % activeScenes.length] || fallbackAerialScenes[0];
+
+  const markVideoFailed = useCallback((sceneId: string) => {
+    setFailedVideoIds((prev) => {
+      if (prev.has(sceneId)) return prev;
+      const next = new Set(prev);
+      next.add(sceneId);
+      return next;
+    });
+  }, []);
+
+  const markVideoLoaded = useCallback((sceneId: string) => {
+    setLoadedVideoIds((prev) => {
+      if (prev.has(sceneId)) return prev;
+      const next = new Set(prev);
+      next.add(sceneId);
+      return next;
+    });
+  }, []);
+
+  const shouldRenderVideo =
+    active &&
+    style === "aerial" &&
+    !isCompact &&
+    Boolean(currentScene.videoUrl) &&
+    !failedVideoIds.has(currentScene.id);
+
+  // Watchdog: fall back smoothly to SVG illustration if 4K video stalls before first frame
+  useEffect(() => {
+    if (!shouldRenderVideo || loadedVideoIds.has(currentScene.id)) return;
+    const targetId = currentScene.id;
+    const timer = window.setTimeout(() => {
+      markVideoFailed(targetId);
+    }, videoLoadTimeoutMs);
+    return () => window.clearTimeout(timer);
+  }, [shouldRenderVideo, currentScene.id, loadedVideoIds, markVideoFailed, videoLoadTimeoutMs]);
 
   const showThemeHint = useCallback(
     (nextStyle: ScreensaverStyle) => {
@@ -274,11 +415,11 @@ export const ScreensaverOverlay: React.FC<{ phase: SystemPhase; onActiveChange?:
     [activeScenes.length]
   );
 
-  // 空闲检测：屏保 & 自动休眠（视频播放或外部频道期间绝不打断）
+  // 空闲检测：屏保 & 自动休眠（视频播放、投屏或外部频道期间绝不打断）
   useEffect(() => {
     const id = window.setInterval(() => {
       const isMediaBusy =
-        document.documentElement.classList.contains("native-video-playing") || phase === "web";
+        suppressed || document.documentElement.classList.contains("native-video-playing") || phase === "web";
       if (isMediaBusy) {
         FocusEngine.markInput();
         return;
@@ -293,11 +434,13 @@ export const ScreensaverOverlay: React.FC<{ phase: SystemPhase; onActiveChange?:
       }
       if (!active && prefs.screensaverMinutes > 0 && idleMs >= prefs.screensaverMinutes * 60_000) {
         setNow(new Date());
+        setFailedVideoIds(new Set());
+        setLoadedVideoIds(new Set());
         setActive(true);
       }
     }, 5000);
     return () => window.clearInterval(id);
-  }, [active, phase, prefs.screensaverMinutes, prefs.autoSleepMinutes]);
+  }, [active, phase, suppressed, prefs.screensaverMinutes, prefs.autoSleepMinutes]);
 
   // 屏保激活时：更新时钟、每 30s 防烧屏位移、每 26s 自动轮播下一幅风光
   useEffect(() => {
@@ -312,18 +455,50 @@ export const ScreensaverOverlay: React.FC<{ phase: SystemPhase; onActiveChange?:
     };
   }, [active]);
 
-  // 屏保内交互：左/右键切图、上键切主题、确认/返回/点击唤醒退出
-  useEffect(() => {
+  // 屏保内交互：左/右键切图、上键切主题、确认/返回/点击/远程控制命令唤醒退出（禁止透传到 AppManager）
+  useLayoutEffect(() => {
     if (!active) return;
+    const offModal = InputRouter.pushModalOverlay("screensaver");
+    const handledCmds = new WeakSet<object>();
     const dismiss = (e?: Event) => {
       if (e) {
         e.preventDefault();
         e.stopPropagation();
       }
+      if (!activeRef.current) return;
+      activeRef.current = false;
       FocusEngine.markInput();
       NativeBridge.sound("back");
       setActive(false);
     };
+    const handleRemoteCmd = (cmd: Parameters<Parameters<typeof NativeBridge.onRemoteCommand>[0]>[0]): boolean => {
+      if (!activeRef.current || !cmd || typeof cmd !== "object") return false;
+      if (cmd.type === "audio" || cmd.type === "volume_hud" || cmd.type === "cast") return false;
+      handledCmds.add(cmd);
+      if (cmd.type === "nav") {
+        if (cmd.key === "right") {
+          stepScene(1);
+          return true;
+        }
+        if (cmd.key === "left") {
+          stepScene(-1);
+          return true;
+        }
+        if (cmd.key === "up") {
+          cycleStyle();
+          return true;
+        }
+        dismiss();
+        return true;
+      }
+      dismiss();
+      return true;
+    };
+    InputRouter.setScreensaverHandler(handleRemoteCmd);
+    const offBack = InputRouter.pushBackHandler(() => {
+      dismiss();
+      return true;
+    });
     const onPointerDown = (e: Event) => dismiss(e);
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "MediaPlayPause" || e.key === "MediaTrackNext" || e.key === "MediaTrackPrevious") return;
@@ -353,25 +528,14 @@ export const ScreensaverOverlay: React.FC<{ phase: SystemPhase; onActiveChange?:
     window.addEventListener("keydown", onKeyDown, true);
     window.addEventListener("wheel", onWheel, true);
     const unsubRemote = NativeBridge.onRemoteCommand((cmd) => {
-      if (cmd?.type === "audio") return;
-      if (cmd?.type === "nav") {
-        if (cmd.key === "right") {
-          stepScene(1);
-          return;
-        }
-        if (cmd.key === "left") {
-          stepScene(-1);
-          return;
-        }
-        if (cmd.key === "up") {
-          cycleStyle();
-          return;
-        }
-      }
-      dismiss();
+      if (!cmd || (typeof cmd === "object" && handledCmds.has(cmd))) return;
+      handleRemoteCmd(cmd);
     });
 
     return () => {
+      offModal();
+      offBack();
+      InputRouter.setScreensaverHandler(null);
       window.removeEventListener("pointerdown", onPointerDown, true);
       window.removeEventListener("keydown", onKeyDown, true);
       window.removeEventListener("wheel", onWheel, true);
@@ -392,6 +556,13 @@ export const ScreensaverOverlay: React.FC<{ phase: SystemPhase; onActiveChange?:
     weekday: weekdayStr
   });
 
+  const captionSubtitle =
+    style === "aerial" && isCompact
+      ? `${currentScene.subtitle} · ${t("screensaver.compactFallback")}`
+      : style === "aerial" && !shouldRenderVideo && currentScene.videoUrl === undefined && isWeakNetwork
+        ? `${currentScene.subtitle} · ${t("screensaver.weakNetFallback")}`
+        : currentScene.subtitle;
+
   return (
     <AnimatePresence>
       {active && (
@@ -406,14 +577,31 @@ export const ScreensaverOverlay: React.FC<{ phase: SystemPhase; onActiveChange?:
             <div className="tv-ss-stage">
               <AnimatePresence mode="sync" initial={false}>
                 <motion.div
-                  key={currentScene.id}
-                  className="tv-ss-backdrop"
+                  key={`${currentScene.id}-${shouldRenderVideo ? "video" : "img"}`}
+                  className={`tv-ss-backdrop ${shouldRenderVideo ? "is-video" : ""}`}
                   initial={{ opacity: 0 }}
                   animate={{ opacity: 1 }}
                   exit={{ opacity: 0 }}
                   transition={{ duration: 1.1, ease: ease.inOut }}
                 >
-                  <img className="tv-ss-backdrop-media" src={currentScene.image} alt={currentScene.title} />
+                  {shouldRenderVideo ? (
+                    <video
+                      key={currentScene.id}
+                      className="tv-ss-backdrop-video"
+                      src={currentScene.videoUrl}
+                      poster={currentScene.image}
+                      autoPlay
+                      loop
+                      muted
+                      playsInline
+                      preload="auto"
+                      onCanPlay={() => markVideoLoaded(currentScene.id)}
+                      onLoadedData={() => markVideoLoaded(currentScene.id)}
+                      onError={() => markVideoFailed(currentScene.id)}
+                    />
+                  ) : (
+                    <img className="tv-ss-backdrop-media" src={currentScene.image} alt={currentScene.title} />
+                  )}
                 </motion.div>
               </AnimatePresence>
               <div className="tv-ss-vignette" />
@@ -423,12 +611,19 @@ export const ScreensaverOverlay: React.FC<{ phase: SystemPhase; onActiveChange?:
                 animate={{ x: ox * 0.45, y: oy * 0.45 }}
                 transition={{ duration: 2.4, ease: ease.inOut }}
               >
-                <div className="tv-ss-kicker">
-                  {style === "gallery" ? <Film size="1em" /> : <Compass size="1em" />}
-                  <span>{currentScene.kicker}</span>
-                </div>
-                <div className="tv-ss-loc-title">{currentScene.title}</div>
-                <div className="tv-ss-loc-sub">{currentScene.subtitle}</div>
+                <motion.div
+                  key={currentScene.id}
+                  initial={{ opacity: 0, y: 12 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.5, ease: ease.out }}
+                >
+                  <div className="tv-ss-kicker">
+                    {style === "gallery" ? <Film size="1em" /> : <Compass size="1em" />}
+                    <span>{currentScene.kicker}</span>
+                  </div>
+                  <div className="tv-ss-loc-title">{currentScene.title}</div>
+                  <div className="tv-ss-loc-sub">{captionSubtitle}</div>
+                </motion.div>
               </motion.div>
 
               <motion.div
@@ -498,11 +693,7 @@ export const ScreensaverOverlay: React.FC<{ phase: SystemPhase; onActiveChange?:
           </AnimatePresence>
 
           {audio.currentTrack && (
-            <motion.div
-              className="tv-ss-now-playing"
-              animate={{ x: -ox * 0.5, y: oy * 0.4 }}
-              transition={{ duration: 2.4, ease: ease.inOut }}
-            >
+            <div className="tv-ss-now-playing">
               <div className="tv-ss-np-cover">
                 {audio.currentTrack.coverUrl ? (
                   <img src={audio.currentTrack.coverUrl} alt={audio.currentTrack.title} />
@@ -512,11 +703,9 @@ export const ScreensaverOverlay: React.FC<{ phase: SystemPhase; onActiveChange?:
               </div>
               <div className="tv-ss-np-meta">
                 <div className="tv-ss-np-title">{audio.currentTrack.title}</div>
-                <div className="tv-ss-np-artist">
-                  {audio.currentTrack.artist} · {audio.isPlaying ? t("cc.audioPlaying") : t("cc.audioPaused")}
-                </div>
+                <div className="tv-ss-np-artist">{audio.currentTrack.artist}</div>
               </div>
-            </motion.div>
+            </div>
           )}
         </motion.div>
       )}

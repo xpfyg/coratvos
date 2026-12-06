@@ -1,0 +1,72 @@
+/* ==========================================================================
+   Right-Edge 1.5s Vertical Volume HUD — Cinema Noir Glass
+   Zero hardcoded px — strictly scaled via --u and design tokens.
+   ========================================================================== */
+
+.volume-hud-layer {
+  position: fixed;
+  right: var(--safe-x);
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 90;
+  pointer-events: none;
+}
+
+.volume-hud-pill {
+  width: calc(68 * var(--u));
+  padding: calc(18 * var(--u)) calc(12 * var(--u));
+  border-radius: var(--r-pill);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: calc(14 * var(--u));
+  color: var(--c-label-1);
+  box-shadow: var(--glass-edge), var(--elev-focus);
+}
+
+.volume-hud-icon {
+  display: grid;
+  place-items: center;
+  font-size: calc(26 * var(--u));
+  color: var(--c-label-1);
+}
+
+.volume-hud-pill.is-muted .volume-hud-icon {
+  color: var(--c-label-2);
+}
+
+.volume-hud-track {
+  width: calc(8 * var(--u));
+  height: calc(180 * var(--u));
+  border-radius: var(--r-pill);
+  background: rgba(255, 255, 255, 0.16);
+  overflow: hidden;
+  display: flex;
+  align-items: flex-end;
+}
+
+.volume-hud-fill {
+  width: 100%;
+  border-radius: var(--r-pill);
+  background: var(--c-label-1);
+  transition: height 140ms var(--ease-out);
+}
+
+.volume-hud-pill.is-muted .volume-hud-fill {
+  background: var(--c-label-3);
+}
+
+.volume-hud-val {
+  color: var(--c-label-1);
+  letter-spacing: 0.01em;
+}
+
+.volume-hud-cec {
+  padding: calc(2 * var(--u)) calc(7 * var(--u));
+  border-radius: var(--r-pill);
+  background: rgba(255, 255, 255, 0.14);
+  color: var(--c-label-2);
+  font-size: calc(16 * var(--u));
+  font-weight: var(--fw-semibold);
+  letter-spacing: 0.04em;
+}

@@ -1,7 +1,7 @@
 .app-switcher-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 60;
+  z-index: 68;
   display: flex;
   flex-direction: column;
   justify-content: space-between;

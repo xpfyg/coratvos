@@ -1,0 +1,294 @@
+/* ==========================================================================
+   Fullscreen Immersive OOBE Wizard — Cinema Noir Glass
+   Zero hardcoded px — strictly scaled via --u and design tokens.
+   ========================================================================== */
+
+.oobe-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 300;
+  background:
+    radial-gradient(ellipse 90% 70% at 50% 10%, rgba(44, 72, 128, 0.28), transparent 65%),
+    radial-gradient(ellipse 80% 60% at 85% 90%, rgba(28, 44, 82, 0.24), transparent 70%),
+    var(--c-canvas);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: var(--safe-y) var(--safe-x);
+  gap: calc(28 * var(--u));
+  color: var(--c-label-1);
+}
+
+.oobe-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: calc(24 * var(--u));
+}
+
+.oobe-brand {
+  display: flex;
+  align-items: center;
+  gap: calc(14 * var(--u));
+}
+
+.oobe-brand-dot {
+  width: calc(16 * var(--u));
+  height: calc(16 * var(--u));
+  border-radius: 50%;
+  background: var(--c-label-1);
+  box-shadow: 0 0 calc(20 * var(--u)) rgba(255, 255, 255, 0.45);
+}
+
+.oobe-steps {
+  display: flex;
+  align-items: center;
+  gap: calc(12 * var(--u));
+}
+
+.oobe-step-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(8 * var(--u));
+  padding: calc(8 * var(--u)) calc(18 * var(--u));
+  border-radius: var(--r-pill);
+  background: rgba(255, 255, 255, 0.06);
+  box-shadow: var(--glass-edge);
+  color: var(--c-label-2);
+  font-size: var(--fs-footnote);
+  font-weight: var(--fw-medium);
+  transition: background-color 220ms var(--ease-out), color 220ms var(--ease-out);
+}
+
+.oobe-step-pill.is-active {
+  background: var(--c-focus);
+  color: var(--c-on-focus);
+}
+
+.oobe-step-pill.is-done {
+  background: rgba(48, 209, 88, 0.18);
+  color: var(--c-label-1);
+}
+
+.oobe-stage {
+  flex: 1;
+  min-height: 0;
+  border-radius: var(--r-sheet);
+  padding: calc(44 * var(--u)) calc(52 * var(--u));
+  box-shadow: var(--glass-edge), var(--elev-focus);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: calc(28 * var(--u));
+  overflow-y: auto;
+}
+
+.oobe-stage-inner {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: calc(28 * var(--u));
+}
+
+.oobe-head {
+  display: flex;
+  flex-direction: column;
+  gap: calc(10 * var(--u));
+}
+
+.oobe-lang-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: calc(20 * var(--u));
+}
+
+.oobe-lang-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: calc(16 * var(--u));
+  padding: calc(28 * var(--u)) calc(32 * var(--u));
+  border-radius: var(--r-card);
+  background: rgba(255, 255, 255, 0.075);
+  box-shadow: var(--glass-edge), var(--elev-rest);
+  color: var(--c-label-1);
+  text-align: left;
+  transition: scale var(--dur-focus) var(--ease-spring), background-color 180ms var(--ease-out);
+}
+
+.oobe-lang-card.is-selected {
+  box-shadow: inset 0 0 0 calc(2 * var(--u)) rgba(255, 255, 255, 0.45), var(--elev-rest);
+}
+
+.oobe-lang-card.is-focused {
+  background: var(--c-focus);
+  color: var(--c-on-focus);
+  scale: var(--focus-scale-small);
+  box-shadow: var(--elev-focus);
+}
+
+.oobe-lang-card.is-focused .oobe-lang-sub {
+  color: rgba(11, 11, 15, 0.65);
+}
+
+.oobe-lang-meta {
+  display: flex;
+  flex-direction: column;
+  gap: calc(4 * var(--u));
+}
+
+.oobe-lang-sub {
+  color: var(--c-label-2);
+}
+
+.oobe-two-col {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 0.65fr);
+  gap: calc(32 * var(--u));
+  align-items: start;
+}
+
+.oobe-panel-stack {
+  display: flex;
+  flex-direction: column;
+  gap: calc(16 * var(--u));
+}
+
+.oobe-info-card {
+  border-radius: var(--r-card);
+  padding: calc(22 * var(--u)) calc(24 * var(--u));
+  background: rgba(255, 255, 255, 0.07);
+  box-shadow: var(--glass-edge);
+  display: flex;
+  flex-direction: column;
+  gap: calc(10 * var(--u));
+}
+
+.oobe-status-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: calc(16 * var(--u));
+}
+
+.oobe-status-chip {
+  display: flex;
+  align-items: center;
+  gap: calc(12 * var(--u));
+  padding: calc(16 * var(--u)) calc(20 * var(--u));
+  border-radius: var(--r-card);
+  background: rgba(255, 255, 255, 0.065);
+  box-shadow: var(--glass-edge);
+}
+
+.oobe-status-chip.is-ok {
+  background: rgba(48, 209, 88, 0.14);
+}
+
+.oobe-qr-box {
+  border-radius: var(--r-card);
+  padding: calc(26 * var(--u));
+  background: rgba(255, 255, 255, 0.065);
+  box-shadow: var(--glass-edge);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: calc(16 * var(--u));
+  text-align: center;
+}
+
+.oobe-qr-frame {
+  width: calc(260 * var(--u));
+  height: calc(260 * var(--u));
+  padding: calc(14 * var(--u));
+  border-radius: var(--r-card);
+  background: #ffffff;
+  display: grid;
+  place-items: center;
+}
+
+.oobe-qr-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.oobe-wifi-list {
+  display: flex;
+  flex-direction: column;
+  gap: calc(8 * var(--u));
+  max-height: calc(220 * var(--u));
+  overflow-y: auto;
+}
+
+.oobe-wifi-connect-row {
+  display: flex;
+  align-items: flex-end;
+  gap: calc(14 * var(--u));
+}
+
+.oobe-av-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: calc(22 * var(--u));
+}
+
+.oobe-av-card {
+  border-radius: var(--r-card);
+  padding: calc(26 * var(--u)) calc(28 * var(--u));
+  background: rgba(255, 255, 255, 0.07);
+  box-shadow: var(--glass-edge);
+  display: flex;
+  flex-direction: column;
+  gap: calc(14 * var(--u));
+}
+
+.oobe-av-title {
+  display: flex;
+  align-items: center;
+  gap: calc(12 * var(--u));
+}
+
+.oobe-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(6 * var(--u));
+  align-self: flex-start;
+  padding: calc(6 * var(--u)) calc(14 * var(--u));
+  border-radius: var(--r-pill);
+  background: rgba(255, 255, 255, 0.12);
+  color: var(--c-label-1);
+}
+
+.oobe-badge.is-ok {
+  background: rgba(48, 209, 88, 0.22);
+  color: #86efac;
+}
+
+.oobe-summary-list {
+  display: flex;
+  flex-direction: column;
+  gap: calc(14 * var(--u));
+}
+
+.oobe-summary-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: calc(20 * var(--u)) calc(24 * var(--u));
+  border-radius: var(--r-card);
+  background: rgba(255, 255, 255, 0.07);
+  box-shadow: var(--glass-edge);
+}
+
+.oobe-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: calc(16 * var(--u));
+}
+
+.oobe-footer-group {
+  display: flex;
+  align-items: center;
+  gap: calc(14 * var(--u));
+}

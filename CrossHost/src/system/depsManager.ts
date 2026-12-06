@@ -4,11 +4,12 @@ import os from "node:os";
 import path from "node:path";
 import { FfmpegFallbackEngine } from "../player/ffmpegFallback";
 import { MpvEngine } from "../player/mpvEngine";
+import { UxPlayManager } from "../casting/uxplayManager";
 import { CecBridge } from "./cecBridge";
 import { sysLog } from "./systemLogger";
 
 export interface RuntimeDepInfo {
-  id: "mpv" | "ffmpeg" | "bluetooth-cli" | "audio-switch" | "libcec";
+  id: "mpv" | "ffmpeg" | "bluetooth-cli" | "audio-switch" | "libcec" | "uxplay";
   name: string;
   description: string;
   required: boolean;
@@ -122,6 +123,7 @@ export class DepsManager {
     const mpvFound = MpvEngine.locateBinary(this.projectRoot);
     const ffmpegPath = FfmpegFallbackEngine.locateBinary("ffmpeg");
     const cecPath = CecBridge.locateBinary();
+    const uxplayPath = UxPlayManager.locateBinary(this.projectRoot);
 
     const btBin =
       process.platform === "darwin"
@@ -232,6 +234,24 @@ export class DepsManager {
             : isWin
               ? "安装 Pulse-Eight USB-CEC Driver"
               : "apt install cec-utils / pacman -S libcec"
+      },
+      {
+        id: "uxplay",
+        name: "UxPlay AirPlay 无线镜像服务",
+        description: "支持 iPhone / iPad / Mac 隔空播放屏幕镜像与音频投屏至电视",
+        required: false,
+        installed: Boolean(uxplayPath),
+        canAutoInstall: !isStandaloneOs && Boolean(pm) && !isWin,
+        packageManager: isStandaloneOs ? "coraos-builtin" : isWin ? null : pm?.id ?? null,
+        binaryPath: uxplayPath,
+        version: readFirstLineVersion(uxplayPath, ["-v"]),
+        installHint: isStandaloneOs
+          ? builtinHint
+          : isMac
+            ? "brew install uxplay"
+            : isWin
+              ? "Windows 暂请使用内置 DLNA 投屏"
+              : "apt install uxplay gstreamer1.0-plugins-good gstreamer1.0-libav libavahi-compat-libdnssd1"
       }
     ];
   }
@@ -323,7 +343,8 @@ export class DepsManager {
         ffmpeg: "ffmpeg",
         "bluetooth-cli": "blueutil",
         "audio-switch": "switchaudio-osx",
-        libcec: "libcec"
+        libcec: "libcec",
+        uxplay: "uxplay"
       };
       const pkg = pkgMap[id];
       const res = await execCmd(pm.bin, ["install", pkg], 300_000, {
@@ -374,21 +395,32 @@ export class DepsManager {
           ffmpeg: ["ffmpeg"],
           "bluetooth-cli": ["bluez"],
           "audio-switch": ["pulseaudio-utils", "wireplumber"],
-          libcec: ["cec-utils"]
+          libcec: ["cec-utils"],
+          uxplay: [
+            "uxplay",
+            "libavahi-compat-libdnssd1",
+            "gstreamer1.0-plugins-base",
+            "gstreamer1.0-plugins-good",
+            "gstreamer1.0-plugins-bad",
+            "gstreamer1.0-libav",
+            "gstreamer1.0-vaapi"
+          ]
         },
         pacman: {
           mpv: ["mpv"],
           ffmpeg: ["ffmpeg"],
           "bluetooth-cli": ["bluez-utils"],
           "audio-switch": ["libpulse", "wireplumber"],
-          libcec: ["libcec"]
+          libcec: ["libcec"],
+          uxplay: ["uxplay", "gst-plugins-good", "gst-plugins-bad", "gst-libav", "gstreamer-vaapi", "avahi"]
         },
         dnf: {
           mpv: ["mpv"],
           ffmpeg: ["ffmpeg"],
           "bluetooth-cli": ["bluez"],
           "audio-switch": ["pulseaudio-utils", "wireplumber"],
-          libcec: ["libcec"]
+          libcec: ["libcec"],
+          uxplay: ["uxplay", "gstreamer1-plugins-good", "gstreamer1-plugins-bad-free", "gstreamer1-libav"]
         }
       };
       const pkgs = map[pm.id]?.[id] || [];

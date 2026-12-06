@@ -158,53 +158,6 @@ html[data-reduce-motion="true"] .aurora-blob {
   margin-top: var(--s-2);
 }
 
-.profile-switch-list {
-  display: flex;
-  flex-direction: column;
-  gap: var(--s-2);
-  padding: var(--s-2) var(--s-8) var(--s-6);
-}
-.profile-switch-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: var(--s-3) var(--s-4);
-  border-radius: var(--r-card);
-  background: rgba(255, 255, 255, 0.06);
-  color: var(--c-label-1);
-  box-shadow: var(--glass-edge);
-  transition: scale var(--dur-focus) var(--ease-spring);
-}
-.profile-switch-row.is-focused {
-  background: var(--c-focus);
-  color: var(--c-on-focus);
-  scale: 1.02;
-  box-shadow: var(--elev-focus);
-}
-.profile-switch-left {
-  display: flex;
-  align-items: center;
-  gap: var(--s-3);
-}
-.profile-switch-avatar {
-  width: calc(52 * var(--u));
-  height: calc(52 * var(--u));
-  border-radius: 50%;
-  display: grid;
-  place-items: center;
-  color: #fff;
-}
-.profile-switch-avatar svg {
-  width: calc(26 * var(--u));
-  height: calc(26 * var(--u));
-}
-.profile-kids-tag {
-  padding: calc(4 * var(--u)) calc(12 * var(--u));
-  border-radius: var(--r-pill);
-  background: rgba(48, 209, 88, 0.18);
-  color: var(--c-positive);
-}
-
 /* ---------------- PIN Pad ---------------- */
 .pin-pad-wrap {
   display: flex;
@@ -897,6 +850,187 @@ html[data-reduce-motion="true"] .home-wallpaper-caustics {
   flex-wrap: wrap;
   gap: calc(14 * var(--u));
   padding-bottom: calc(20 * var(--u));
+}
+
+/* ---------------- App Folder Icon (5:3 Cinema Noir) ---------------- */
+.app-folder-icon {
+  background: rgba(255, 255, 255, 0.08);
+  box-shadow: var(--glass-edge), var(--elev-rest);
+  padding: calc(14 * var(--u));
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.app-folder-grid {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+  gap: calc(10 * var(--u));
+}
+
+.app-folder-grid.is-dense {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+  gap: calc(8 * var(--u));
+}
+
+.app-folder-mini {
+  width: 100%;
+  height: 100%;
+  aspect-ratio: 5 / 3;
+  border-radius: calc(8 * var(--u));
+  overflow: hidden;
+  box-shadow: inset 0 0 0 calc(1 * var(--u)) rgba(255, 255, 255, 0.14);
+}
+
+.app-folder-mini img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.app-folder-badge {
+  position: absolute;
+  right: calc(12 * var(--u));
+  bottom: calc(10 * var(--u));
+  display: inline-flex;
+  align-items: center;
+  gap: calc(5 * var(--u));
+  padding: calc(3 * var(--u)) calc(10 * var(--u));
+  border-radius: var(--r-pill);
+  background: rgba(10, 12, 18, 0.78);
+  box-shadow: var(--glass-edge);
+  color: var(--c-label-1);
+  font-size: calc(18 * var(--u));
+  font-weight: var(--fw-semibold);
+}
+
+/* ---------------- Context Menu & Folder Expansion Modal ---------------- */
+.home-modal-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 65;
+  display: grid;
+  place-items: center;
+}
+
+.home-modal-backdrop {
+  position: absolute;
+  inset: 0;
+  background: rgba(3, 4, 8, 0.68);
+}
+
+.home-context-menu {
+  position: relative;
+  z-index: 1;
+  width: calc(580 * var(--u));
+  max-width: calc(100vw - 2 * var(--safe-x));
+  border-radius: var(--r-sheet);
+  padding: calc(30 * var(--u));
+  box-shadow: var(--glass-edge), var(--elev-focus);
+  display: flex;
+  flex-direction: column;
+  gap: calc(18 * var(--u));
+}
+
+.home-context-head {
+  display: flex;
+  flex-direction: column;
+  gap: calc(4 * var(--u));
+}
+
+.home-context-list {
+  display: flex;
+  flex-direction: column;
+  gap: calc(10 * var(--u));
+}
+
+.home-folder-modal {
+  position: relative;
+  z-index: 1;
+  width: calc(1280 * var(--u));
+  max-width: calc(100vw - 2 * var(--safe-x));
+  max-height: calc(860 * var(--u));
+  border-radius: var(--r-sheet);
+  padding: calc(36 * var(--u));
+  box-shadow: var(--glass-edge), var(--elev-focus);
+  display: flex;
+  flex-direction: column;
+  gap: calc(28 * var(--u));
+  overflow-y: auto;
+}
+
+.home-folder-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: calc(20 * var(--u));
+}
+
+.home-folder-modal-head-actions {
+  display: flex;
+  align-items: center;
+  gap: calc(12 * var(--u));
+}
+
+.home-folder-rename-row {
+  width: 100%;
+  display: flex;
+  align-items: flex-end;
+  gap: calc(14 * var(--u));
+}
+
+.home-folder-modal-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: calc(26 * var(--u));
+}
+
+.home-folder-modal-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: calc(12 * var(--u));
+}
+
+.home-folder-modal-tile {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: calc(12 * var(--u));
+  outline: none;
+}
+
+.home-folder-modal-art {
+  position: relative;
+  width: var(--icon-w);
+  height: var(--icon-h);
+  border-radius: var(--r-icon);
+  overflow: hidden;
+  background: #1a1a1f;
+  box-shadow: var(--elev-rest);
+  transition: scale var(--dur-focus) var(--ease-spring), box-shadow var(--dur-focus) var(--ease-out);
+}
+
+.home-folder-modal-tile.is-focused .home-folder-modal-art {
+  scale: var(--focus-scale-small);
+  box-shadow: var(--elev-focus);
+}
+
+.home-folder-modal-name {
+  color: var(--c-label-1);
+  max-width: var(--icon-w);
+}
+
+.home-folder-modal-item-actions {
+  display: flex;
+  align-items: center;
+  gap: calc(10 * var(--u));
 }
 
 /* ---------------- App Host ---------------- */

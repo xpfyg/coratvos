@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Check, ChevronRight, CornerLeftUp, Folder, FolderCheck, Plus, RefreshCw, X } from "lucide-react";
 import { FocusGroup, Sheet, TVButton, TVCard, TVScrollView } from "@cora/sdk";
 import { dedupeSelectedPaths, listWebDAVSubfolders, normalizeRelativePath } from "../services/webdavClient";
@@ -50,21 +50,36 @@ const FolderPickerBody: React.FC<{
   const [selected, setSelected] = useState<string[]>(() => dedupeSelectedPaths(initialSelectedPaths));
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const reqSeqRef = useRef(0);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      reqSeqRef.current++;
+    };
+  }, []);
 
   const loadDir = useCallback(
     async (relPath: string) => {
       const target = normalizeRelativePath(relPath);
+      const seq = ++reqSeqRef.current;
       setLoading(true);
       setError(null);
       try {
         const res = await listWebDAVSubfolders(server, target);
+        if (!mountedRef.current || seq !== reqSeqRef.current) return;
         setCurrentPath(res.currentPath);
         setFolders(res.folders);
         setVideoCount(res.videoCountInCurrent);
       } catch (err) {
+        if (!mountedRef.current || seq !== reqSeqRef.current) return;
         setError((err as Error).message || "目录读取失败");
       } finally {
-        setLoading(false);
+        if (mountedRef.current && seq === reqSeqRef.current) {
+          setLoading(false);
+        }
       }
     },
     [server]

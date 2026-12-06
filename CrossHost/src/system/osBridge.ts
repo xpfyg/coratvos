@@ -29,6 +29,81 @@ export interface OSMemoryStats {
   pressureCritical: boolean;
 }
 
+export function resolveMacAudioDeviceName(
+  id: string,
+  availableNames: string[],
+  deviceName?: string
+): string | null {
+  const cleanId = String(id || "").trim();
+  if (!cleanId || cleanId === "auto") return null;
+  const cleanNames = availableNames.map((n) => n.trim()).filter(Boolean);
+  const candidates: string[] = [];
+  if (typeof deviceName === "string" && deviceName.trim()) {
+    candidates.push(deviceName.trim());
+  }
+  const stripped = cleanId.replace(/^coreaudio\//i, "").trim();
+  if (stripped) candidates.push(stripped);
+  if (!cleanId.includes("/")) candidates.push(cleanId);
+
+  for (const cand of candidates) {
+    const exact = cleanNames.find((n) => n === cand);
+    if (exact) return exact;
+    const ci = cleanNames.find((n) => n.toLowerCase() === cand.toLowerCase());
+    if (ci) return ci;
+  }
+  for (const cand of candidates) {
+    const lower = cand.toLowerCase();
+    const partial = cleanNames.find((n) => lower.includes(n.toLowerCase()) || n.toLowerCase().includes(lower));
+    if (partial) return partial;
+  }
+  const stopTokens = new Set(["in", "out", "the", "and", "for", "device", "built", "engine", "coreaudio", "audio"]);
+  const tokenize = (raw: string): string[] =>
+    raw
+      .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+      .replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2")
+      .toLowerCase()
+      .split(/[^a-z0-9\u4e00-\u9fff]+/)
+      .filter(Boolean)
+      .map((tok) => (tok.length > 3 && tok.endsWith("s") ? tok.slice(0, -1) : tok));
+  for (const cand of candidates) {
+    const candTokens = new Set(tokenize(cand).filter((t) => t.length >= 2 && !stopTokens.has(t)));
+    if (candTokens.size === 0) continue;
+    let bestName: string | null = null;
+    let bestHits = 0;
+    for (const name of cleanNames) {
+      const nameTokens = tokenize(name);
+      let hits = 0;
+      for (const tok of nameTokens) {
+        if (candTokens.has(tok)) hits += 1;
+      }
+      if (hits > bestHits) {
+        bestHits = hits;
+        bestName = name;
+      }
+    }
+    if (bestName && bestHits > 0) return bestName;
+  }
+  if (typeof deviceName === "string" && deviceName.trim()) return deviceName.trim();
+  if (!cleanId.includes("/")) return cleanId;
+  return null;
+}
+
+export function computeDisplayAudioCapabilities(spec: {
+  tvosMode: boolean;
+  platform: string;
+  primaryColorDepth?: number;
+  mpvAvailable: boolean;
+}): { hdrSupported: boolean; audioPassthroughSupported: boolean } {
+  const hdrSupported =
+    (spec.tvosMode && spec.platform === "linux") ||
+    (spec.primaryColorDepth ?? 24) >= 30 ||
+    spec.mpvAvailable;
+  return {
+    hdrSupported,
+    audioPassthroughSupported: Boolean(spec.mpvAvailable)
+  };
+}
+
 function runSync(cmd: string, args: string[], timeout = 2500): string {
   try {
     return execFileSync(cmd, args, { encoding: "utf8", timeout }).trim();
@@ -396,19 +471,24 @@ public class WinAudioHelper {
     }
   }
 
-  public toggleMute(): boolean {
-    const cur = this.getSystemAudio();
-    const nextMuted = !cur.muted;
+  public setSystemMute(muted: boolean) {
     if (process.platform === "darwin") {
-      void runAsync("osascript", ["-e", `set volume output muted ${nextMuted}`]);
+      void runAsync("osascript", ["-e", `set volume output muted ${muted}`]);
     } else if (process.platform === "win32") {
-      const mFlag = nextMuted ? "true" : "false";
+      const mFlag = muted ? "true" : "false";
       const ps = `Add-Type -TypeDefinition 'using System;using System.Runtime.InteropServices;[Guid("5CDF2C82-841E-4546-9722-0CF74078229A"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]public interface IAudioEndpointVolume{int f0();int f1();int f2();int f3();int f4();int f5();int f6();int f7();int f8();int SetMute([MarshalAs(UnmanagedType.Bool)] bool b,ref Guid g);}[Guid("D666063F-1587-4E43-81F1-B948E807363F"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]public interface IMMDevice{int Activate(ref Guid iid,int c,IntPtr p,[MarshalAs(UnmanagedType.IUnknown)] out object o);}[Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]public interface IMMDeviceEnumerator{int f0();int GetDefaultAudioEndpoint(int d,int r,out IMMDevice dev);}[ComImport,Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")]public class MMD{}public class M{public static void Set(bool m){var e=(IMMDeviceEnumerator)(new MMD());IMMDevice d;e.GetDefaultAudioEndpoint(0,1,out d);Guid g=typeof(IAudioEndpointVolume).GUID;object o;d.Activate(ref g,23,IntPtr.Zero,out o);Guid z=Guid.Empty;((IAudioEndpointVolume)o).SetMute(m,ref z);}}' -ErrorAction SilentlyContinue;[M]::Set($${mFlag})`;
       void runAsync("powershell", ["-NoProfile", "-Command", ps], 3500);
     } else if (process.platform === "linux") {
-      if (hasCmd("wpctl")) void runAsync("wpctl", ["set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"]);
-      else if (hasCmd("pactl")) void runAsync("pactl", ["set-sink-mute", "@DEFAULT_AUDIO_SINK@", "toggle"]);
+      const flag = muted ? "1" : "0";
+      if (hasCmd("wpctl")) void runAsync("wpctl", ["set-mute", "@DEFAULT_AUDIO_SINK@", flag]);
+      else if (hasCmd("pactl")) void runAsync("pactl", ["set-sink-mute", "@DEFAULT_AUDIO_SINK@", flag]);
     }
+  }
+
+  public toggleMute(): boolean {
+    const cur = this.getSystemAudio();
+    const nextMuted = !cur.muted;
+    this.setSystemMute(nextMuted);
     return nextMuted;
   }
 
@@ -501,7 +581,7 @@ public class WinAudioHelper {
     return [];
   }
 
-  public async selectAudioDevice(id: string): Promise<boolean> {
+  public async selectAudioDevice(id: string, deviceName?: string): Promise<boolean> {
     if (!id || id === "auto") return true;
     if (process.platform === "linux") {
       const sinkName = id.replace(/^(pulse|pipewire)\//, "");
@@ -515,11 +595,20 @@ public class WinAudioHelper {
       }
       return true;
     }
-    if (process.platform === "darwin" && !id.includes("/")) {
+    if (process.platform === "darwin") {
       const sas = resolveBin("SwitchAudioSource");
       if (sas) {
-        const res = await runAsync(sas, ["-s", id, "-t", "output"]);
-        return res.ok;
+        const allOut = runSync(sas, ["-a", "-t", "output"]);
+        const availableNames = allOut
+          .split(/\r?\n/)
+          .map((s) => s.trim())
+          .filter(Boolean);
+        const fallbackNames = availableNames.length > 0 ? availableNames : this.listAudioDevices().map((d) => d.name);
+        const resolved = resolveMacAudioDeviceName(id, fallbackNames, deviceName);
+        if (resolved) {
+          const res = await runAsync(sas, ["-s", resolved, "-t", "output"]);
+          return res.ok;
+        }
       }
     }
     if (process.platform === "win32") {

@@ -1,10 +1,10 @@
 /**
- * textInputBridge —— TV 端系统级文本输入联动桥接（支持手机遥控器联动 + 电视屏幕软键盘 OSK）。
+ * textInputBridge —— TV 端系统级文本输入联动桥接（手机遥控器直弹输入 + 角落轻量提示）。
  *
  * 当系统 UI、内置应用或同源已安装应用内的任意可编辑输入框获得焦点时，
- * 自动通过 NativeBridge.syncTextInput 通知 CrossHost，进而唤起手机遥控器 /
- * iOS 控制端的联动软键盘弹窗；若由遥控器 OK 确认键触发（data-cora-open-osk="1"），
- * 同步唤起电视端屏幕软键盘（TVOnScreenKeyboard），三端（电视软键盘 / 手机 / 物理键盘）实时双向同步。
+ * 保留电视端输入框原位光标激活态（绝不弹出遮挡式电视软键盘），
+ * 并通过 NativeBridge.syncTextInput 通知 CrossHost，直接唤醒手机遥控器（RemoteWeb 等）
+ * 自动弹出输入框实时打字上屏；外接物理键盘仍可直接盲打。
  */
 import { NativeBridge } from "../bridge/nativeBridge";
 import { FocusEngine } from "../focus/FocusEngine";
@@ -40,8 +40,8 @@ export interface EditableElementLike {
   dispatchEvent?: (ev: Event) => boolean;
 }
 
-export interface OskSessionSnapshot {
-  open: boolean;
+export interface TextInputSessionSnapshot {
+  active: true;
   sessionId: string;
   label: string;
   placeholder: string;
@@ -128,45 +128,45 @@ let activeDoc: Document | null = null;
 let activeSessionId = "";
 let blurTimer: number | null = null;
 let suppressEcho = false;
-let oskOpen = false;
-const oskListeners = new Set<(snap: OskSessionSnapshot | null) => void>();
+const sessionListeners = new Set<(snap: TextInputSessionSnapshot | null) => void>();
 
-export function getOskSession(): OskSessionSnapshot | null {
-  if (!oskOpen || !activeEl || !isEditableTextElement(activeEl)) return null;
+export function getActiveTextInputSession(): TextInputSessionSnapshot | null {
+  if (!activeEl || !activeSessionId || !isEditableTextElement(activeEl)) return null;
   return {
-    open: true,
-    sessionId: activeSessionId,
-    label: getEditableLabel(activeEl),
-    placeholder: String(activeEl.placeholder || "").slice(0, 80),
-    value: getEditableValue(activeEl),
-    secure: String(activeEl.type || "").toLowerCase() === "password"
-  };
-}
-
-function notifyOskListeners() {
-  const snap = getOskSession();
-  for (const fn of oskListeners) fn(snap);
-}
-
-export function subscribeOskSession(fn: (snap: OskSessionSnapshot | null) => void): () => void {
-  oskListeners.add(fn);
-  fn(getOskSession());
-  return () => {
-    oskListeners.delete(fn);
-  };
-}
-
-function emitActiveSync() {
-  if (!activeEl || !isEditableTextElement(activeEl)) return;
-  NativeBridge.syncTextInput({
     active: true,
     sessionId: activeSessionId,
     label: getEditableLabel(activeEl),
     placeholder: String(activeEl.placeholder || "").slice(0, 80),
     value: getEditableValue(activeEl),
     secure: String(activeEl.type || "").toLowerCase() === "password"
+  };
+}
+
+function notifySessionListeners() {
+  const snap = getActiveTextInputSession();
+  for (const fn of sessionListeners) fn(snap);
+}
+
+export function subscribeTextInputSession(fn: (snap: TextInputSessionSnapshot | null) => void): () => void {
+  sessionListeners.add(fn);
+  fn(getActiveTextInputSession());
+  return () => {
+    sessionListeners.delete(fn);
+  };
+}
+
+function emitActiveSync() {
+  const snap = getActiveTextInputSession();
+  if (!snap) return;
+  NativeBridge.syncTextInput({
+    active: true,
+    sessionId: snap.sessionId,
+    label: snap.label,
+    placeholder: snap.placeholder,
+    value: snap.value,
+    secure: snap.secure
   });
-  notifyOskListeners();
+  notifySessionListeners();
 }
 
 function clearActiveSync() {
@@ -177,47 +177,11 @@ function clearActiveSync() {
   activeEl = null;
   activeDoc = null;
   activeSessionId = "";
-  oskOpen = false;
-  notifyOskListeners();
+  notifySessionListeners();
   NativeBridge.syncTextInput({
     active: false,
     sessionId: ""
   });
-}
-
-export function updateOskValue(nextVal: string) {
-  if (!activeEl || !isEditableTextElement(activeEl)) return;
-  suppressEcho = true;
-  try {
-    setEditableValue(activeEl, nextVal);
-  } finally {
-    suppressEcho = false;
-  }
-  emitActiveSync();
-}
-
-export function submitOsk() {
-  const el = activeEl;
-  if (!el || !isEditableTextElement(el)) {
-    clearActiveSync();
-    return;
-  }
-  if (typeof KeyboardEvent !== "undefined") {
-    el.dispatchEvent?.(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", keyCode: 13, bubbles: true }));
-    el.dispatchEvent?.(new KeyboardEvent("keyup", { key: "Enter", code: "Enter", keyCode: 13, bubbles: true }));
-  }
-  const form = el.closest?.("form");
-  if (form) {
-    if (typeof form.requestSubmit === "function") form.requestSubmit();
-    else form.submit?.();
-  }
-  el.blur?.();
-  clearActiveSync();
-}
-
-export function dismissOsk() {
-  activeEl?.blur?.();
-  clearActiveSync();
 }
 
 function handleDocumentFocusIn(doc: Document, target: EventTarget | null) {
@@ -226,18 +190,11 @@ function handleDocumentFocusIn(doc: Document, target: EventTarget | null) {
     window.clearTimeout(blurTimer);
     blurTimer = null;
   }
-  const shouldOpenOsk = target.getAttribute?.("data-cora-open-osk") === "1";
-  if (shouldOpenOsk) {
-    target.removeAttribute?.("data-cora-open-osk");
-  }
   if (activeEl !== target) {
     sessionSeq += 1;
     activeSessionId = `tv-input-${Date.now()}-${sessionSeq}`;
     activeEl = target;
     activeDoc = doc;
-    oskOpen = shouldOpenOsk;
-  } else if (shouldOpenOsk) {
-    oskOpen = true;
   }
   emitActiveSync();
 }
@@ -251,11 +208,9 @@ function handleDocumentInput(target: EventTarget | null) {
 
 function handleDocumentFocusOut(doc: Document, target: EventTarget | null) {
   if (target !== activeEl) return;
-  if (oskOpen) return;
   if (blurTimer !== null) window.clearTimeout(blurTimer);
   blurTimer = window.setTimeout(() => {
     blurTimer = null;
-    if (oskOpen) return;
     const current = activeDoc?.activeElement ?? doc.activeElement;
     if (!isEditableTextElement(current)) {
       clearActiveSync();
@@ -325,7 +280,7 @@ export function applyRemoteTextCommand(cmd: {
   } finally {
     suppressEcho = false;
   }
-  notifyOskListeners();
+  notifySessionListeners();
 
   if (action === "submit") {
     if (typeof KeyboardEvent !== "undefined") {

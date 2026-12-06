@@ -1,10 +1,10 @@
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useLayoutEffect, useRef } from "react";
 import { FocusScope } from "../focus/react";
 import { FocusEngine } from "../focus/FocusEngine";
 import { findNext, topLeftMost, type Candidate, type Direction } from "../focus/spatial";
 import { scrollElementIntoView } from "../focus/scroll";
 import { InputRouter } from "../input/InputRouter";
-import { attachTextInputDocument } from "../input/textInputBridge";
+import { attachTextInputDocument, isEditableTextElement } from "../input/textInputBridge";
 import { NativeBridge } from "../bridge/nativeBridge";
 import { AppAIRegistry, type RuntimeToolSpec } from "../ai/AppAIRegistry";
 import type { InstalledAppManifest, LaunchParams } from "./types";
@@ -33,25 +33,22 @@ export const InstalledAppStage: React.FC<Props> = ({ app, launch, active = true,
     NativeBridge.syncRemoteState({ scene: "app.installed", activeAppName: app.name });
   }, [app.name, active]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!active) return;
     return InputRouter.pushBackHandler(() => {
+      if (InputRouter.isModalOverlayActive()) return false;
       onExit();
       return true;
     });
   }, [onExit, active]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!active) return;
     return InputRouter.pushCommandHandler((cmd) => {
       if (cmd.type !== "nav") return false;
+      if (InputRouter.isModalOverlayActive()) return false;
       const doc = iframeRef.current?.contentDocument;
       if (!doc) return false;
-
-      if (cmd.key === "back") {
-        onExit();
-        return true;
-      }
 
       const focusables = getIframeFocusables(doc);
       if (focusables.length === 0) return false;
@@ -88,7 +85,7 @@ export const InstalledAppStage: React.FC<Props> = ({ app, launch, active = true,
 
       return false;
     });
-  }, [onExit, active]);
+  }, [active]);
 
   useEffect(() => {
     return () => {
@@ -221,6 +218,122 @@ export const InstalledAppStage: React.FC<Props> = ({ app, launch, active = true,
 
       win.dispatchEvent(new CustomEvent("cora:ready", { detail: { appId: app.id, launch, version: "2.0" } }));
       cleanupsRef.current.push(attachTextInputDocument(doc));
+      const resolveEditableTarget = (target: EventTarget | null): HTMLElement | null => {
+        const el = target as HTMLElement | null;
+        if (!el || typeof el !== "object") return null;
+        const tag = String(el.tagName || "").toUpperCase();
+        if (tag === "SELECT") return el;
+        const ce =
+          typeof el.closest === "function"
+            ? el.closest<HTMLElement>("[contenteditable]:not([contenteditable='false'])")
+            : null;
+        if (ce) return ce;
+        return isEditableTextElement(el) ? el : null;
+      };
+      const dispatchWindowKey = (e: KeyboardEvent) => {
+        window.dispatchEvent(
+          new KeyboardEvent(e.type, {
+            key: e.key,
+            code: e.code,
+            keyCode: e.keyCode,
+            ctrlKey: e.ctrlKey,
+            metaKey: e.metaKey,
+            shiftKey: e.shiftKey,
+            altKey: e.altKey,
+            repeat: e.repeat,
+            bubbles: true,
+            cancelable: true
+          })
+        );
+      };
+      const relayHotkey = (e: KeyboardEvent) => {
+        const editableEl = resolveEditableTarget(e.target);
+        const isEditable = Boolean(editableEl);
+        if (isEditable && editableEl && !e.metaKey && !e.ctrlKey && !e.altKey) {
+          const tag = String(editableEl.tagName || "").toUpperCase();
+          const isContentEditable =
+            Boolean(editableEl.isContentEditable) ||
+            (typeof editableEl.closest === "function" &&
+              Boolean(editableEl.closest("[contenteditable]:not([contenteditable='false'])")));
+          const isMultilineContentEditable =
+            isContentEditable && editableEl.getAttribute?.("aria-multiline") !== "false";
+
+          if (e.key === "Escape" || e.key === "BrowserBack") {
+            e.preventDefault();
+            e.stopPropagation();
+            if (e.type === "keydown") {
+              editableEl.blur?.();
+            }
+            return;
+          }
+          if (e.key === "Enter" && tag !== "TEXTAREA" && !isMultilineContentEditable) {
+            e.preventDefault();
+            e.stopPropagation();
+            if (e.type === "keydown") {
+              editableEl.blur?.();
+            }
+            return;
+          }
+          if ((e.key === "ArrowUp" || e.key === "ArrowDown") && tag !== "TEXTAREA" && tag !== "SELECT") {
+            e.preventDefault();
+            e.stopPropagation();
+            if (e.type === "keydown") {
+              editableEl.blur?.();
+              dispatchWindowKey(e);
+            }
+            return;
+          }
+        }
+        const isNavOrBack =
+          !isEditable &&
+          !e.metaKey &&
+          !e.ctrlKey &&
+          !e.altKey &&
+          (e.key === "Escape" ||
+            e.key === "BrowserBack" ||
+            e.key === "Backspace" ||
+            e.key === "ArrowUp" ||
+            e.key === "ArrowDown" ||
+            e.key === "ArrowLeft" ||
+            e.key === "ArrowRight" ||
+            e.key === "Enter" ||
+            e.key === " " ||
+            e.key === "Spacebar");
+        const isSys =
+          isNavOrBack ||
+          e.key === "F8" ||
+          e.key === "F9" ||
+          e.key === "Home" ||
+          e.key === "BrowserHome" ||
+          e.key === "AudioVolumeUp" ||
+          e.key === "VolumeUp" ||
+          e.key === "AudioVolumeDown" ||
+          e.key === "VolumeDown" ||
+          e.key === "AudioVolumeMute" ||
+          e.key === "VolumeMute" ||
+          e.key === "MediaPlayPause" ||
+          e.key === "MediaTrackNext" ||
+          e.key === "MediaTrackPrevious" ||
+          e.key === "Tab" ||
+          ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") ||
+          ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === "c") ||
+          ((e.metaKey || e.ctrlKey) && e.key === "Escape") ||
+          (e.altKey && e.key === "Tab");
+        if (!isSys) return;
+        e.preventDefault();
+        e.stopPropagation();
+        dispatchWindowKey(e);
+      };
+      win.addEventListener("keydown", relayHotkey, true);
+      win.addEventListener("keyup", relayHotkey, true);
+      cleanupsRef.current.push(() => {
+        try {
+          win.removeEventListener("keydown", relayHotkey, true);
+          win.removeEventListener("keyup", relayHotkey, true);
+        } catch {
+          /* ignore */
+        }
+      });
       FocusEngine.markInput();
     } catch {
       /* 跨域安装应用静默降级 */

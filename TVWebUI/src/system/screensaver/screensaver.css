@@ -20,6 +20,17 @@
   overflow: hidden;
 }
 
+.tv-ss-backdrop.is-video {
+  inset: 0;
+}
+
+.tv-ss-backdrop-video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
 .tv-ss-backdrop-media {
   width: 100%;
   height: 100%;

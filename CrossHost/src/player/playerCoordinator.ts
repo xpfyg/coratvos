@@ -1,6 +1,37 @@
-import type { NativePlayerTickPayload } from "../types";
+import type {
+  NativeAudioFilterOptions,
+  NativePlayerTickPayload,
+  NativeSubtitleOption,
+  OpenPlayerOptions
+} from "../types";
 import { FfmpegFallbackEngine, type FallbackDirective } from "./ffmpegFallback";
-import { MpvEngine, type WindowBounds } from "./mpvEngine";
+import { MpvEngine, normalizeOpenPlayerOptions, type WindowBounds } from "./mpvEngine";
+
+export function parseNativePlayerOpenOptions(msg: Record<string, unknown> | null | undefined): OpenPlayerOptions | null {
+  if (!msg || typeof msg !== "object" || Array.isArray(msg)) return null;
+  const url = typeof msg.url === "string" ? msg.url : String(msg.url || "");
+  if (!url) return null;
+  return {
+    url,
+    audioUrl: typeof msg.audioUrl === "string" && msg.audioUrl.trim() ? msg.audioUrl.trim() : undefined,
+    authHeader: typeof msg.authHeader === "string" && msg.authHeader.trim() ? msg.authHeader.trim() : undefined,
+    headers:
+      msg.headers && typeof msg.headers === "object" && !Array.isArray(msg.headers)
+        ? (msg.headers as Record<string, string>)
+        : undefined,
+    startSeconds: Number(msg.startSeconds || 0),
+    title: typeof msg.title === "string" && msg.title.trim() ? msg.title.trim() : undefined,
+    subtitles: Array.isArray(msg.subtitles) ? (msg.subtitles as NativeSubtitleOption[]) : undefined,
+    subDelay:
+      typeof msg.subDelay === "number" && Number.isFinite(msg.subDelay)
+        ? msg.subDelay
+        : undefined,
+    audioFilter:
+      msg.audioFilter && typeof msg.audioFilter === "object"
+        ? (msg.audioFilter as NativeAudioFilterOptions)
+        : undefined
+  };
+}
 
 export class PlayerCoordinator {
   public readonly mpv: MpvEngine;
@@ -40,14 +71,25 @@ export class PlayerCoordinator {
     this.fallback.refreshBinaries();
   }
 
-  public async open(url: string, authHeader?: string, startSeconds = 0, bounds?: WindowBounds) {
+  public async open(
+    urlOrOptions: string | OpenPlayerOptions,
+    authHeaderOrBounds?: string | WindowBounds,
+    startSeconds = 0,
+    bounds?: WindowBounds
+  ) {
     this.stop();
+    const { options, bounds: resolvedBounds } = normalizeOpenPlayerOptions(
+      urlOrOptions,
+      authHeaderOrBounds,
+      startSeconds,
+      bounds
+    );
     if (this.mpv.available) {
       this.activeEngine = "mpv";
-      await this.mpv.open(url, authHeader, startSeconds, bounds);
+      await this.mpv.open(options, resolvedBounds);
     } else {
       this.activeEngine = "fallback";
-      await this.fallback.open(url, authHeader, startSeconds);
+      await this.fallback.open(options.url, options.authHeader, options.startSeconds ?? 0, options);
     }
   }
 
@@ -58,6 +100,11 @@ export class PlayerCoordinator {
   public togglePlay() {
     if (this.activeEngine === "mpv") this.mpv.togglePlay();
     else if (this.activeEngine === "fallback") this.fallback.togglePlay();
+  }
+
+  public setPaused(paused: boolean) {
+    if (this.activeEngine === "mpv") this.mpv.setPaused(paused);
+    else if (this.activeEngine === "fallback") this.fallback.setPaused(paused);
   }
 
   public seek(time: number) {
@@ -83,6 +130,31 @@ export class PlayerCoordinator {
   public selectAudioTrack(index: number) {
     if (this.activeEngine === "mpv") this.mpv.selectAudioTrack(index);
     else if (this.activeEngine === "fallback") this.fallback.selectAudioTrack(index);
+  }
+
+  public async addSubtitle(sub: NativeSubtitleOption): Promise<boolean> {
+    if (this.activeEngine === "mpv") return this.mpv.addSubtitle(sub);
+    return false;
+  }
+
+  public setSubtitleTrack(trackId: number | "no") {
+    if (this.activeEngine === "mpv") this.mpv.setSubtitleTrack(trackId);
+    else if (this.activeEngine === "fallback") this.fallback.setSubtitleTrack(trackId);
+  }
+
+  public setSubtitleDelay(seconds: number) {
+    if (this.activeEngine === "mpv") this.mpv.setSubtitleDelay(seconds);
+    else if (this.activeEngine === "fallback") this.fallback.setSubtitleDelay(seconds);
+  }
+
+  public setAudioFilter(filter: NativeAudioFilterOptions) {
+    if (this.activeEngine === "mpv") this.mpv.setAudioFilter(filter);
+    else if (this.activeEngine === "fallback") this.fallback.setAudioFilter(filter);
+  }
+
+  public getStatus(): NativePlayerTickPayload {
+    if (this.activeEngine === "fallback") return this.fallback.getStatus();
+    return this.mpv.getStatus();
   }
 
   public setAudioPassthrough(enabled: boolean) {
