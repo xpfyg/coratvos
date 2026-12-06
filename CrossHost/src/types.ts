@@ -202,6 +202,8 @@ export interface NativePlayerTickPayload {
   fallbackStreamURL?: string | null;
   audioOutputMode?: "passthrough" | "exclusive-pcm" | "pcm" | null;
   audioOutputSummary?: string | null;
+  videoDynamicRange?: "dolbyvision" | "hdr10" | "hlg" | "sdr" | null;
+  videoColorSummary?: string | null;
   paused?: boolean;
   position?: number;
   rate?: number;

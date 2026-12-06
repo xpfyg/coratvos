@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
@@ -13,13 +13,10 @@ import {
   buildHeaderArgs,
   buildMpvPlaybackArgs,
   normalizeOpenPlayerOptions,
-  resolveEffectiveAudioOutput
+  resolveBundledMpvLibraryPath,
+  resolveEffectiveAudioOutput,
+  resolveVideoColorTelemetry
 } from "../dist/player/mpvEngine.js";
-import {
-  DOVI_P5_FALLBACK_GLSL,
-  buildDoviSeekGuardLua,
-  ensureDoviSeekGuardFiles
-} from "../dist/player/doviSeekGuard.js";
 import { PlayerCoordinator } from "../dist/player/playerCoordinator.js";
 import { LocalControlServer } from "../dist/server/controlServer.js";
 
@@ -889,59 +886,205 @@ setInterval(() => {}, 1000);
     assert.ok(dbusRunIdx > reuseIdx, "reuses existing user bus before falling back to dbus-run-session");
   });
 
-  it("generates Dolby Vision Profile 5 seek-fallback shader & Lua guard and wires --script into mpv args", () => {
-    const tmpAssetDir = path.join(os.tmpdir(), `cora-dv-guard-test-${process.pid}-${crypto.randomUUID().slice(0, 6)}`);
-    cleanupPaths.push(tmpAssetDir);
-
-    const files = ensureDoviSeekGuardFiles(tmpAssetDir);
-    assert.equal(path.dirname(files.shaderPath), tmpAssetDir);
-    assert.equal(path.dirname(files.scriptPath), tmpAssetDir);
-    assert.equal(fs.existsSync(files.shaderPath), true);
-    assert.equal(fs.existsSync(files.scriptPath), true);
-
-    const shaderContent = fs.readFileSync(files.shaderPath, "utf8");
-    assert.equal(shaderContent, DOVI_P5_FALLBACK_GLSL);
-    assert.ok(shaderContent.includes("//!HOOK MAIN"));
-    assert.ok(shaderContent.includes("pq_eotf"));
-    assert.ok(shaderContent.includes("Ct_raw * 1.30 + 0.052"));
-    assert.ok(shaderContent.includes("Cp_raw * 1.30 + 0.035"));
-    assert.ok(shaderContent.includes("smoothstep(0.0, 0.08, I_raw)"));
-
-    const luaContent = fs.readFileSync(files.scriptPath, "utf8");
-    assert.ok(luaContent.includes("Error parsing DOVI NAL unit"));
-    assert.ok(luaContent.includes('cm == "dolbyvision"'));
-    assert.ok(luaContent.includes('levels == "full"'));
-    assert.ok(luaContent.includes('gamma == "pq"'));
-    assert.ok(luaContent.includes("glsl-shaders"));
-    assert.ok(luaContent.includes('observe_property("video-params/colormatrix"'));
-
-    // Idempotent second call does not fail or corrupt files
-    const files2 = ensureDoviSeekGuardFiles(tmpAssetDir);
-    assert.deepEqual(files2, files);
-
-    // Windows path escaping in Lua literal
-    const winLua = buildDoviSeekGuardLua('C:\\Users\\tvos\\Temp\\"dv"\\dv_p5_fallback.glsl');
-    assert.ok(winLua.includes('local shader_path = "C:\\\\Users\\\\tvos\\\\Temp\\\\\\"dv\\"\\\\dv_p5_fallback.glsl"'));
-
-    // buildMpvPlaybackArgs wires --script only when provided
-    const withGuard = buildMpvPlaybackArgs({
-      options: { url: "http://192.168.2.114:5244/dav/movie.mkv" },
+  it("wires libplacebo cinema tone-mapping flags, RPU pre-seed args, bundled libavcodec probe, and video color telemetry", () => {
+    const linuxDv = buildMpvPlaybackArgs({
+      options: { url: "http://192.168.2.114:5244/dav/movie.mkv", startSeconds: 500 },
       socketPath: "/tmp/cora-dv.sock",
       platform: "linux",
+      isVM: false,
       isLinuxTvos: true,
-      doviSeekGuardScriptPath: files.scriptPath
+      deferInitialSeekForRpuSeed: true
     });
-    assert.ok(withGuard.args.includes(`--script=${files.scriptPath}`));
+    assert.ok(linuxDv.args.includes("--vo=gpu-next"));
+    assert.ok(linuxDv.args.includes("--tone-mapping=spline"));
+    assert.ok(linuxDv.args.includes("--hdr-compute-peak=yes"));
+    assert.ok(linuxDv.args.includes("--gamut-mapping-mode=perceptual"));
+    assert.ok(linuxDv.args.includes("--hdr-contrast-recovery=0.30"));
+    assert.equal(linuxDv.args.some((a) => a.startsWith("--dolbyvision")), false);
+    assert.equal(linuxDv.args.some((a) => a.startsWith("--script=")), false);
+    assert.equal(linuxDv.args.some((a) => a.startsWith("--start=")), false);
+    assert.ok(linuxDv.args.includes("--pause=yes"));
+    assert.ok(linuxDv.args.includes("--mute=yes"));
 
-    const withoutGuard = buildMpvPlaybackArgs({
+    const vmArgs = buildMpvPlaybackArgs({
       options: { url: "http://192.168.2.114:5244/dav/movie.mkv" },
-      socketPath: "/tmp/cora-dv2.sock",
+      socketPath: "/tmp/cora-vm.sock",
       platform: "linux",
-      isLinuxTvos: true
+      isVM: true
     });
+    assert.equal(vmArgs.args.includes("--tone-mapping=spline"), false);
+
+    // Video color telemetry classification
+    assert.deepEqual(resolveVideoColorTelemetry({ colormatrix: "dolbyvision", gamma: "pq", w: 3840 }), {
+      dynamicRange: "dolbyvision",
+      summary: "Dolby Vision · 动态映射"
+    });
+    assert.deepEqual(resolveVideoColorTelemetry({ colormatrix: "dolbyvision", gamma: "pq", w: 3840 }, true), {
+      dynamicRange: "dolbyvision",
+      summary: "Dolby Vision · HDR 直通"
+    });
+    assert.deepEqual(resolveVideoColorTelemetry({ colormatrix: "bt.2020-ncl", gamma: "pq", w: 3840 }), {
+      dynamicRange: "hdr10",
+      summary: "HDR10 · 动态映射"
+    });
+    assert.deepEqual(resolveVideoColorTelemetry({ colormatrix: "bt.2020-ncl", gamma: "hlg", w: 3840 }), {
+      dynamicRange: "hlg",
+      summary: "HLG · 动态映射"
+    });
+    assert.deepEqual(resolveVideoColorTelemetry({ colormatrix: "bt.709", gamma: "bt.1886", w: 1920 }), {
+      dynamicRange: "sdr",
+      summary: "SDR · BT.709"
+    });
+    assert.deepEqual(resolveVideoColorTelemetry(null), { dynamicRange: null, summary: null });
+
+    // Bundled Linux libavcodec.so.61 directory resolver with ABI probe guard
+    const tmpLibRoot = path.join(os.tmpdir(), `cora-mpv-lib-test-${process.pid}-${crypto.randomUUID().slice(0, 6)}`);
+    const x64Dir = path.join(tmpLibRoot, "mpv-lib", "linux-x64");
+    fs.mkdirSync(x64Dir, { recursive: true });
+    fs.writeFileSync(path.join(x64Dir, "libavcodec.so.61"), "stub");
+    cleanupPaths.push(tmpLibRoot);
+
+    const probedPaths = [];
+    const resolved = resolveBundledMpvLibraryPath("/usr/bin/mpv", {
+      platform: "linux",
+      arch: "x64",
+      resourcesPath: tmpLibRoot,
+      envDir: "",
+      existingLdLibraryPath: "/usr/local/lib",
+      probeRunner: (_bin, ldPath) => {
+        probedPaths.push(ldPath);
+        return true;
+      }
+    });
+    assert.equal(resolved, x64Dir);
+    assert.equal(probedPaths[0], `${x64Dir}:/usr/local/lib`);
+
+    // ABI probe failure skips injection cleanly
+    const failedResolve = resolveBundledMpvLibraryPath("/usr/bin/mpv", {
+      platform: "linux",
+      arch: "x64",
+      resourcesPath: tmpLibRoot,
+      envDir: "",
+      probeRunner: () => false
+    });
+    assert.equal(failedResolve, null);
+
+    // Non-Linux platforms never inject Linux libavcodec
     assert.equal(
-      withoutGuard.args.some((a) => a.startsWith("--script=")),
-      false
+      resolveBundledMpvLibraryPath("/opt/homebrew/bin/mpv", {
+        platform: "darwin",
+        arch: "arm64",
+        resourcesPath: tmpLibRoot,
+        probeRunner: () => true
+      }),
+      null
     );
+  });
+
+  it("patches FFmpeg 7.1 dovi_rpu.c, dovi_rpudec.c, and hevcdec.c cleanly and idempotently via scripts/patch-ffmpeg-dovi.py", () => {
+    const tmpSrc = path.join(os.tmpdir(), `cora-ffmpeg-patch-test-${process.pid}-${crypto.randomUUID().slice(0, 6)}`);
+    cleanupPaths.push(tmpSrc);
+    fs.mkdirSync(path.join(tmpSrc, "libavcodec", "hevc"), { recursive: true });
+
+    fs.writeFileSync(
+      path.join(tmpSrc, "libavcodec", "dovi_rpu.c"),
+      `void ff_dovi_ctx_flush(DOVIContext *s)
+{
+    ff_refstruct_unref(&s->dm);
+    for (int i = 0; i < FF_ARRAY_ELEMS(s->vdr); i++)
+        ff_refstruct_unref(&s->vdr[i]);
+    ff_refstruct_unref(&s->ext_blocks);
+
+    *s = (DOVIContext) {
+        .logctx = s->logctx,
+        .cfg = s->cfg,
+        .rpu_buf = s->rpu_buf,
+        .rpu_buf_sz = s->rpu_buf_sz,
+    };
+}
+`
+    );
+
+    fs.writeFileSync(
+      path.join(tmpSrc, "libavcodec", "dovi_rpudec.c"),
+      `int ff_dovi_rpu_parse(DOVIContext *s, const uint8_t *rpu, size_t rpu_size, int err_recognition)
+{
+    if (profile == 5 && use_nlq) {
+        ff_dovi_ctx_unref(s);
+        return AVERROR_INVALIDDATA;
+    }
+    if (use_prev_vdr_rpu) {
+        int prev_vdr_rpu_id = get_ue_golomb_31(gb);
+        VALIDATE(prev_vdr_rpu_id, 0, DOVI_MAX_DM_ID);
+        if (!s->vdr[prev_vdr_rpu_id])
+            prev_vdr_rpu_id = 0;
+        if (!s->vdr[prev_vdr_rpu_id]) {
+            av_log(s->logctx, AV_LOG_ERROR, "Unknown previous RPU ID: %u\\n", prev_vdr_rpu_id);
+            ff_dovi_ctx_unref(s);
+            return AVERROR_INVALIDDATA;
+        }
+        s->mapping = s->vdr[prev_vdr_rpu_id];
+    } else {
+        AVDOVIDataMapping *mapping;
+        int vdr_rpu_id = get_ue_golomb_31(gb);
+        VALIDATE(vdr_rpu_id, 0, DOVI_MAX_DM_ID);
+        if (!s->vdr[vdr_rpu_id]) {
+            s->vdr[vdr_rpu_id] = ff_refstruct_allocz(sizeof(AVDOVIDataMapping));
+        }
+    }
+    if (vdr_dm_metadata_present) {
+        if (!s->dm) {
+            s->dm = ff_refstruct_allocz(sizeof(AVDOVIColorMetadata));
+        }
+        /* Parse extension blocks */
+        if (s->ext_blocks) {
+            DOVIExt *ext = s->ext_blocks;
+        }
+    }
+    return 0;
+}
+`
+    );
+
+    fs.writeFileSync(
+      path.join(tmpSrc, "libavcodec", "hevc", "hevcdec.c"),
+      `static int decode_nal_units(HEVCContext *s)
+{
+    if (s->pkt.nb_nals > 1 && s->pkt.nals[s->pkt.nb_nals - 1].type == HEVC_NAL_UNSPEC62 &&
+        s->pkt.nals[s->pkt.nb_nals - 1].size > 2 && !s->pkt.nals[s->pkt.nb_nals - 1].nuh_layer_id
+        && !s->pkt.nals[s->pkt.nb_nals - 1].temporal_id) {
+        H2645NAL *nal = &s->pkt.nals[s->pkt.nb_nals - 1];
+        (void)nal;
+    }
+    return 0;
+}
+`
+    );
+
+    const patchScript = path.resolve(process.cwd(), "../scripts/patch-ffmpeg-dovi.py");
+    const run1 = spawnSync("python3", [patchScript, tmpSrc], { encoding: "utf8" });
+    assert.equal(run1.status, 0, run1.stderr);
+
+    const rpuC = fs.readFileSync(path.join(tmpSrc, "libavcodec", "dovi_rpu.c"), "utf8");
+    assert.ok(rpuC.includes("CoraOS DOVI seek fix"));
+    assert.equal(rpuC.includes("ff_refstruct_unref(&s->vdr[i])"), false);
+    assert.equal(rpuC.includes("ff_refstruct_unref(&s->dm)"), false);
+
+    const rpuDecC = fs.readFileSync(path.join(tmpSrc, "libavcodec", "dovi_rpudec.c"), "utf8");
+    assert.ok(rpuDecC.includes("static void dovi_reset_frame_state(DOVIContext *s)"));
+    assert.equal(rpuDecC.includes("ff_dovi_ctx_unref(s);"), false);
+    assert.ok(rpuDecC.includes("for (int i = 0; i <= DOVI_MAX_DM_ID; i++)"));
+    assert.ok(rpuDecC.includes("AVDOVIDataMapping *neutral = ff_refstruct_allocz(sizeof(AVDOVIDataMapping));"));
+    assert.ok(rpuDecC.includes("!ff_refstruct_exclusive(s->vdr[vdr_rpu_id])"));
+    assert.ok(rpuDecC.includes("!ff_refstruct_exclusive(s->dm)"));
+    assert.ok(rpuDecC.includes("!ff_refstruct_exclusive(s->ext_blocks)"));
+
+    const hevcC = fs.readFileSync(path.join(tmpSrc, "libavcodec", "hevc", "hevcdec.c"), "utf8");
+    assert.ok(hevcC.includes("CoraOS DOVI RPU scan"));
+    assert.ok(hevcC.includes("cand->type == HEVC_NAL_UNSPEC62 && cand->size > 2 && cand->nuh_layer_id <= 1"));
+
+    // Idempotent second run succeeds
+    const run2 = spawnSync("python3", [patchScript, tmpSrc], { encoding: "utf8" });
+    assert.equal(run2.status, 0, run2.stderr);
   });
 });

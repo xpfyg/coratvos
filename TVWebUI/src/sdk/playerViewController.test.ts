@@ -1592,4 +1592,46 @@ describe("TVPlayerViewController Mounted Regression Suite (Findings 2, 3, 4, 6)"
     expect(pvcStageBody).toContain("width: 100%;");
     expect(pvcStageBody).toContain("height: 100%;");
   });
+
+  it("renders live Dolby Vision badge (deduplicated against static DV/HDR tags) and color summary on mpv ticks", async () => {
+    const dom = setupFakeDom();
+    const tickSpy = makeNativeTickSpy(dom.emitTick);
+
+    root = createRoot(dom.container as unknown as HTMLElement);
+    await act(async () => {
+      root!.render(
+        React.createElement(TVPlayerViewController, {
+          src: "http://nas.local/dv_film.mkv",
+          preferNativeMpv: true,
+          title: "两京十五日",
+          metadataBadges: ["4K", "DV", "DTS 5.1"],
+          onBack: () => {}
+        })
+      );
+      vi.advanceTimersByTime(20);
+    });
+
+    await act(async () => {
+      tickSpy.emit({
+        url: "http://nas.local/dv_film.mkv",
+        currentTime: 12,
+        duration: 2700,
+        isPlaying: true,
+        paused: false,
+        videoDynamicRange: "dolbyvision",
+        videoColorSummary: "Dolby Vision · 动态映射"
+      });
+      vi.advanceTimersByTime(20);
+    });
+
+    const badgeTexts = Array.from(dom.container.querySelectorAll(".tv-pvc-top .tv-pvc-badge")).map((el) =>
+      (el.textContent || "").trim()
+    );
+    expect(badgeTexts).toEqual(["Dolby Vision", "4K", "DTS 5.1"]);
+
+    await act(async () => {
+      root!.unmount();
+    });
+    root = null;
+  });
 });

@@ -310,6 +310,19 @@ jobs:
           npm test
           npm run build
 
+      - name: Build patched Debian 13 libavcodec (Dolby Vision RPU seek fix)
+        run: |
+          set -euo pipefail
+          NODE_ARCH="x64"
+          if [[ "${{ matrix.arch }}" == "arm64" ]]; then
+            NODE_ARCH="arm64"
+          fi
+          OUT_DIR="$PWD/CrossHost/resources/mpv-lib/linux-${NODE_ARCH}"
+          mkdir -p "$OUT_DIR"
+          docker run --rm -v "$PWD:/work" -w /work debian:trixie \
+            bash /work/scripts/build-debian-dovi-libavcodec.sh "/work/CrossHost/resources/mpv-lib/linux-${NODE_ARCH}"
+          ls -lh "$OUT_DIR/libavcodec.so.61"
+
       - name: Package CoraOS Linux (.deb + .tar.gz)
         run: |
           cd CrossHost
@@ -325,6 +338,10 @@ jobs:
       - name: Smoke-test Linux unpacked resources and .deb metadata
         run: |
           set -euo pipefail
+          NODE_ARCH="x64"
+          if [[ "${{ matrix.arch }}" == "arm64" ]]; then
+            NODE_ARCH="arm64"
+          fi
           UNPACKED_DIR="$(find release -maxdepth 1 -type d -name 'linux*unpacked' | head -n 1)"
           test -n "$UNPACKED_DIR"
           test -x "$UNPACKED_DIR/coraos"
@@ -332,6 +349,7 @@ jobs:
           test -f "$UNPACKED_DIR/resources/RemoteWeb/index.html"
           test -d "$UNPACKED_DIR/resources/Adapters"
           test -d "$UNPACKED_DIR/resources/Games"
+          test -f "$UNPACKED_DIR/resources/mpv-lib/linux-${NODE_ARCH}/libavcodec.so.61"
           test ! -f "$UNPACKED_DIR/resources/.env"
           DEB="$(ls release/*.deb | head -n 1)"
           test -f "$DEB"
@@ -418,6 +436,9 @@ jobs:
           npm test
           npm run build
           node --test CrossHost/tests/*.test.mjs
+          mkdir -p "$PWD/CrossHost/resources/mpv-lib/linux-x64"
+          docker run --rm -v "$PWD:/work" -w /work debian:trixie \
+            bash /work/scripts/build-debian-dovi-libavcodec.sh "/work/CrossHost/resources/mpv-lib/linux-x64"
           cd CrossHost
           npx electron-builder --linux deb --x64 --publish never
 

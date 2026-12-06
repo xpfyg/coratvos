@@ -45,6 +45,11 @@
     {
       "from": "resources/icon.png",
       "to": "resources/icon.png"
+    },
+    {
+      "from": "resources/mpv-lib",
+      "to": "mpv-lib",
+      "filter": ["**/*"]
     }
   ],
   "mac": {

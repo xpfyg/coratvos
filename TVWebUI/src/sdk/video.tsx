@@ -976,7 +976,26 @@ export const TVPlayerViewController: React.FC<TVPlayerViewControllerProps> = ({
   });
   const [embeddedSubText, setEmbeddedSubText] = useState<string | null>(null);
   const [audioOutputSummary, setAudioOutputSummary] = useState<string | null>(null);
+  const [videoDynamicRange, setVideoDynamicRange] = useState<"dolbyvision" | "hdr10" | "hlg" | "sdr" | null>(null);
+  const [videoColorSummary, setVideoColorSummary] = useState<string | null>(null);
   const [internalError, setInternalError] = useState<string | null>(null);
+
+  const effectiveBadges = useMemo(() => {
+    const base = metadataBadges ?? [];
+    if (!useNativeMpv || !videoDynamicRange || videoDynamicRange === "sdr") {
+      return base;
+    }
+    const liveBadge =
+      videoDynamicRange === "dolbyvision"
+        ? "Dolby Vision"
+        : videoDynamicRange === "hdr10"
+          ? "HDR10"
+          : "HLG";
+    const filtered = base.filter(
+      (b) => !/^((dolby\s*vision)|dv|dovi|hdr10\+?|hdr|hlg)$/i.test(b.trim())
+    );
+    return [liveBadge, ...filtered];
+  }, [metadataBadges, useNativeMpv, videoDynamicRange]);
 
   const scheduleOsdHide = useCallback((ms = 3600) => {
     if (typeof window === "undefined") return;
@@ -1011,6 +1030,8 @@ export const TVPlayerViewController: React.FC<TVPlayerViewControllerProps> = ({
   // Reset controller state when media source changes
   useEffect(() => {
     setInternalError(null);
+    setVideoDynamicRange(null);
+    setVideoColorSummary(null);
     setNativeSurfaceReady(false);
     setNativeBuffering(useNativeMpv);
     setNativeAudioTracks([]);
@@ -1196,6 +1217,8 @@ export const TVPlayerViewController: React.FC<TVPlayerViewControllerProps> = ({
       if (tick.audioFilter) setAudioFilter(tick.audioFilter);
       setEmbeddedSubText(tick.embeddedSubtitleText ?? null);
       setAudioOutputSummary(tick.audioOutputSummary ?? null);
+      setVideoDynamicRange(tick.videoDynamicRange ?? null);
+      setVideoColorSummary(tick.videoColorSummary ?? null);
 
       setCtrl((prev) => ({
         ...prev,
@@ -1896,9 +1919,9 @@ export const TVPlayerViewController: React.FC<TVPlayerViewControllerProps> = ({
               <div className="tv-pvc-meta">
                 <div className="t-title2 t-ellipsis">{title}</div>
                 {subtitle && <div className="t-callout t-secondary t-ellipsis">{subtitle}</div>}
-                {metadataBadges && metadataBadges.length > 0 && (
+                {effectiveBadges.length > 0 && (
                   <div className="tv-pvc-badges">
-                    {metadataBadges.map((badge, idx) => (
+                    {effectiveBadges.map((badge, idx) => (
                       <span key={`${badge}-${idx}`} className="tv-pvc-badge">
                         {badge}
                       </span>
@@ -2016,14 +2039,17 @@ export const TVPlayerViewController: React.FC<TVPlayerViewControllerProps> = ({
                       <div className="tv-pvc-info-content">
                         <div className="t-title3">{title}</div>
                         {subtitle && <div className="t-callout t-secondary">{subtitle}</div>}
-                        {metadataBadges && metadataBadges.length > 0 && (
+                        {effectiveBadges.length > 0 && (
                           <div className="tv-pvc-badges">
-                            {metadataBadges.map((b, i) => (
+                            {effectiveBadges.map((b, i) => (
                               <span key={`${b}-${i}`} className="tv-pvc-badge">
                                 {b}
                               </span>
                             ))}
                           </div>
+                        )}
+                        {videoColorSummary && (
+                          <div className="t-footnote t-secondary">色彩管线: {videoColorSummary}</div>
                         )}
                         {description && <div className="t-body t-secondary">{description}</div>}
 

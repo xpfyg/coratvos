@@ -14,7 +14,6 @@ import type {
   OpenPlayerOptions
 } from "../types";
 import { detectMemoryProfile, detectVirtualMachine } from "../system/runtimeEnv";
-import { ensureDoviSeekGuardFiles } from "./doviSeekGuard";
 
 export interface WindowBounds {
   x: number;
@@ -49,7 +48,108 @@ export interface BuildMpvPlaybackArgsInput {
   proxyUrl?: string;
   audioFilter?: NativeAudioFilterOptions;
   hdrPassthrough?: boolean;
-  doviSeekGuardScriptPath?: string;
+  deferInitialSeekForRpuSeed?: boolean;
+}
+
+export type VideoDynamicRange = "dolbyvision" | "hdr10" | "hlg" | "sdr";
+
+export function resolveVideoColorTelemetry(
+  rawVideoParams: unknown,
+  hdrPassthrough = false
+): { dynamicRange: VideoDynamicRange | null; summary: string | null } {
+  if (!rawVideoParams || typeof rawVideoParams !== "object") {
+    return { dynamicRange: null, summary: null };
+  }
+  const vp = rawVideoParams as Record<string, unknown>;
+  const cm = typeof vp.colormatrix === "string" ? vp.colormatrix.trim().toLowerCase() : "";
+  const gamma = typeof vp.gamma === "string" ? vp.gamma.trim().toLowerCase() : "";
+  const primaries = typeof vp.primaries === "string" ? vp.primaries.trim().toLowerCase() : "";
+  const w = typeof vp.w === "number" && Number.isFinite(vp.w) ? vp.w : 0;
+
+  if (cm === "dolbyvision") {
+    return {
+      dynamicRange: "dolbyvision",
+      summary: hdrPassthrough ? "Dolby Vision · HDR 直通" : "Dolby Vision · 动态映射"
+    };
+  }
+  if (gamma === "pq") {
+    return {
+      dynamicRange: "hdr10",
+      summary: hdrPassthrough ? "HDR10 · 直通" : "HDR10 · 动态映射"
+    };
+  }
+  if (gamma === "hlg") {
+    return {
+      dynamicRange: "hlg",
+      summary: hdrPassthrough ? "HLG · 直通" : "HLG · 动态映射"
+    };
+  }
+  if (cm || primaries || w > 0) {
+    return {
+      dynamicRange: "sdr",
+      summary: "SDR · BT.709"
+    };
+  }
+  return { dynamicRange: null, summary: null };
+}
+
+export function resolveBundledMpvLibraryPath(
+  mpvBinaryPath: string | null,
+  opts?: {
+    platform?: NodeJS.Platform;
+    arch?: string;
+    resourcesPath?: string;
+    envDir?: string;
+    existingLdLibraryPath?: string;
+    probeRunner?: (binary: string, ldLibraryPath: string) => boolean;
+  }
+): string | null {
+  const platform = opts?.platform ?? process.platform;
+  if (platform !== "linux" || !mpvBinaryPath) return null;
+  const arch = opts?.arch ?? process.arch;
+  const resourcesPath =
+    opts?.resourcesPath ?? (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath ?? "";
+  const envDir = (opts?.envDir ?? process.env.CORA_MPV_LIB_DIR ?? "").trim();
+
+  const candidates = [
+    envDir,
+    resourcesPath ? path.join(resourcesPath, "mpv-lib", `linux-${arch}`) : "",
+    `/data/coraos-app/opt/CoraOS/resources/mpv-lib/linux-${arch}`,
+    `/opt/CoraOS/resources/mpv-lib/linux-${arch}`,
+    path.resolve(__dirname, "../../resources/mpv-lib", `linux-${arch}`)
+  ].filter(Boolean);
+
+  const seen = new Set<string>();
+  const existingLd = opts?.existingLdLibraryPath ?? process.env.LD_LIBRARY_PATH ?? "";
+
+  for (const dir of candidates) {
+    if (seen.has(dir)) continue;
+    seen.add(dir);
+    try {
+      if (!fs.existsSync(path.join(dir, "libavcodec.so.61"))) continue;
+    } catch {
+      continue;
+    }
+    const mergedLd = existingLd ? `${dir}:${existingLd}` : dir;
+    const probeOk = opts?.probeRunner
+      ? opts.probeRunner(mpvBinaryPath, mergedLd)
+      : (() => {
+          try {
+            const res = spawnSync(mpvBinaryPath, ["--version"], {
+              env: { ...process.env, LD_LIBRARY_PATH: mergedLd },
+              encoding: "utf8",
+              timeout: 2500
+            });
+            return res.status === 0;
+          } catch {
+            return false;
+          }
+        })();
+    if (probeOk) {
+      return dir;
+    }
+  }
+  return null;
 }
 
 const SPDIF_PASSTHROUGH_CODECS = "ac3,eac3,dts,dts-hd,truehd";
@@ -303,15 +403,21 @@ export function buildMpvPlaybackArgs(input: BuildMpvPlaybackArgsInput): {
     isVM ? "--vo=gpu" : "--vo=gpu-next",
     ...(isVM
       ? ["--gpu-api=opengl"]
-      : isLinux
-        ? [
-            "--gpu-api=opengl",
-            "--gpu-context=wayland",
-            "--wayland-internal-vsync=no",
-            "--wayland-present=no",
-            hdrPassthrough ? "--target-colorspace-hint=yes" : "--target-colorspace-hint=no"
-          ]
-        : ["--target-colorspace-hint=yes"]),
+      : [
+          "--tone-mapping=spline",
+          "--hdr-compute-peak=yes",
+          "--gamut-mapping-mode=perceptual",
+          "--hdr-contrast-recovery=0.30",
+          ...(isLinux
+            ? [
+                "--gpu-api=opengl",
+                "--gpu-context=wayland",
+                "--wayland-internal-vsync=no",
+                "--wayland-present=no",
+                hdrPassthrough ? "--target-colorspace-hint=yes" : "--target-colorspace-hint=no"
+              ]
+            : ["--target-colorspace-hint=yes"])
+        ]),
     "--sub-auto=fuzzy",
     "--audio-samplerate=0",
     "--volume=100",
@@ -355,20 +461,21 @@ export function buildMpvPlaybackArgs(input: BuildMpvPlaybackArgsInput): {
     args.push(`--af=${afSpec}`);
   }
 
-  if (startSeconds > 1) {
+  const deferStartForRpuSeed = Boolean(input.deferInitialSeekForRpuSeed) && startSeconds > 1;
+  if (startSeconds > 1 && !deferStartForRpuSeed) {
     args.push(`--start=${Math.floor(startSeconds)}`);
   }
   if (playbackRate !== 1) {
     args.push(`--speed=${playbackRate}`);
   }
-  if (input.paused) {
+  if (input.paused || deferStartForRpuSeed) {
     args.push("--pause=yes");
+  }
+  if (deferStartForRpuSeed) {
+    args.push("--mute=yes");
   }
   if (input.bounds) {
     args.push(`--geometry=${buildGeometryArgForPlatform(input.bounds, platform)}`);
-  }
-  if (input.doviSeekGuardScriptPath?.trim()) {
-    args.push(`--script=${input.doviSeekGuardScriptPath.trim()}`);
   }
 
   let proxyEnvUrl: string | undefined;
@@ -460,6 +567,10 @@ export class MpvEngine {
   private errorText: string | null = null;
   private audioOutputMode: "passthrough" | "exclusive-pcm" | "pcm" | null = null;
   private audioOutputSummary: string | null = null;
+  private videoDynamicRange: VideoDynamicRange | null = null;
+  private videoColorSummary: string | null = null;
+  private bundledMpvLibDir: string | null = null;
+  private bundledMpvLibResolved = false;
   private pipewireSuspendedByUs = false;
   private playbackSessionSeq = 0;
   private desiredPaused: boolean | null = null;
@@ -476,6 +587,8 @@ export class MpvEngine {
   public static buildHeaderArgs = buildHeaderArgs;
   public static buildMpvPlaybackArgs = buildMpvPlaybackArgs;
   public static resolveEffectiveAudioOutput = resolveEffectiveAudioOutput;
+  public static resolveVideoColorTelemetry = resolveVideoColorTelemetry;
+  public static resolveBundledMpvLibraryPath = resolveBundledMpvLibraryPath;
 
   constructor(projectRoot?: string) {
     this.projectRoot = projectRoot;
@@ -773,6 +886,8 @@ export class MpvEngine {
     this.errorText = null;
     this.audioOutputMode = null;
     this.audioOutputSummary = null;
+    this.videoDynamicRange = null;
+    this.videoColorSummary = null;
     this.emitTick();
     this.onWindowStateNeeded?.(true);
 
@@ -1290,6 +1405,8 @@ export class MpvEngine {
     this.subDelay = 0;
     this.audioOutputMode = null;
     this.audioOutputSummary = null;
+    this.videoDynamicRange = null;
+    this.videoColorSummary = null;
     this.activeAudioExclusive = "no";
     this.activeAudioSpdif = "";
     this.stuckClockStartMs = null;
@@ -1349,13 +1466,8 @@ export class MpvEngine {
     const spawnAfSpec = isVM || !effAudio.spdif ? buildAudioFilterSpec(this.audioFilter) : "";
     const spawnRate = this.playbackRate;
     const spawnSubDelay = this.subDelay;
-
-    let doviSeekGuardScriptPath: string | undefined;
-    try {
-      doviSeekGuardScriptPath = ensureDoviSeekGuardFiles().scriptPath;
-    } catch {
-      /* non-fatal: fall back to default mpv pipeline without seek-guard script */
-    }
+    const startSec = options.startSeconds ?? 0;
+    const deferInitialSeekForRpuSeed = !isVM && startSec > 1 && !options.audioUrl?.trim();
 
     const built = buildMpvPlaybackArgs({
       options,
@@ -1378,10 +1490,19 @@ export class MpvEngine {
       bounds,
       proxyUrl: this.proxyUrl,
       audioFilter: this.audioFilter,
-      doviSeekGuardScriptPath
+      deferInitialSeekForRpuSeed
     });
 
     const spawnEnv: NodeJS.ProcessEnv = { ...process.env };
+    if (!this.bundledMpvLibResolved) {
+      this.bundledMpvLibResolved = true;
+      this.bundledMpvLibDir = resolveBundledMpvLibraryPath(this.binaryPath);
+    }
+    if (this.bundledMpvLibDir) {
+      spawnEnv.LD_LIBRARY_PATH = spawnEnv.LD_LIBRARY_PATH
+        ? `${this.bundledMpvLibDir}:${spawnEnv.LD_LIBRARY_PATH}`
+        : this.bundledMpvLibDir;
+    }
     if (built.proxyEnvUrl) {
       const noProxy = "127.0.0.1,localhost,.local,192.168.0.0/16,10.0.0.0/8,172.16.0.0/12";
       spawnEnv.HTTP_PROXY = built.proxyEnvUrl;
@@ -1433,6 +1554,45 @@ export class MpvEngine {
       this.playbackSessionSeq === sessionSeq;
 
     if (isSessionAlive()) {
+      if (deferInitialSeekForRpuSeed) {
+        // Pre-decode Frame 0 at t=0 (paused & muted) so libavcodec populates stream-wide
+        // DOVI s->vdr[0] & s->dm before seeking to the resume offset.
+        const seedDeadline = Date.now() + 1500;
+        while (Date.now() < seedDeadline) {
+          if (!isSessionAlive()) return;
+          const seedVp = await this.sendIPC(["get_property", "video-params"], 400);
+          if (!isSessionAlive()) return;
+          if (seedVp && typeof seedVp === "object" && typeof (seedVp as Record<string, unknown>).w === "number" && Number((seedVp as Record<string, unknown>).w) > 0) {
+            break;
+          }
+          await new Promise((r) => setTimeout(r, 35));
+        }
+        if (!isSessionAlive()) return;
+        await this.sendIPCCommand(["seek", startSec, "absolute"], 1500);
+        if (!isSessionAlive()) return;
+        const seekDeadline = Date.now() + 450;
+        while (Date.now() < seekDeadline) {
+          if (!isSessionAlive()) return;
+          const [isSeeking, curPos] = await Promise.all([
+            this.sendIPC(["get_property", "seeking"], 250),
+            this.sendIPC(["get_property", "time-pos"], 250)
+          ]);
+          if (!isSessionAlive()) return;
+          if (isSeeking === false && typeof curPos === "number" && curPos >= Math.max(0.5, startSec - 15)) {
+            break;
+          }
+          await new Promise((r) => setTimeout(r, 35));
+        }
+        if (!isSessionAlive()) return;
+        await this.sendIPC(["set_property", "mute", false]);
+        if (!isSessionAlive()) return;
+        if (!shouldPauseAtSpawn && this.desiredPaused !== true) {
+          await this.sendIPC(["set_property", "pause", false]);
+          if (!isSessionAlive()) return;
+          this.spawnedPaused = false;
+        }
+      }
+
       const pendingSubIdx = this.pendingAddedSubtitleIndex;
       this.pendingAddedSubtitleIndex = null;
       let pendingSubSelected = false;
@@ -1866,12 +2026,18 @@ export class MpvEngine {
     }
 
     this.updateAudioOutputTelemetry(audioOutParams, currentAo);
+    const colorTelemetry = resolveVideoColorTelemetry(vParams, process.env.CORA_HDR_PASSTHROUGH === "1");
+    if (colorTelemetry.dynamicRange !== null) {
+      this.videoDynamicRange = colorTelemetry.dynamicRange;
+      this.videoColorSummary = colorTelemetry.summary;
+    }
     if (!this.formatNotifiedForFile && typeof fps === "number" && Number.isFinite(fps) && fps > 10) {
       this.formatNotifiedForFile = true;
       const vp = vParams && typeof vParams === "object" ? (vParams as Record<string, unknown>) : {};
+      const cm = String(vp.colormatrix || "").toLowerCase();
       const primaries = String(vp.primaries || "").toLowerCase();
       const gamma = String(vp.gamma || "").toLowerCase();
-      const isHdr = primaries === "bt.2020" || gamma === "pq" || gamma === "hlg";
+      const isHdr = cm === "dolbyvision" || primaries === "bt.2020" || gamma === "pq" || gamma === "hlg";
       this.onVideoFormatDetected?.({ fps, isHdr });
     }
     this.emitTick();
@@ -1944,7 +2110,9 @@ export class MpvEngine {
       error: this.errorText,
       engine: "mpv",
       audioOutputMode: this.audioOutputMode,
-      audioOutputSummary: this.audioOutputSummary
+      audioOutputSummary: this.audioOutputSummary,
+      videoDynamicRange: this.videoDynamicRange,
+      videoColorSummary: this.videoColorSummary
     };
   }
 
