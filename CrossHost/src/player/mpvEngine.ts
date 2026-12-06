@@ -14,6 +14,7 @@ import type {
   OpenPlayerOptions
 } from "../types";
 import { detectMemoryProfile, detectVirtualMachine } from "../system/runtimeEnv";
+import { ensureDoviSeekGuardFiles } from "./doviSeekGuard";
 
 export interface WindowBounds {
   x: number;
@@ -48,6 +49,7 @@ export interface BuildMpvPlaybackArgsInput {
   proxyUrl?: string;
   audioFilter?: NativeAudioFilterOptions;
   hdrPassthrough?: boolean;
+  doviSeekGuardScriptPath?: string;
 }
 
 const SPDIF_PASSTHROUGH_CODECS = "ac3,eac3,dts,dts-hd,truehd";
@@ -364,6 +366,9 @@ export function buildMpvPlaybackArgs(input: BuildMpvPlaybackArgsInput): {
   }
   if (input.bounds) {
     args.push(`--geometry=${buildGeometryArgForPlatform(input.bounds, platform)}`);
+  }
+  if (input.doviSeekGuardScriptPath?.trim()) {
+    args.push(`--script=${input.doviSeekGuardScriptPath.trim()}`);
   }
 
   let proxyEnvUrl: string | undefined;
@@ -1345,6 +1350,13 @@ export class MpvEngine {
     const spawnRate = this.playbackRate;
     const spawnSubDelay = this.subDelay;
 
+    let doviSeekGuardScriptPath: string | undefined;
+    try {
+      doviSeekGuardScriptPath = ensureDoviSeekGuardFiles().scriptPath;
+    } catch {
+      /* non-fatal: fall back to default mpv pipeline without seek-guard script */
+    }
+
     const built = buildMpvPlaybackArgs({
       options,
       socketPath: this.socketPath,
@@ -1365,7 +1377,8 @@ export class MpvEngine {
       paused: shouldPauseAtSpawn,
       bounds,
       proxyUrl: this.proxyUrl,
-      audioFilter: this.audioFilter
+      audioFilter: this.audioFilter,
+      doviSeekGuardScriptPath
     });
 
     const spawnEnv: NodeJS.ProcessEnv = { ...process.env };

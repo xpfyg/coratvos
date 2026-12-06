@@ -15,6 +15,11 @@ import {
   normalizeOpenPlayerOptions,
   resolveEffectiveAudioOutput
 } from "../dist/player/mpvEngine.js";
+import {
+  DOVI_P5_FALLBACK_GLSL,
+  buildDoviSeekGuardLua,
+  ensureDoviSeekGuardFiles
+} from "../dist/player/doviSeekGuard.js";
 import { PlayerCoordinator } from "../dist/player/playerCoordinator.js";
 import { LocalControlServer } from "../dist/server/controlServer.js";
 
@@ -882,5 +887,57 @@ setInterval(() => {}, 1000);
     assert.ok(reuseIdx > 0, "cora-session.sh checks /run/user/${MY_UID}/bus");
     assert.ok(sessionSh.includes('export DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/${MY_UID}/bus"'));
     assert.ok(dbusRunIdx > reuseIdx, "reuses existing user bus before falling back to dbus-run-session");
+  });
+
+  it("generates Dolby Vision Profile 5 seek-fallback shader & Lua guard and wires --script into mpv args", () => {
+    const tmpAssetDir = path.join(os.tmpdir(), `cora-dv-guard-test-${process.pid}-${crypto.randomUUID().slice(0, 6)}`);
+    cleanupPaths.push(tmpAssetDir);
+
+    const files = ensureDoviSeekGuardFiles(tmpAssetDir);
+    assert.equal(path.dirname(files.shaderPath), tmpAssetDir);
+    assert.equal(path.dirname(files.scriptPath), tmpAssetDir);
+    assert.equal(fs.existsSync(files.shaderPath), true);
+    assert.equal(fs.existsSync(files.scriptPath), true);
+
+    const shaderContent = fs.readFileSync(files.shaderPath, "utf8");
+    assert.equal(shaderContent, DOVI_P5_FALLBACK_GLSL);
+    assert.ok(shaderContent.includes("//!HOOK MAIN"));
+    assert.ok(shaderContent.includes("pq_eotf"));
+
+    const luaContent = fs.readFileSync(files.scriptPath, "utf8");
+    assert.ok(luaContent.includes("Error parsing DOVI NAL unit"));
+    assert.ok(luaContent.includes('cm == "dolbyvision"'));
+    assert.ok(luaContent.includes('levels == "full"'));
+    assert.ok(luaContent.includes('gamma == "pq"'));
+    assert.ok(luaContent.includes("glsl-shaders"));
+
+    // Idempotent second call does not fail or corrupt files
+    const files2 = ensureDoviSeekGuardFiles(tmpAssetDir);
+    assert.deepEqual(files2, files);
+
+    // Windows path escaping in Lua literal
+    const winLua = buildDoviSeekGuardLua('C:\\Users\\tvos\\Temp\\"dv"\\dv_p5_fallback.glsl');
+    assert.ok(winLua.includes('local shader_path = "C:\\\\Users\\\\tvos\\\\Temp\\\\\\"dv\\"\\\\dv_p5_fallback.glsl"'));
+
+    // buildMpvPlaybackArgs wires --script only when provided
+    const withGuard = buildMpvPlaybackArgs({
+      options: { url: "http://192.168.2.114:5244/dav/movie.mkv" },
+      socketPath: "/tmp/cora-dv.sock",
+      platform: "linux",
+      isLinuxTvos: true,
+      doviSeekGuardScriptPath: files.scriptPath
+    });
+    assert.ok(withGuard.args.includes(`--script=${files.scriptPath}`));
+
+    const withoutGuard = buildMpvPlaybackArgs({
+      options: { url: "http://192.168.2.114:5244/dav/movie.mkv" },
+      socketPath: "/tmp/cora-dv2.sock",
+      platform: "linux",
+      isLinuxTvos: true
+    });
+    assert.equal(
+      withoutGuard.args.some((a) => a.startsWith("--script=")),
+      false
+    );
   });
 });

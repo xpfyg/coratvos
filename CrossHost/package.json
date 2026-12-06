@@ -1,6 +1,6 @@
 {
   "name": "coraos-crosshost",
-  "version": "3.1.9",
+  "version": "3.1.10",
   "private": true,
   "description": "CoraOS cross-platform AI-native TVOS host (Windows / macOS / Linux) powered by Electron + mpv",
   "author": "CoraOS Team <noreply@coraos.local>",
