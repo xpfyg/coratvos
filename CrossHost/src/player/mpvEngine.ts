@@ -47,6 +47,7 @@ export interface BuildMpvPlaybackArgsInput {
   bounds?: WindowBounds;
   proxyUrl?: string;
   audioFilter?: NativeAudioFilterOptions;
+  hdrPassthrough?: boolean;
 }
 
 const SPDIF_PASSTHROUGH_CODECS = "ac3,eac3,dts,dts-hd,truehd";
@@ -279,6 +280,8 @@ export function buildMpvPlaybackArgs(input: BuildMpvPlaybackArgsInput): {
   const playbackRate = input.playbackRate ?? 1;
   const startSeconds = input.options.startSeconds ?? 0;
 
+  const hdrPassthrough = input.hdrPassthrough ?? process.env.CORA_HDR_PASSTHROUGH === "1";
+
   const headerResult = buildHeaderArgs(input.options.url, input.options.authHeader, input.options.headers);
   const args: string[] = [
     "--no-config",
@@ -295,11 +298,17 @@ export function buildMpvPlaybackArgs(input: BuildMpvPlaybackArgsInput): {
     "--input-cursor=no",
     "--cursor-autohide=always",
     isVM ? "--hwdec=no" : isLinux ? "--hwdec=vaapi" : "--hwdec=auto-safe",
-    isVM || isLinux ? "--vo=gpu" : "--vo=gpu-next",
+    isVM ? "--vo=gpu" : "--vo=gpu-next",
     ...(isVM
       ? ["--gpu-api=opengl"]
       : isLinux
-        ? ["--gpu-api=opengl", "--gpu-context=wayland", "--wayland-internal-vsync=no", "--wayland-present=no"]
+        ? [
+            "--gpu-api=opengl",
+            "--gpu-context=wayland",
+            "--wayland-internal-vsync=no",
+            "--wayland-present=no",
+            hdrPassthrough ? "--target-colorspace-hint=yes" : "--target-colorspace-hint=no"
+          ]
         : ["--target-colorspace-hint=yes"]),
     "--sub-auto=fuzzy",
     "--audio-samplerate=0",

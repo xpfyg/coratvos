@@ -1,6 +1,6 @@
 {
   "name": "coraos-workspace",
-  "version": "3.1.7",
+  "version": "3.1.8",
   "private": true,
   "bin": {
     "cora": "./CrossHost/dist/cli/cora.js"

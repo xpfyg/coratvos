@@ -708,7 +708,7 @@ setInterval(() => {}, 1000);
     }
   });
 
-  it("passes --no-config and Linux Wayland non-occluding vsync flags in buildMpvPlaybackArgs", () => {
+  it("passes --no-config, --vo=gpu-next (Dolby Vision Profile 5), --target-colorspace-hint=no, and Linux Wayland non-occluding vsync flags in buildMpvPlaybackArgs", () => {
     const linuxHw = buildMpvPlaybackArgs({
       options: {
         url: "https://cdn.example.com/v.m4s",
@@ -721,15 +721,27 @@ setInterval(() => {}, 1000);
       isLinuxTvos: true
     });
     assert.equal(linuxHw.args[0], "--no-config");
-    assert.ok(linuxHw.args.includes("--vo=gpu"));
+    assert.ok(linuxHw.args.includes("--vo=gpu-next"));
+    assert.equal(linuxHw.args.includes("--vo=gpu"), false);
     assert.ok(linuxHw.args.includes("--gpu-api=opengl"));
     assert.ok(linuxHw.args.includes("--gpu-context=wayland"));
     assert.ok(linuxHw.args.includes("--wayland-internal-vsync=no"));
     assert.ok(linuxHw.args.includes("--wayland-present=no"));
+    assert.ok(linuxHw.args.includes("--target-colorspace-hint=no"));
     const refIdx = linuxHw.args.indexOf("--referrer=https://www.bilibili.com/");
     const uaIdx = linuxHw.args.indexOf("--user-agent=Mozilla/5.0");
     const audioIdx = linuxHw.args.indexOf("--audio-file=https://cdn.example.com/a.m4s");
     assert.ok(refIdx >= 0 && uaIdx >= 0 && audioIdx > refIdx && audioIdx > uaIdx);
+
+    const linuxHdr = buildMpvPlaybackArgs({
+      options: { url: "http://nas.local/dv.mkv" },
+      socketPath: "/tmp/linux-hdr.sock",
+      platform: "linux",
+      isVM: false,
+      hdrPassthrough: true
+    });
+    assert.ok(linuxHdr.args.includes("--vo=gpu-next"));
+    assert.ok(linuxHdr.args.includes("--target-colorspace-hint=yes"));
 
     const linuxVm = buildMpvPlaybackArgs({
       options: { url: "http://nas.local/movie.mp4" },
@@ -738,6 +750,7 @@ setInterval(() => {}, 1000);
       isVM: true
     });
     assert.equal(linuxVm.args[0], "--no-config");
+    assert.ok(linuxVm.args.includes("--vo=gpu"));
     assert.equal(linuxVm.args.includes("--wayland-internal-vsync=no"), false);
 
     const darwinBuilt = buildMpvPlaybackArgs({
@@ -747,6 +760,8 @@ setInterval(() => {}, 1000);
       isVM: false
     });
     assert.equal(darwinBuilt.args[0], "--no-config");
+    assert.ok(darwinBuilt.args.includes("--vo=gpu-next"));
+    assert.ok(darwinBuilt.args.includes("--target-colorspace-hint=yes"));
     assert.equal(darwinBuilt.args.includes("--wayland-internal-vsync=no"), false);
   });
 
@@ -855,9 +870,9 @@ setInterval(() => {}, 1000);
   it("keeps LinuxTVOS mpv.conf safe and cora-session.sh reusing existing systemd user D-Bus socket", () => {
     const mpvConfPath = path.resolve(process.cwd(), "../LinuxTVOS/config/mpv.conf");
     const mpvConf = fs.readFileSync(mpvConfPath, "utf8");
-    assert.ok(mpvConf.includes("vo=gpu"));
+    assert.ok(mpvConf.includes("vo=gpu-next"));
     assert.ok(mpvConf.includes("wayland-internal-vsync=no"));
-    assert.equal(mpvConf.includes("vo=gpu-next"), false);
+    assert.ok(mpvConf.includes("target-colorspace-hint=no"));
     assert.equal(mpvConf.includes("target-colorspace-hint=yes"), false);
 
     const sessionPath = path.resolve(process.cwd(), "../LinuxTVOS/session/cora-session.sh");
